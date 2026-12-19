@@ -10,10 +10,17 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kite_core_types::{PageMetrics, PageRectPt, Point2D, ReadingMode, Rgba8, TextCharBox};
+use kite_core_types::{
+    PageMetrics, PageRectPt, Point2D, ReadingMode, RenderPreset, Rgba8, TextCharBox, TileKey,
+    TilePriority,
+};
+use kite_crypto::{EncryptOptions, PdfPermissions, ProtectionMode};
+use kite_pdf_engine::{PdfEngine, PdfEngineConfig, RenderRequest};
 use kite_sketch::{
-    build_render_plan, pdf_export::import_annotations_from_pdf_bytes, FillStyle, InkSample,
-    SketchDocument, SketchElement, SketchFontFamily, SketchKind, SketchStyle, StrokePattern,
+    build_render_plan,
+    pdf_export::{import_annotations_from_pdf_bytes, save_annotations_to_pdf_bytes},
+    FillStyle, InkSample, SketchDocument, SketchElement, SketchFontFamily, SketchKind, SketchStyle,
+    StrokePattern,
 };
 use kite_ui::compositor::compute_page_layouts;
 use kite_ui::sketch_bridge::{
@@ -25,9 +32,13 @@ use kite_ui::stylus::{
     select_radial_slice, PointerKind, PointerPhase, PointerSample, SketchTool, StylusAction,
     StylusRouter, RADIAL_SLICES,
 };
+use kite_ui::toolkit_bridge::{
+    open_pdf_display_in_engine, open_possibly_encrypted_pdf, protect_and_save_pdf, OpenPdfOutcome,
+};
 use lopdf::content::{Content, Operation};
 use lopdf::dictionary;
 use lopdf::{Document, Object, Stream};
+use zeroize::Zeroizing;
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -525,4 +536,240 @@ fn radial_ten_slices_callout_edit_hit_test_and_text_drag_selection() {
     );
     assert_eq!(txt, "B\nC");
     assert_eq!(rects.len(), 2);
+}
+
+fn build_blank_synthetic_pdf_bytes() -> Vec<u8> {
+    let mut doc = Document::with_version("1.7");
+    let pages_root_id = doc.new_object_id();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+    let leaf_page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_root_id,
+        "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        "Resources" => dictionary! {},
+        "Contents" => content_id,
+    });
+    doc.objects.insert(
+        pages_root_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Count" => 1,
+            "Kids" => vec![Object::from(leaf_page_id)],
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_root_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut out = Vec::new();
+    doc.save_to(&mut out)
+        .expect("serialize blank synthetic PDF");
+    out
+}
+
+fn count_non_white_pixels(engine: &PdfEngine, doc_id: u64) -> usize {
+    let tile = engine
+        .get_or_render_tile(RenderRequest {
+            key: TileKey {
+                doc_id,
+                page_index: 0,
+                tile_x: 0,
+                tile_y: 0,
+                zoom_pct: 100,
+                preset: RenderPreset::TypedAcademic,
+            },
+            priority: TilePriority::Visible,
+            preset: RenderPreset::TypedAcademic,
+        })
+        .expect("PDFium render page 0 tile 0");
+    tile.rgba()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] != 255 || px[1] != 255 || px[2] != 255)
+        .count()
+}
+
+fn build_encrypted_zero_ghost_doc() -> SketchDocument {
+    let mut doc = SketchDocument::new();
+    doc.add_element(SketchElement {
+        id: 701,
+        page_index: 0,
+        seed: 8801,
+        kind: SketchKind::Ink {
+            samples: vec![
+                InkSample {
+                    point: Point2D { x: 45.0, y: 55.0 },
+                    pressure: 0.5,
+                    timestamp_ms: 0,
+                },
+                InkSample {
+                    point: Point2D { x: 145.0, y: 105.0 },
+                    pressure: 0.9,
+                    timestamp_ms: 16,
+                },
+                InkSample {
+                    point: Point2D { x: 235.0, y: 70.0 },
+                    pressure: 0.6,
+                    timestamp_ms: 32,
+                },
+            ],
+        },
+        style: SketchStyle {
+            stroke: Rgba8::new(15, 98, 254, 255),
+            stroke_width_pt: 5.0,
+            ..SketchStyle::default()
+        },
+    });
+    doc.add_element(SketchElement {
+        id: 702,
+        page_index: 0,
+        seed: 8802,
+        kind: SketchKind::FreeText {
+            bounds: PageRectPt {
+                left: 45.0,
+                top: 160.0,
+                right: 300.0,
+                bottom: 240.0,
+            },
+            text: String::from("Encrypted Zero-Ghost /AP Test"),
+            font: SketchFontFamily::Roboto,
+            font_size_pt: 16.0,
+        },
+        style: SketchStyle {
+            stroke: Rgba8::new(185, 28, 28, 255),
+            fill: None,
+            fill_style: FillStyle::None,
+            ..SketchStyle::default()
+        },
+    });
+    doc
+}
+
+fn verify_decrypted_ap_stripping(
+    engine: &PdfEngine,
+    decrypted: &[u8],
+    annotations: &SketchDocument,
+) {
+    // Confirm embedded /AP actually exists in the decrypted PDF before display stripping.
+    let (raw_ap_id, _, _, _) =
+        open_pdf_display_in_engine(engine, decrypted, &SketchDocument::new())
+            .expect("open decrypted PDF without stripping /AP");
+    assert!(
+        count_non_white_pixels(engine, raw_ap_id) > 100,
+        "decrypted PDF must contain visible /AP pixels when unstripped"
+    );
+    let _ = engine.close_document(raw_ap_id);
+
+    // Confirm explicit open_pdf_display_in_engine with non-empty annotations strips /AP.
+    let (stripped_id, _, _, _) = open_pdf_display_in_engine(engine, decrypted, annotations)
+        .expect("open decrypted PDF with /AP stripping");
+    assert_eq!(
+        count_non_white_pixels(engine, stripped_id),
+        0,
+        "open_pdf_display_in_engine with annotations must yield pure white PDFium tile"
+    );
+    let _ = engine.close_document(stripped_id);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "PDFium C FFI unsupported under Miri")]
+fn encrypted_pdf_ap_save_reload_delete_zero_ghost_roundtrip() {
+    let blank_pdf = build_blank_synthetic_pdf_bytes();
+    let mut doc = build_encrypted_zero_ghost_doc();
+
+    let dir = temp_test_dir("encrypted_ap_zero_ghost");
+    let enc_path = dir.join("protected.pdf");
+    let secret = Zeroizing::new(String::from("k9t3m2"));
+    let encrypt_opts = EncryptOptions {
+        user_passcode: secret.clone(),
+        owner_passphrase: None,
+        mode: ProtectionMode::QuickPermutation6,
+        permissions: PdfPermissions::allow_all(),
+        encrypt_metadata: true,
+    };
+
+    protect_and_save_pdf(None, Some(&blank_pdf), &doc, &enc_path, &encrypt_opts)
+        .expect("protect_and_save_pdf must write AES-256 R6 PDF");
+
+    let engine = PdfEngine::new(PdfEngineConfig::default()).expect("PdfEngine initializes");
+
+    let decrypted_bytes = match open_possibly_encrypted_pdf(&engine, &enc_path, Some(&secret))
+        .expect("unlock and open encrypted PDF")
+    {
+        OpenPdfOutcome::Opened {
+            doc_id,
+            annotations,
+            source_bytes,
+            was_encrypted,
+            ..
+        } => {
+            assert!(
+                was_encrypted,
+                "open_possibly_encrypted_pdf must report was_encrypted == true"
+            );
+            assert_eq!(
+                annotations, doc,
+                "unlocked encrypted PDF must restore Ink + FreeText annotations 100%"
+            );
+            assert_eq!(
+                count_non_white_pixels(&engine, doc_id),
+                0,
+                "open_pdf_display_in_engine must strip /AP cleanly so PDFium tile is pure white"
+            );
+            let _ = engine.close_document(doc_id);
+
+            let decrypted = source_bytes.expect("decrypted plaintext bytes returned");
+            verify_decrypted_ap_stripping(&engine, &decrypted, &annotations);
+            decrypted
+        }
+        other => {
+            panic!("correct passcode must unlock AES-256 R6 PDF, got {other:?}")
+        }
+    };
+
+    // Clear annotations, strip them cleanly into plaintext bytes, and re-encrypt.
+    doc.elements.clear();
+    let plaintext_cleared_bytes = save_annotations_to_pdf_bytes(&decrypted_bytes, &doc)
+        .expect("clear annotations from decrypted plaintext PDF bytes");
+    protect_and_save_pdf(
+        None,
+        Some(&plaintext_cleared_bytes),
+        &doc,
+        &enc_path,
+        &encrypt_opts,
+    )
+    .expect("re-encrypt cleared plaintext PDF");
+
+    match open_possibly_encrypted_pdf(&engine, &enc_path, Some(&secret))
+        .expect("re-unlock and open cleared encrypted PDF")
+    {
+        OpenPdfOutcome::Opened {
+            doc_id,
+            annotations,
+            was_encrypted,
+            ..
+        } => {
+            assert!(
+                was_encrypted,
+                "reopened encrypted PDF must report was_encrypted == true"
+            );
+            assert!(
+                annotations.elements.is_empty(),
+                "cleared encrypted PDF must have zero remaining annotations"
+            );
+            assert_eq!(
+                count_non_white_pixels(&engine, doc_id),
+                0,
+                "cleared encrypted PDF must render 100% pure white with zero ghost /AP pixels"
+            );
+            let _ = engine.close_document(doc_id);
+        }
+        other => {
+            panic!("correct passcode must unlock re-encrypted cleared PDF, got {other:?}")
+        }
+    }
+
+    let _ = fs::remove_dir_all(&dir);
 }

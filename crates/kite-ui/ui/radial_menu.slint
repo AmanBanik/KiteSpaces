@@ -14,10 +14,12 @@ export component RadialPieMenu inherits Rectangle {
     in property <int> active-tool: 1;
     in property <bool> can-beautify: false;
     in property <bool> auto-beautify: false;
+    in property <bool> zen-mode: false;
 
     callback select-tool(int);
     callback beautify-writing();
     callback toggle-auto-beautify();
+    callback exit-zen();
     callback dismiss();
 
     property <length> menu-size: 248px;
@@ -158,7 +160,7 @@ export component RadialPieMenu inherits Rectangle {
 
     // Contextual right-click / two-finger action strip docked beneath radial disc
     if (root.open): Rectangle {
-        property <length> strip-w: 224px;
+        property <length> strip-w: root.zen-mode ? min(max(224px, root.width - 24px), 328px) : 224px;
         property <length> disc-y: clamp(root.center-y - root.half-size, 12px, max(12px, root.height - root.menu-size - 56px));
 
         x: clamp(root.center-x - self.strip-w / 2, 12px, max(12px, root.width - self.strip-w - 12px));
@@ -178,6 +180,35 @@ export component RadialPieMenu inherits Rectangle {
             padding: 4px;
             spacing: 4px;
             alignment: center;
+
+            if (root.zen-mode): Rectangle {
+                width: 98px;
+                height: 24px;
+                border-radius: KiteTheme.radius-sm;
+                background: zen-exit-touch.has-hover ? KiteTheme.accent : KiteTheme.accent-soft;
+                border-width: 1px;
+                border-color: KiteTheme.accent;
+
+                animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
+
+                Text {
+                    text: "Exit Zen (Esc)";
+                    color: zen-exit-touch.has-hover ? KiteTheme.accent-fg : KiteTheme.accent;
+                    font-family: KiteTheme.font-sans;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                zen-exit-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.exit-zen();
+                        root.dismiss();
+                    }
+                }
+            }
 
             Rectangle {
                 horizontal-stretch: 1;

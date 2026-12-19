@@ -27,6 +27,12 @@ export component Viewport inherits Rectangle {
     in property <int> active-tool: 0;
     in property <bool> page-dark-mode: false;
     in property <[string]> recent-files;
+    in property <image> welcome-bg-image;
+    in property <bool> welcome-bg-ready: false;
+    in property <image> welcome-icon-image;
+    in property <bool> welcome-icon-ready: false;
+    in property <bool> pane-loading: false;
+    in property <string> pane-loading-label: "Opening PDF...";
 
     in property <bool> text-editor-open: false;
     in property <length> text-editor-x: 0px;
@@ -87,13 +93,14 @@ export component Viewport inherits Rectangle {
         }
     }
 
-    // Atmospheric v1.00 halftone identity artwork behind welcome state
+    // Atmospheric v1.00 halftone identity artwork behind welcome state (decoded off-thread)
     if (!root.has-doc): Image {
         width: 100%;
         height: 100%;
-        source: @image-url("../../../assets/branding/v1_00_identity_bg.jpg");
+        source: root.welcome-bg-image;
         image-fit: cover;
-        opacity: KiteTheme.dark-mode ? 0.22 : 0.18;
+        opacity: root.welcome-bg-ready ? (KiteTheme.dark-mode ? 0.22 : 0.18) : 0.0;
+        animate opacity { duration: 180ms; easing: ease-out; }
     }
 
     // Empty state card when no document is open in this pane
@@ -117,11 +124,29 @@ export component Viewport inherits Rectangle {
 
                     HorizontalLayout {
                         alignment: center;
-                        Image {
-                            source: @image-url("../../../assets/icons/kitepdf-icon-256.png");
+                        if (root.welcome-icon-ready): Image {
+                            source: root.welcome-icon-image;
                             width: 84px;
                             height: 84px;
                             image-fit: contain;
+                        }
+                        if (!root.welcome-icon-ready): Rectangle {
+                            width: 84px;
+                            height: 84px;
+                            border-radius: 20px;
+                            background: KiteTheme.accent-soft;
+                            border-width: 1px;
+                            border-color: KiteTheme.hairline-strong;
+
+                            Text {
+                                text: "K";
+                                color: KiteTheme.accent;
+                                font-family: KiteTheme.font-sans;
+                                font-size: 38px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
                     }
 
@@ -572,6 +597,43 @@ export component Viewport inherits Rectangle {
                     mouse-cursor: pointer;
                     clicked => { root.cancel-text-annotation(); }
                 }
+            }
+        }
+    }
+
+    // Non-blocking loading / hydration status pill
+    if (root.pane-loading): Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 16px;
+        height: 32px;
+        border-radius: 16px;
+        background: KiteTheme.elevated-bg;
+        border-width: 1px;
+        border-color: KiteTheme.hairline-strong;
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 8px;
+            alignment: center;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: KiteTheme.accent;
+                }
+            }
+
+            Text {
+                text: root.pane-loading-label;
+                color: KiteTheme.text-primary;
+                font-family: KiteTheme.font-sans;
+                font-size: 12px;
+                font-weight: 500;
+                vertical-alignment: center;
             }
         }
     }

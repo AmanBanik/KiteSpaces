@@ -18,8 +18,8 @@ use kite_core_types::{
 use kite_crypto::{validate_and_wrap, CryptoError, EncryptOptions, PdfPermissions, ProtectionMode};
 use kite_pdf_engine::{PdfEngine, PdfEngineConfig};
 use kite_sketch::{
-    pdf_export, FillStyle, SketchDocument, SketchElement, SketchError, SketchFontFamily,
-    SketchKind, SketchStyle, StrokePattern,
+    pdf_export, SketchDocument, SketchElement, SketchError, SketchFontFamily, SketchKind,
+    SketchStyle,
 };
 use kite_utils::{ExportImageFormat, PageSizePreset, PptxExportMode};
 use slint::language::{DragAction, PointerEvent, PointerEventButton, PointerEventKind};
@@ -30,11 +30,16 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 pub mod compositor;
 pub mod dialogs;
+pub mod file_dialog;
 pub mod gpu;
+pub mod input_state;
 pub mod ml_bridge;
 pub mod os_integration;
 pub mod print;
 pub mod sketch_bridge;
+pub mod snappy_controller;
+pub mod split_pane;
+pub mod startup;
 pub mod stylus;
 pub mod toolkit_bridge;
 pub mod workspace;
@@ -65,17 +70,39 @@ use crate::compositor::{
     max_content_width_px, PageLayoutRect, TileComposeConfig, TileFilterOptions, TileImageCache,
     ViewportWindow,
 };
-use crate::dialogs::{pick_open_pdfs, pick_save_pdf, sanitize_dialog_filename};
+use crate::dialogs::{pick_save_pdf, sanitize_dialog_filename};
+use crate::file_dialog::{
+    parse_dropped_pdf_paths, sanitize_and_open_external_uri, spawn_load_paths,
+    validate_external_uri, FileDialogGuard, LoadedPdfFile,
+};
 use crate::gpu::{
     low_power_wgpu_settings, probe_low_power_adapters, select_low_power_backend, DamageScheduler,
+};
+use crate::input_state::{
+    active_tab_id_for_close, clamp_page_step, resolve_escape_action, step_search_hit_index,
+    EscapeAction, EscapeContext,
 };
 use crate::ml_bridge::MlBridge;
 use crate::os_integration::{CliArgs, OsIntegrationError};
 use crate::print::{print_document, PrintError, PrintRequest};
 use crate::sketch_bridge::{
     build_pane_sketch_overlays_2d, build_shape_element, collect_text_selection_in_drag,
-    hit_test_editable_text, page_pt_to_viewport_px_2d, save_tab_annotations_to_path,
-    viewport_px_to_page_pt_2d, LiveSketchPreview,
+    compose_sketch_style_with_opacity, hit_test_editable_text, page_pt_to_viewport_px_2d,
+    save_tab_annotations_to_path, viewport_px_to_page_pt_2d, LiveSketchPreview, SKETCH_FILL_COLORS,
+    SKETCH_OPACITIES, SKETCH_STROKE_COLORS, SKETCH_STROKE_WIDTHS_PT,
+};
+use crate::snappy_controller::{
+    auto_snappy_if_enabled, format_beautify_banner, resolve_lasso_page_rect, run_snappy_active_tab,
+    run_snappy_in_region, AutoSnappyMode, ViewportLassoRect,
+};
+use crate::split_pane::{
+    close_pane as close_split_pane_in_workspace, header_titles as split_header_titles,
+    resolve_open_target_pane, toggle_split as toggle_split_in_workspace, PaneLoadingState,
+};
+use crate::startup::{
+    handle_print_adapter_info, handle_register_default_viewer, handle_unregister_default_viewer,
+    register_sketch_fonts_with_slint, spawn_bootstrap_worker, BootstrapPayload, StartupDiagMode,
+    StartupTimer,
 };
 use crate::stylus::{
     HardwareTouchTracker, PointerKind, PointerPhase, PointerSample, SketchTool, StylusAction,
@@ -84,9 +111,9 @@ use crate::stylus::{
 use crate::toolkit_bridge::{
     apply_page_surgery_to_file, compile_images_to_pdf_file, export_pdf_pages_as_images,
     export_pdf_to_pptx_file, merge_pdf_files, open_pdf_display_in_engine,
-    open_possibly_encrypted_pdf, pick_export_folder, pick_image_files, pick_merge_pdfs,
-    pick_save_pptx, protect_and_save_pdf, resolve_pdf_bytes, OpenPdfOutcome, PasscodeValidationUi,
-    PdfTabSource,
+    open_possibly_encrypted_pdf, open_possibly_encrypted_pdf_from_bytes, pick_export_folder,
+    pick_image_files, pick_merge_pdfs, pick_save_pptx, protect_and_save_pdf, resolve_pdf_bytes,
+    OpenPdfOutcome, PasscodeValidationUi, PdfTabSource,
 };
 use crate::workspace::{
     compute_cursor_zoom_scroll, load_session, save_session, NavJumpEntry, PaneId, PinSnippetItem,
@@ -140,87 +167,6 @@ pub enum UiError {
     /// Filesystem I/O failure.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-}
-
-const SKETCH_STROKE_COLORS: [Rgba8; 5] = [
-    Rgba8::new(30, 41, 59, 255),
-    Rgba8::new(10, 132, 255, 255),
-    Rgba8::new(239, 68, 68, 255),
-    Rgba8::new(16, 185, 129, 255),
-    Rgba8::new(245, 158, 11, 255),
-];
-
-const SKETCH_FILL_COLORS: [Option<Rgba8>; 6] = [
-    None,
-    Some(Rgba8::new(147, 197, 253, 255)),
-    Some(Rgba8::new(252, 211, 77, 255)),
-    Some(Rgba8::new(134, 239, 172, 255)),
-    Some(Rgba8::new(253, 164, 175, 255)),
-    Some(Rgba8::new(203, 213, 225, 255)),
-];
-
-const SKETCH_STROKE_WIDTHS_PT: [f32; 3] = [1.5, 2.5, 4.5];
-const SKETCH_OPACITIES: [f32; 2] = [1.0, 0.42];
-
-fn compose_sketch_style_with_opacity(
-    stroke_color_idx: usize,
-    fill_color_idx: usize,
-    fill_style_idx: usize,
-    stroke_width_idx: usize,
-    stroke_pattern_idx: usize,
-    stroke_opacity_idx: usize,
-) -> SketchStyle {
-    let mut style = compose_sketch_style(
-        stroke_color_idx,
-        fill_color_idx,
-        fill_style_idx,
-        stroke_width_idx,
-        stroke_pattern_idx,
-    );
-    style.opacity = SKETCH_OPACITIES[stroke_opacity_idx % SKETCH_OPACITIES.len()];
-    style
-}
-
-fn compose_sketch_style(
-    stroke_color_idx: usize,
-    fill_color_idx: usize,
-    fill_style_idx: usize,
-    stroke_width_idx: usize,
-    stroke_pattern_idx: usize,
-) -> SketchStyle {
-    let stroke = SKETCH_STROKE_COLORS[stroke_color_idx % SKETCH_STROKE_COLORS.len()];
-    let fill_base = SKETCH_FILL_COLORS[fill_color_idx % SKETCH_FILL_COLORS.len()].unwrap_or(stroke);
-    let stroke_width_pt = SKETCH_STROKE_WIDTHS_PT[stroke_width_idx % SKETCH_STROKE_WIDTHS_PT.len()];
-    let (fill_style, fill) = match fill_style_idx % 4 {
-        1 => (
-            FillStyle::Solid,
-            Some(Rgba8::new(fill_base.r, fill_base.g, fill_base.b, 72)),
-        ),
-        2 => (
-            FillStyle::Hachure,
-            Some(Rgba8::new(fill_base.r, fill_base.g, fill_base.b, 185)),
-        ),
-        3 => (
-            FillStyle::CrossHatch,
-            Some(Rgba8::new(fill_base.r, fill_base.g, fill_base.b, 185)),
-        ),
-        _ => (FillStyle::None, None),
-    };
-    let stroke_pattern = match stroke_pattern_idx % 3 {
-        1 => StrokePattern::Dashed,
-        2 => StrokePattern::Dotted,
-        _ => StrokePattern::Solid,
-    };
-    SketchStyle {
-        stroke,
-        fill,
-        fill_style,
-        stroke_pattern,
-        stroke_width_pt,
-        roughness: 1.0,
-        bowing: 1.0,
-        opacity: 1.0,
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -326,12 +272,29 @@ impl ToolkitStatus {
     }
 }
 
+enum PendingAsyncEvent {
+    Bootstrap {
+        payload: Box<BootstrapPayload>,
+        cli_files: Vec<PathBuf>,
+        timer: StartupTimer,
+    },
+    LoadedPdfs {
+        pane: PaneId,
+        files: Vec<LoadedPdfFile>,
+    },
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent modal dialog visibility flags"
 )]
 struct AppController {
-    engine: PdfEngine,
+    engine: Option<PdfEngine>,
+    dialog_guard: FileDialogGuard,
+    pane_loading: PaneLoadingState,
+    pending_loaded_opens: Vec<(PaneId, PathBuf, Arc<[u8]>)>,
+    async_load_tx: crossbeam_channel::Sender<PendingAsyncEvent>,
+    async_load_rx: crossbeam_channel::Receiver<PendingAsyncEvent>,
     workspace: WorkspaceState,
     default_preset: RenderPreset,
     pane_viewports: [(f32, f32); 2],
@@ -377,6 +340,10 @@ struct AppController {
     pending_text: Option<PendingTextAnnotation>,
     start_instant: Instant,
     status_banner: String,
+    last_toast_text: String,
+    toast_timer: Option<slint::Timer>,
+    zen_entry_pill_visible: bool,
+    zen_pill_timer: Option<slint::Timer>,
     damage: DamageScheduler,
     tile_image_cache: TileImageCache,
     tile_damage_pending: Arc<AtomicBool>,
@@ -408,8 +375,22 @@ struct AppController {
 
 impl AppController {
     fn new(engine: PdfEngine, default_preset: RenderPreset) -> Self {
+        Self::new_with_engine(Some(engine), default_preset)
+    }
+
+    fn new_deferred(default_preset: RenderPreset) -> Self {
+        Self::new_with_engine(None, default_preset)
+    }
+
+    fn new_with_engine(engine: Option<PdfEngine>, default_preset: RenderPreset) -> Self {
+        let (async_load_tx, async_load_rx) = crossbeam_channel::unbounded();
         Self {
             engine,
+            dialog_guard: FileDialogGuard::new(),
+            pane_loading: PaneLoadingState::default(),
+            pending_loaded_opens: Vec::new(),
+            async_load_tx,
+            async_load_rx,
             workspace: WorkspaceState::new(),
             default_preset,
             pane_viewports: [(960.0, 720.0), (480.0, 720.0)],
@@ -455,6 +436,10 @@ impl AppController {
             pending_text: None,
             start_instant: Instant::now(),
             status_banner: String::new(),
+            last_toast_text: String::new(),
+            toast_timer: None,
+            zen_entry_pill_visible: false,
+            zen_pill_timer: None,
             damage: DamageScheduler::new(),
             tile_image_cache: TileImageCache::default(),
             tile_damage_pending: Arc::new(AtomicBool::new(false)),
@@ -504,8 +489,75 @@ impl AppController {
         u64::try_from(self.start_instant.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
+    fn engine_ref(&self) -> Result<&PdfEngine, UiError> {
+        self.engine
+            .as_ref()
+            .ok_or_else(|| UiError::Engine(EngineError::WorkerDisconnected))
+    }
+
+    fn engine_cloned(&self) -> Result<PdfEngine, UiError> {
+        self.engine_ref().cloned()
+    }
+
+    fn attach_engine(&mut self, engine: PdfEngine) {
+        self.engine = Some(engine);
+        let queued = std::mem::take(&mut self.pending_loaded_opens);
+        for (pane, path, bytes) in queued {
+            if let Err(err) = self.open_loaded_pdf_in_pane(pane, &path, bytes) {
+                self.status_banner = format!("Open failed: {err}");
+            }
+        }
+    }
+
     fn open_pdf_path(&mut self, path: &Path) -> Result<Option<TabId>, UiError> {
-        match open_possibly_encrypted_pdf(&self.engine, path, None)? {
+        let engine = self.engine_ref()?.clone();
+        match open_possibly_encrypted_pdf(&engine, path, None)? {
+            OpenPdfOutcome::Opened {
+                doc_id,
+                metadata,
+                pages,
+                outline,
+                annotations,
+                source_bytes,
+                was_encrypted,
+            } => {
+                let tab_id = self.mount_opened_pdf(OpenedPdfMount {
+                    path: Some(path.to_path_buf()),
+                    doc_id,
+                    metadata,
+                    pages,
+                    outline,
+                    annotations,
+                    source_bytes,
+                    was_encrypted,
+                    unlocked_passcode: None,
+                    unlocked_encrypt_mode: None,
+                    unlocked_permissions: None,
+                });
+                Ok(Some(tab_id))
+            }
+            OpenPdfOutcome::PasswordRequired { path, .. } => {
+                self.open_unlock_prompt(&path);
+                Ok(None)
+            }
+        }
+    }
+
+    fn open_loaded_pdf_in_pane(
+        &mut self,
+        pane: PaneId,
+        path: &Path,
+        bytes: Arc<[u8]>,
+    ) -> Result<Option<TabId>, UiError> {
+        let Some(engine) = self.engine.clone() else {
+            self.pending_loaded_opens
+                .push((pane, path.to_path_buf(), bytes));
+            return Ok(None);
+        };
+        if self.workspace.split.enabled {
+            self.workspace.split.active_pane = pane;
+        }
+        match open_possibly_encrypted_pdf_from_bytes(&engine, path, &bytes, None)? {
             OpenPdfOutcome::Opened {
                 doc_id,
                 metadata,
@@ -632,8 +684,9 @@ impl AppController {
             )?;
         }
 
+        let engine = self.engine_ref()?.clone();
         let (new_doc_id, _meta, new_pages, new_outline) =
-            open_pdf_display_in_engine(&self.engine, &plaintext_bytes, &tab.annotations)?;
+            open_pdf_display_in_engine(&engine, &plaintext_bytes, &tab.annotations)?;
 
         if let Some(t) = self.workspace.tabs.iter_mut().find(|t| t.tab_id == tab_id) {
             t.doc_id = new_doc_id;
@@ -651,7 +704,9 @@ impl AppController {
         }
 
         if old_doc_id != new_doc_id && !self.workspace.tabs.iter().any(|t| t.doc_id == old_doc_id) {
-            let _ = self.engine.close_document(old_doc_id);
+            if let Some(ref engine) = self.engine {
+                let _ = engine.close_document(old_doc_id);
+            }
             self.tile_image_cache.remove_doc(old_doc_id);
             self.clear_doc_caches(old_doc_id);
         }
@@ -910,7 +965,9 @@ impl AppController {
         if let Some(doc_id) = self.workspace.close_tab(tab_id) {
             let still_used = self.workspace.tabs.iter().any(|t| t.doc_id == doc_id);
             if !still_used {
-                let _ = self.engine.close_document(doc_id);
+                if let Some(ref engine) = self.engine {
+                    let _ = engine.close_document(doc_id);
+                }
                 self.tile_image_cache.remove_doc(doc_id);
                 self.clear_doc_caches(doc_id);
                 let removed_ids: Vec<u64> = self
@@ -966,7 +1023,8 @@ impl AppController {
             }
             let chars = self
                 .engine
-                .extract_page_text(doc_id, page_index)
+                .as_ref()
+                .and_then(|engine| engine.extract_page_text(doc_id, page_index).ok())
                 .unwrap_or_default();
             self.page_text_cache.insert((doc_id, page_index), chars);
         }
@@ -982,7 +1040,8 @@ impl AppController {
             }
             let links = self
                 .engine
-                .extract_page_links(doc_id, page_index)
+                .as_ref()
+                .and_then(|engine| engine.extract_page_links(doc_id, page_index).ok())
                 .unwrap_or_default();
             self.page_links_cache.insert((doc_id, page_index), links);
         }
@@ -1092,7 +1151,8 @@ impl AppController {
         });
         self.workspace.accent_preset = snapshot.accent;
         self.workspace.dark_mode = snapshot.dark_mode;
-        self.workspace.auto_beautify_writing = snapshot.auto_beautify_writing;
+        // Guard against legacy or manually edited snapshots leaving Auto-Snappy armed on boot.
+        self.workspace.auto_beautify_writing = false;
         self.workspace
             .recent_files
             .clone_from(&snapshot.recent_files);
@@ -1251,26 +1311,30 @@ impl AppController {
             height_px: vp_h,
         };
         let pages = Self::visible_page_cards(&layouts, viewport);
-        let composed = compose_visible_tiles_in_viewport_cached(
-            &self.engine,
-            tab.doc_id,
-            &layouts,
-            viewport,
-            TileComposeConfig {
-                zoom_pct: tab.effective_zoom_pct,
-                preset: tab.preset,
-                rotation_steps_cw: tab.rotation_steps_cw,
-                filters: TileFilterOptions {
-                    scan_clean: tab.scan_clean,
-                    page_dark_mode: tab.page_dark_mode,
+        let composed = if let Some(ref engine) = self.engine {
+            compose_visible_tiles_in_viewport_cached(
+                engine,
+                tab.doc_id,
+                &layouts,
+                viewport,
+                TileComposeConfig {
+                    zoom_pct: tab.effective_zoom_pct,
+                    preset: tab.preset,
+                    rotation_steps_cw: tab.rotation_steps_cw,
+                    filters: TileFilterOptions {
+                        scan_clean: tab.scan_clean,
+                        page_dark_mode: tab.page_dark_mode,
+                    },
                 },
-            },
-            &mut self.tile_image_cache,
-        )
-        .unwrap_or_else(|err| {
-            warn!(error = %err, "tile composition error");
+                &mut self.tile_image_cache,
+            )
+            .unwrap_or_else(|err| {
+                warn!(error = %err, "tile composition error");
+                Vec::new()
+            })
+        } else {
             Vec::new()
-        });
+        };
 
         let tiles: Vec<UiTile> = composed
             .into_iter()
@@ -1429,6 +1493,13 @@ impl AppController {
         window.set_ocr_result_text(SharedString::from(self.ocr_result_text.as_str()));
         window.set_ocr_result_meta(SharedString::from(self.ocr_result_meta.as_str()));
         window.set_status_banner(SharedString::from(self.status_banner.as_str()));
+        window.set_zen_entry_pill_visible(self.zen_entry_pill_visible);
+        self.sync_toast_auto_dismiss(window);
+        let pane_titles = split_header_titles(&self.workspace);
+        window.set_primary_pane_title(SharedString::from(pane_titles.primary_title.as_str()));
+        window.set_secondary_pane_title(SharedString::from(pane_titles.secondary_title.as_str()));
+        window.set_primary_pane_loading(self.pane_loading.primary);
+        window.set_secondary_pane_loading(self.pane_loading.secondary);
 
         window.set_active_tool(self.stylus.active_tool.to_index());
         window.set_stroke_color_idx(usize_to_i32_saturating(self.stroke_color_idx));
@@ -1459,6 +1530,29 @@ impl AppController {
             }
             window.set_text_editor_open(false);
         }
+    }
+
+    fn sync_toast_auto_dismiss(&mut self, window: &MainWindow) {
+        if self.status_banner == self.last_toast_text {
+            return;
+        }
+        self.last_toast_text.clone_from(&self.status_banner);
+        if self.status_banner.is_empty() {
+            self.toast_timer = None;
+            return;
+        }
+        let weak_toast = window.as_weak();
+        let timer = slint::Timer::default();
+        timer.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(2500),
+            move || {
+                if let Some(win) = weak_toast.upgrade() {
+                    win.invoke_dismiss_status_banner();
+                }
+            },
+        );
+        self.toast_timer = Some(timer);
     }
 
     fn sync_secondary_pane_ui(&mut self, window: &MainWindow) {
@@ -1738,11 +1832,15 @@ impl AppController {
 /// # Errors
 /// Returns [`UiError`] if GPU backend selection, `PDFium` initialization,
 /// OS registration, headless validation, or Slint event-loop execution fails.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "public CLI entrypoint takes ownership of parsed CliArgs"
-)]
 pub fn run_app(cli: CliArgs) -> Result<(), UiError> {
+    run_app_with_start(cli, Instant::now())
+}
+
+/// Runs `KitePDF` using an explicit monotonic launch timestamp `t0` for `--diag-startup` telemetry.
+///
+/// # Errors
+/// Returns [`UiError`] if backend initialization, OS registration, or event-loop execution fails.
+pub fn run_app_with_start(cli: CliArgs, t0: Instant) -> Result<(), UiError> {
     if cli.print_adapter_info {
         return handle_print_adapter_info();
     }
@@ -1756,7 +1854,16 @@ pub fn run_app(cli: CliArgs) -> Result<(), UiError> {
         return handle_headless_check(&cli);
     }
 
+    let diag_mode = if cli.diag_startup {
+        StartupDiagMode::Enabled
+    } else {
+        StartupDiagMode::Silent
+    };
+    let timer = StartupTimer::new(t0, diag_mode);
+    timer.mark("cli_parsed");
+
     let gpu_status = select_low_power_backend()?;
+    timer.mark("wgpu_backend_selected");
     info!(
         renderer = gpu_status.renderer,
         power_preference = ?gpu_status.power_preference,
@@ -1764,148 +1871,49 @@ pub fn run_app(cli: CliArgs) -> Result<(), UiError> {
         "KitePDF graphics backend initialized"
     );
 
-    let engine = PdfEngine::new(PdfEngineConfig::default())?;
-    let controller = Rc::new(RefCell::new(AppController::new(engine, cli.preset.into())));
-
-    {
-        let mut ctrl = controller.borrow_mut();
-        ctrl.setup_dialog_open = cli.setup;
-        if cli.files.is_empty() {
-            ctrl.restore_session_if_present();
-        } else {
-            for path in &cli.files {
-                if let Err(err) = ctrl.open_pdf_path(path) {
-                    warn!(path = %path.display(), error = %err, "failed to open CLI PDF");
-                    ctrl.status_banner = format!("Could not open {}: {err}", path.display());
-                }
-            }
-        }
-    }
-
-    register_sketch_fonts_with_slint();
+    let controller = Rc::new(RefCell::new(AppController::new_deferred(cli.preset.into())));
+    controller.borrow_mut().setup_dialog_open = cli.setup;
 
     let window = MainWindow::new()?;
+    timer.mark("window_created");
     wire_window_callbacks(&window, &controller);
     install_hardware_touch_hook(&window, &controller);
-
-    {
-        let ctrl = controller.borrow();
-        let pending = Arc::clone(&ctrl.tile_damage_pending);
-        let weak_win = window.as_weak();
-        ctrl.engine.set_damage_callback(Some(Arc::new(move || {
-            if !pending.swap(true, Ordering::AcqRel) {
-                let weak_cb = weak_win.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(win) = weak_cb.upgrade() {
-                        win.invoke_tile_cache_damaged();
-                    }
-                });
-            }
-        })));
-    }
-
     {
         let mut ctrl = controller.borrow_mut();
         ctrl.sync_ui(&window);
+    }
+
+    window.show()?;
+    timer.mark("window_shown");
+
+    {
+        let tx_boot = controller.borrow().async_load_tx.clone();
+        let weak_win = window.as_weak();
+        let cli_files = cli.files;
+        let post_timer = timer.clone();
+        spawn_bootstrap_worker(timer, move |payload| {
+            let _ = tx_boot.send(PendingAsyncEvent::Bootstrap {
+                payload: Box::new(payload),
+                cli_files,
+                timer: post_timer,
+            });
+            if let Some(win) = weak_win.upgrade() {
+                win.invoke_drain_async_loads();
+            }
+        });
     }
 
     window.run()?;
 
     {
         let mut ctrl = controller.borrow_mut();
-        ctrl.engine.set_damage_callback(None);
+        if let Some(ref engine) = ctrl.engine {
+            engine.set_damage_callback(None);
+        }
         ctrl.clear_password_dialog(Some(&window));
         ctrl.persist_session();
     }
     Ok(())
-}
-
-fn register_sketch_fonts_with_slint() {
-    use std::sync::Arc;
-
-    use slint::fontique_012::fontique;
-
-    let mut collection = fontique::Collection::new(fontique::CollectionOptions {
-        shared: true,
-        system_fonts: true,
-    });
-    for family in [SketchFontFamily::Roboto, SketchFontFamily::HandLettered] {
-        let bytes = kite_sketch::fonts::font_bytes(family);
-        let blob = fontique::Blob::new(Arc::new(bytes));
-        let _ = collection.register_fonts(blob, None);
-    }
-    // Ignore platform-already-initialized errors cleanly in tests or repeated runs.
-    let _ = slint::fontique_012::set_shared_collection(collection);
-}
-
-fn handle_print_adapter_info() -> Result<(), UiError> {
-    let settings = low_power_wgpu_settings();
-    let adapters = probe_low_power_adapters();
-    let mut out = std::io::stdout().lock();
-    writeln!(
-        out,
-        "KitePDF WGPU PowerPreference: {:?}",
-        settings.power_preference
-    )?;
-    if adapters.is_empty() {
-        writeln!(out, "No WGPU adapters detected.")?;
-    } else {
-        for (idx, adapter) in adapters.iter().enumerate() {
-            writeln!(
-                out,
-                "[{idx}] {} | type={:?} | backend={:?} | vendor=0x{:04x} | device=0x{:04x} | low_power_igpu={}",
-                adapter.name,
-                adapter.device_type,
-                adapter.backend,
-                adapter.vendor,
-                adapter.device_id,
-                adapter.is_integrated_or_low_power
-            )?;
-        }
-    }
-    Ok(())
-}
-
-fn handle_register_default_viewer() -> Result<(), UiError> {
-    let exe_path = std::env::current_exe()?;
-    #[cfg(target_os = "linux")]
-    {
-        let desktop_path = os_integration::install_linux_default_viewer(&exe_path)?;
-        info!(path = %desktop_path.display(), "registered KitePDF Linux desktop entry");
-        Ok(())
-    }
-    #[cfg(target_os = "windows")]
-    {
-        os_integration::install_windows_default_viewer(&exe_path)?;
-        info!("registered KitePDF Windows HKCU ProgID");
-        Ok(())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        let _ = exe_path;
-        Err(UiError::OsIntegration(
-            OsIntegrationError::UnsupportedPlatform,
-        ))
-    }
-}
-
-fn handle_unregister_default_viewer() -> Result<(), UiError> {
-    #[cfg(target_os = "linux")]
-    {
-        os_integration::uninstall_linux_default_viewer()?;
-        Ok(())
-    }
-    #[cfg(target_os = "windows")]
-    {
-        os_integration::uninstall_windows_default_viewer()?;
-        Ok(())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        Err(UiError::OsIntegration(
-            OsIntegrationError::UnsupportedPlatform,
-        ))
-    }
 }
 
 fn handle_headless_check(cli: &CliArgs) -> Result<(), UiError> {
@@ -1934,7 +1942,7 @@ fn handle_headless_check(cli: &CliArgs) -> Result<(), UiError> {
             960.0,
         );
         let tiles = compositor::compose_visible_tiles(
-            &ctrl.engine,
+            ctrl.engine_ref()?,
             tab.doc_id,
             &layouts,
             0.0,
@@ -1958,6 +1966,160 @@ fn handle_headless_check(cli: &CliArgs) -> Result<(), UiError> {
         ctrl.workspace.tabs.len()
     )?;
     Ok(())
+}
+
+fn apply_bootstrap_payload(
+    ctrl_rc: &Rc<RefCell<AppController>>,
+    weak: &slint::Weak<MainWindow>,
+    payload: BootstrapPayload,
+    cli_files: Vec<PathBuf>,
+    timer: &StartupTimer,
+) {
+    register_sketch_fonts_with_slint();
+    let (bg_img, icon_img) = payload.welcome_art.into_slint_images();
+    let mut initialized_engine = false;
+
+    if let Some(win) = weak.upgrade() {
+        if let Some(bg) = bg_img {
+            win.set_welcome_bg_image(bg);
+            win.set_welcome_bg_ready(true);
+        }
+        if let Some(icon) = icon_img {
+            win.set_welcome_icon_image(icon);
+            win.set_welcome_icon_ready(true);
+        }
+    }
+
+    {
+        let mut ctrl = ctrl_rc.borrow_mut();
+        match payload.engine_result {
+            Ok(engine) => {
+                let pending = Arc::clone(&ctrl.tile_damage_pending);
+                let cb_win = weak.clone();
+                engine.set_damage_callback(Some(Arc::new(move || {
+                    if !pending.swap(true, Ordering::AcqRel) {
+                        let weak_cb = cb_win.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(win) = weak_cb.upgrade() {
+                                win.invoke_tile_cache_damaged();
+                            }
+                        });
+                    }
+                })));
+                ctrl.attach_engine(engine);
+                initialized_engine = true;
+                if cli_files.is_empty() {
+                    ctrl.restore_session_if_present();
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, "PDFium worker bootstrap failed");
+                ctrl.status_banner = format!("PDF engine unavailable: {err}");
+            }
+        }
+    }
+
+    if initialized_engine && !cli_files.is_empty() {
+        let (target_pane, tx_cli) = {
+            let mut ctrl = ctrl_rc.borrow_mut();
+            let pane = resolve_open_target_pane(&ctrl.workspace, None);
+            ctrl.pane_loading.start_loading(pane);
+            (pane, ctrl.async_load_tx.clone())
+        };
+        let weak_cli = weak.clone();
+        spawn_load_paths(cli_files, move |loaded| {
+            let _ = tx_cli.send(PendingAsyncEvent::LoadedPdfs {
+                pane: target_pane,
+                files: loaded,
+            });
+            if let Some(win) = weak_cli.upgrade() {
+                win.invoke_drain_async_loads();
+            }
+        });
+    }
+
+    sync_weak_ui(ctrl_rc, weak);
+    timer.mark("bootstrap_complete");
+}
+
+fn apply_loaded_pdfs_to_pane(
+    ctrl_rc: &Rc<RefCell<AppController>>,
+    weak: &slint::Weak<MainWindow>,
+    target_pane: PaneId,
+    loaded_files: Vec<LoadedPdfFile>,
+) {
+    {
+        let mut ctrl = ctrl_rc.borrow_mut();
+        ctrl.pane_loading.finish_loading(target_pane);
+        for item in loaded_files {
+            match item.result {
+                Ok(bytes) => {
+                    if let Err(err) = ctrl.open_loaded_pdf_in_pane(target_pane, &item.path, bytes) {
+                        ctrl.status_banner = format!("Open failed: {err}");
+                    }
+                }
+                Err(err) => {
+                    ctrl.status_banner = format!("Open failed: {err}");
+                }
+            }
+        }
+    }
+    sync_weak_ui(ctrl_rc, weak);
+}
+
+fn sync_ctrl_ui(ctrl: &mut AppController, weak: &slint::Weak<MainWindow>) {
+    if let Some(win) = weak.upgrade() {
+        ctrl.sync_ui(&win);
+    }
+}
+
+fn sync_weak_ui(ctrl_rc: &Rc<RefCell<AppController>>, weak: &slint::Weak<MainWindow>) {
+    if let Some(win) = weak.upgrade() {
+        ctrl_rc.borrow_mut().sync_ui(&win);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ZenTransition {
+    Enter,
+    Exit,
+}
+
+fn set_zen_mode(
+    ctrl_rc: &Rc<RefCell<AppController>>,
+    weak: &slint::Weak<MainWindow>,
+    transition: ZenTransition,
+) {
+    {
+        let mut ctrl = ctrl_rc.borrow_mut();
+        match transition {
+            ZenTransition::Enter => {
+                ctrl.workspace.zen_mode = true;
+                ctrl.zen_entry_pill_visible = true;
+                let weak_ctrl = Rc::downgrade(ctrl_rc);
+                let weak_cb = weak.clone();
+                let timer = slint::Timer::default();
+                timer.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(2500),
+                    move || {
+                        let Some(rc) = weak_ctrl.upgrade() else {
+                            return;
+                        };
+                        rc.borrow_mut().zen_entry_pill_visible = false;
+                        sync_weak_ui(&rc, &weak_cb);
+                    },
+                );
+                ctrl.zen_pill_timer = Some(timer);
+            }
+            ZenTransition::Exit => {
+                ctrl.workspace.zen_mode = false;
+                ctrl.zen_entry_pill_visible = false;
+                ctrl.zen_pill_timer = None;
+            }
+        }
+    }
+    sync_weak_ui(ctrl_rc, weak);
 }
 
 #[expect(
@@ -2002,21 +2164,54 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     {
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
-        window.on_open_pdf(move || {
-            let paths = pick_open_pdfs();
-            if paths.is_empty() {
-                return;
-            }
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                for path in paths {
-                    if let Err(err) = ctrl.open_pdf_path(&path) {
-                        ctrl.status_banner = format!("Open failed: {err}");
+        window.on_drain_async_loads(move || {
+            let events: Vec<PendingAsyncEvent> = {
+                let ctrl = ctrl_rc.borrow();
+                ctrl.async_load_rx.try_iter().collect()
+            };
+            for event in events {
+                match event {
+                    PendingAsyncEvent::Bootstrap {
+                        payload,
+                        cli_files,
+                        timer,
+                    } => {
+                        apply_bootstrap_payload(&ctrl_rc, &weak, *payload, cli_files, &timer);
+                    }
+                    PendingAsyncEvent::LoadedPdfs { pane, files } => {
+                        apply_loaded_pdfs_to_pane(&ctrl_rc, &weak, pane, files);
                     }
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
+        });
+    }
+
+    {
+        let ctrl_rc = Rc::clone(controller);
+        let weak = weak_win.clone();
+        window.on_open_pdf(move || {
+            let started = {
+                let mut ctrl = ctrl_rc.borrow_mut();
+                let pane = resolve_open_target_pane(&ctrl.workspace, None);
+                let tx_done = ctrl.async_load_tx.clone();
+                let weak_done = weak.clone();
+                if ctrl.dialog_guard.try_spawn_open_pdfs(move |loaded| {
+                    let _ = tx_done.send(PendingAsyncEvent::LoadedPdfs {
+                        pane,
+                        files: loaded,
+                    });
+                    if let Some(win) = weak_done.upgrade() {
+                        win.invoke_drain_async_loads();
+                    }
+                }) {
+                    ctrl.pane_loading.start_loading(pane);
+                    true
+                } else {
+                    false
+                }
+            };
+            if started {
+                sync_weak_ui(&ctrl_rc, &weak);
             }
         });
     }
@@ -2025,17 +2220,29 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
         window.on_open_recent_file(move |idx| {
-            let path_opt = usize::try_from(idx)
-                .ok()
-                .and_then(|i| ctrl_rc.borrow().workspace.recent_files.get(i).cloned());
-            if let Some(path) = path_opt {
+            let open_spec = {
                 let mut ctrl = ctrl_rc.borrow_mut();
-                if let Err(err) = ctrl.open_pdf_path(&path) {
-                    ctrl.status_banner = format!("Open recent failed: {err}");
-                }
-            }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
+                let path_opt = usize::try_from(idx)
+                    .ok()
+                    .and_then(|i| ctrl.workspace.recent_files.get(i).cloned());
+                path_opt.map(|path| {
+                    let pane = resolve_open_target_pane(&ctrl.workspace, None);
+                    ctrl.pane_loading.start_loading(pane);
+                    (pane, path, ctrl.async_load_tx.clone())
+                })
+            };
+            if let Some((pane, path, tx_done)) = open_spec {
+                sync_weak_ui(&ctrl_rc, &weak);
+                let weak_done = weak.clone();
+                spawn_load_paths(vec![path], move |loaded| {
+                    let _ = tx_done.send(PendingAsyncEvent::LoadedPdfs {
+                        pane,
+                        files: loaded,
+                    });
+                    if let Some(win) = weak_done.upgrade() {
+                        win.invoke_drain_async_loads();
+                    }
+                });
             }
         });
     }
@@ -2045,9 +2252,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_open_shortcuts_dialog(move || {
             ctrl_rc.borrow_mut().shortcuts_dialog_open = true;
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2056,9 +2261,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_dismiss_shortcuts_dialog(move || {
             ctrl_rc.borrow_mut().shortcuts_dialog_open = false;
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2085,13 +2288,13 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                                 .tab_for_pane(PaneId::Secondary)
                                 .is_some_and(|t| t.doc_id == old_doc_id));
                     if !still_shown {
-                        let _ = ctrl.engine.shed_inactive_doc(old_doc_id, Some(keep_pg));
+                        if let Some(ref engine) = ctrl.engine {
+                            let _ = engine.shed_inactive_doc(old_doc_id, Some(keep_pg));
+                        }
                     }
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2102,9 +2305,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             if let Ok(id) = u64::try_from(tab_id) {
                 ctrl_rc.borrow_mut().request_close_tab(id);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2149,9 +2350,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_confirm_cancel(move || {
             ctrl_rc.borrow_mut().confirm_cancel();
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2162,9 +2361,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             if let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) {
                 ctrl_rc.borrow_mut().workspace.reorder_tab(f, t);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2172,10 +2369,44 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
         window.on_toggle_split(move || {
-            ctrl_rc.borrow_mut().workspace.toggle_split(None);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
+            toggle_split_in_workspace(&mut ctrl_rc.borrow_mut().workspace);
+            sync_weak_ui(&ctrl_rc, &weak);
+        });
+    }
+
+    {
+        let ctrl_rc = Rc::clone(controller);
+        let weak = weak_win.clone();
+        window.on_close_split_pane(move |pane_id| {
+            {
+                let mut ctrl = ctrl_rc.borrow_mut();
+                let closing_pane = split_pane::pane_from_index(pane_id);
+                let prev_doc = ctrl
+                    .workspace
+                    .tab_for_pane(closing_pane)
+                    .map(|t| (t.doc_id, t.current_page));
+                if close_split_pane_in_workspace(&mut ctrl.workspace, pane_id) {
+                    ctrl.stylus.clear_selection();
+                    ctrl.pane_loading.finish_loading(closing_pane);
+                    if let Some((old_doc_id, keep_pg)) = prev_doc {
+                        let still_shown = ctrl
+                            .workspace
+                            .tab_for_pane(PaneId::Primary)
+                            .is_some_and(|t| t.doc_id == old_doc_id)
+                            || (ctrl.workspace.split.enabled
+                                && ctrl
+                                    .workspace
+                                    .tab_for_pane(PaneId::Secondary)
+                                    .is_some_and(|t| t.doc_id == old_doc_id));
+                        if !still_shown {
+                            if let Some(ref engine) = ctrl.engine {
+                                let _ = engine.shed_inactive_doc(old_doc_id, Some(keep_pg));
+                            }
+                        }
+                    }
+                }
             }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2187,9 +2418,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.workspace.sidebar_open = !ctrl.workspace.sidebar_open;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2205,9 +2434,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     ThemePreference::Dark | ThemePreference::System => true,
                 };
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2219,9 +2446,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.workspace.accent_preset = ctrl.workspace.accent_preset.cycle();
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2234,9 +2459,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 ctrl.setup_dialog_open = true;
                 ctrl.setup_status_message.clear();
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2248,9 +2471,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.setup_dialog_open = false;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2264,9 +2485,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     ctrl.workspace.accent_preset = preset;
                     ctrl.setup_status_message = format!("Selected {} palette", preset.label());
                 }
-                if let Some(win) = weak.upgrade() {
-                    ctrl_rc.borrow_mut().sync_ui(&win);
-                }
+                sync_weak_ui(&ctrl_rc, &weak);
             }
         });
     }
@@ -2287,9 +2506,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     ThemePreference::Dark | ThemePreference::System => true,
                 };
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2305,9 +2522,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.setup_status_message = msg;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2315,13 +2530,111 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
         window.on_toggle_zen(move || {
-            {
+            let transition = if ctrl_rc.borrow().workspace.zen_mode {
+                ZenTransition::Exit
+            } else {
+                ZenTransition::Enter
+            };
+            set_zen_mode(&ctrl_rc, &weak, transition);
+        });
+    }
+
+    {
+        let ctrl_rc = Rc::clone(controller);
+        let weak = weak_win.clone();
+        window.on_close_active_tab(move || {
+            let closed = {
                 let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.workspace.zen_mode = !ctrl.workspace.zen_mode;
+                if let Some(tab_id) = active_tab_id_for_close(&ctrl.workspace) {
+                    ctrl.request_close_tab(tab_id);
+                    true
+                } else {
+                    false
+                }
+            };
+            if closed {
+                sync_weak_ui(&ctrl_rc, &weak);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
+        });
+    }
+
+    {
+        let ctrl_rc = Rc::clone(controller);
+        let weak = weak_win.clone();
+        window.on_escape_pressed(move || {
+            let action = {
+                let ctrl = ctrl_rc.borrow();
+                resolve_escape_action(&EscapeContext {
+                    confirm_dialog_open: ctrl.pending_confirm.is_some(),
+                    print_dialog_open: ctrl.print_dialog_open,
+                    shortcuts_dialog_open: ctrl.shortcuts_dialog_open,
+                    password_dialog_open: ctrl.password_dialog_open,
+                    toolkit_dialog_open: ctrl.toolkit_dialog_open,
+                    setup_dialog_open: ctrl.setup_dialog_open,
+                    radial_open: ctrl.stylus.radial_menu.open,
+                    text_editor_open: ctrl.pending_text.is_some(),
+                    lasso_active: ctrl.lasso_mode != LassoMode::None,
+                    ocr_result_non_empty: !ctrl.ocr_result_text.is_empty(),
+                    zen_mode: ctrl.workspace.zen_mode,
+                    non_default_tool_active: ctrl.stylus.active_tool != SketchTool::Browse,
+                })
+            };
+            match action {
+                EscapeAction::DismissConfirmDialog => ctrl_rc.borrow_mut().confirm_cancel(),
+                EscapeAction::DismissPrintDialog => {
+                    let mut ctrl = ctrl_rc.borrow_mut();
+                    ctrl.print_dialog_open = false;
+                    ctrl.print_error.clear();
+                }
+                EscapeAction::DismissShortcutsDialog => {
+                    ctrl_rc.borrow_mut().shortcuts_dialog_open = false;
+                }
+                EscapeAction::DismissPasswordDialog => {
+                    let mut ctrl = ctrl_rc.borrow_mut();
+                    if let Some(win) = weak.upgrade() {
+                        ctrl.clear_password_dialog(Some(&win));
+                    } else {
+                        ctrl.clear_password_dialog(None);
+                    }
+                }
+                EscapeAction::DismissToolkitDialog => {
+                    ctrl_rc.borrow_mut().toolkit_dialog_open = false;
+                }
+                EscapeAction::DismissSetupDialog => {
+                    ctrl_rc.borrow_mut().setup_dialog_open = false;
+                }
+                EscapeAction::DismissRadialMenu => {
+                    ctrl_rc.borrow_mut().stylus.close_radial_menu();
+                }
+                EscapeAction::CancelTextEditor => {
+                    ctrl_rc.borrow_mut().pending_text = None;
+                }
+                EscapeAction::CancelLasso => {
+                    let mut ctrl = ctrl_rc.borrow_mut();
+                    ctrl.lasso_mode = LassoMode::None;
+                    if ctrl.stylus.active_tool == SketchTool::Lasso {
+                        ctrl.stylus.set_active_tool(SketchTool::Browse);
+                    }
+                    ctrl.status_banner.clear();
+                }
+                EscapeAction::DismissOcrResult => {
+                    let mut ctrl = ctrl_rc.borrow_mut();
+                    ctrl.ocr_result_text.clear();
+                    ctrl.ocr_result_meta.clear();
+                }
+                EscapeAction::ExitZenMode => {
+                    set_zen_mode(&ctrl_rc, &weak, ZenTransition::Exit);
+                    return;
+                }
+                EscapeAction::ResetToolToSelectPan => {
+                    ctrl_rc
+                        .borrow_mut()
+                        .stylus
+                        .set_active_tool(SketchTool::Browse);
+                }
+                EscapeAction::None => return,
             }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2340,9 +2653,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     ctrl.workspace.active_tab = Some(tab_id);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2357,9 +2668,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     tab.scroll_y_px = scroll_y.max(0.0);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2374,9 +2683,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     tab.scroll_x_px = scroll_x.max(0.0);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2389,9 +2696,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 .borrow_mut()
                 .handle_pinch_zoom(pane, scale_factor, cx, cy);
             if zoomed {
-                if let Some(win) = weak.upgrade() {
-                    ctrl_rc.borrow_mut().sync_ui(&win);
-                }
+                sync_weak_ui(&ctrl_rc, &weak);
             }
         });
     }
@@ -2419,9 +2724,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 }
             }
             if changed {
-                if let Some(win) = weak.upgrade() {
-                    ctrl_rc.borrow_mut().sync_ui(&win);
-                }
+                sync_weak_ui(&ctrl_rc, &weak);
             }
         });
     }
@@ -2438,9 +2741,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_prev_page(move || {
             step_active_page(&ctrl_rc, -1);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2449,9 +2750,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_next_page(move || {
             step_active_page(&ctrl_rc, 1);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2462,9 +2761,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             if let Ok(pg) = PageIndex::try_from(page_idx) {
                 jump_active_pane_to_page(&ctrl_rc, pg, HistoryMode::Record);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2483,7 +2780,11 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                         ctrl.search_doc_id = None;
                         ctrl.current_search_hit = 0;
                     } else {
-                        match ctrl.engine.search_text(doc_id, trimmed, 64) {
+                        match ctrl.engine_ref().and_then(|engine| {
+                            engine
+                                .search_text(doc_id, trimmed, 64)
+                                .map_err(UiError::from)
+                        }) {
                             Ok(hits) => {
                                 ctrl.search_doc_id = Some(doc_id);
                                 ctrl.current_search_hit = 0;
@@ -2498,9 +2799,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             if let Some(pg) = jump_target {
                 jump_active_pane_to_page(&ctrl_rc, pg, HistoryMode::Record);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2509,9 +2808,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_zoom_in(move || {
             adjust_active_zoom(&ctrl_rc, 15);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2520,9 +2817,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_zoom_out(move || {
             adjust_active_zoom(&ctrl_rc, -15);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2531,9 +2826,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_zoom_reset(move || {
             apply_active_zoom_mode(&ctrl_rc, ZoomMode::CustomPct(100));
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2542,9 +2835,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_zoom_fit_width(move || {
             apply_active_zoom_mode(&ctrl_rc, ZoomMode::FitWidth);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2553,9 +2844,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_zoom_fit_page(move || {
             apply_active_zoom_mode(&ctrl_rc, ZoomMode::FitPage);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2573,9 +2862,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let pane = ctrl.workspace.split.active_pane;
                 ctrl.workspace.set_reading_mode(pane, rm);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2588,9 +2875,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let pane = ctrl.workspace.split.active_pane;
                 ctrl.workspace.rotate_pane_cw(pane);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2608,9 +2893,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let pane = ctrl.workspace.split.active_pane;
                 ctrl.workspace.set_preset(pane, preset);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2630,9 +2913,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     ctrl.stylus.set_active_tool(SketchTool::Lasso);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2655,9 +2936,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                         String::from("Drag a box over text or equations for on-demand OCR");
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2676,14 +2955,10 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 } else {
                     ctrl.lasso_mode = LassoMode::BeautifyWriting;
                     ctrl.stylus.set_active_tool(SketchTool::Lasso);
-                    ctrl.status_banner = String::from(
-                        "Drag a Snappy box around handwritten ink to convert recognized characters",
-                    );
+                    ctrl.status_banner.clear();
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2704,9 +2979,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     )
                 };
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2727,9 +3000,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     };
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2750,9 +3021,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     };
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2761,9 +3030,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_math_snap_stroke(move || {
             math_snap_active_tab(&ctrl_rc);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2776,9 +3043,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 ctrl.ocr_result_text.clear();
                 ctrl.ocr_result_meta.clear();
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2787,9 +3052,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_copy_ocr_result(move || {
             ctrl_rc.borrow_mut().status_banner = String::from("Copied OCR text to clipboard");
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2798,9 +3061,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_save_pdf(move || {
             save_active_tab_pdf(&ctrl_rc, SaveTarget::InPlaceOrPrompt);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2809,9 +3070,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_save_pdf_as(move || {
             save_active_tab_pdf(&ctrl_rc, SaveTarget::PromptSaveAs);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2831,9 +3090,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     ctrl.pending_text = None;
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2844,9 +3101,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             if let Ok(idx) = usize::try_from(color_idx) {
                 ctrl_rc.borrow_mut().stroke_color_idx = idx % SKETCH_STROKE_COLORS.len();
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2857,9 +3112,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             if let Ok(idx) = usize::try_from(color_idx) {
                 ctrl_rc.borrow_mut().fill_color_idx = idx % SKETCH_FILL_COLORS.len();
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2871,9 +3124,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.fill_style_idx = (ctrl.fill_style_idx + 1) % 4;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2885,9 +3136,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.stroke_pattern_idx = (ctrl.stroke_pattern_idx + 1) % 3;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2899,9 +3148,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.stroke_width_idx = (ctrl.stroke_width_idx + 1) % SKETCH_STROKE_WIDTHS_PT.len();
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2919,9 +3166,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     String::from("Opaque ink mode (100% opacity)")
                 };
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2933,9 +3178,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.sketch_seed = ctrl.sketch_seed.wrapping_add(1).max(1);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2944,9 +3187,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_undo(move || {
             undo_active_tab(&ctrl_rc);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2955,9 +3196,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_redo(move || {
             redo_active_tab(&ctrl_rc);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2966,9 +3205,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_delete_selected_element(move || {
             if delete_selected_active_tab(&ctrl_rc) {
-                if let Some(win) = weak.upgrade() {
-                    ctrl_rc.borrow_mut().sync_ui(&win);
-                }
+                sync_weak_ui(&ctrl_rc, &weak);
             }
         });
     }
@@ -2987,9 +3224,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     LassoMode::None
                 };
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -2998,9 +3233,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_radial_dismiss(move || {
             ctrl_rc.borrow_mut().stylus.close_radial_menu();
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -3010,9 +3243,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         window.on_pointer_input(move |pane_id, event, x_px, y_px| {
             let _ =
                 handle_slint_pointer_event(&ctrl_rc, index_to_pane(pane_id), &event, x_px, y_px);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -3026,9 +3257,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 MoveButtonState::Hovering
             };
             if handle_slint_pointer_move(&ctrl_rc, index_to_pane(pane_id), x_px, y_px, state) {
-                if let Some(win) = weak.upgrade() {
-                    ctrl_rc.borrow_mut().sync_ui(&win);
-                }
+                sync_weak_ui(&ctrl_rc, &weak);
             }
         });
     }
@@ -3038,9 +3267,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_commit_text_annotation(move |pane_id, text| {
             commit_pending_text(&ctrl_rc, index_to_pane(pane_id), text.as_str());
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -3049,9 +3276,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_cancel_text_annotation(move || {
             ctrl_rc.borrow_mut().pending_text = None;
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -3068,9 +3293,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             } else {
                 create_pin_from_lasso(&ctrl_rc, pane, x, y, w, h);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -3083,9 +3306,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let (bw, bh) = ctrl.full_canvas_bounds();
                 ctrl.workspace.move_pin(pin_id, dx, dy, bw, bh);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -3098,9 +3319,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let (bw, bh) = ctrl.full_canvas_bounds();
                 ctrl.workspace.resize_pin(pin_id, dw, dh, bw, bh);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -3114,9 +3333,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     .workspace
                     .set_pin_opacity(pin_id, opacity);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -3130,9 +3347,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     ctrl.pin_images.remove(&pin_id);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -3231,9 +3446,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             let mut ctrl = ctrl_rc.borrow_mut();
             ctrl.print_dialog_open = false;
             ctrl.print_error.clear();
-            if let Some(win) = weak.upgrade() {
-                ctrl.sync_ui(&win);
-            }
+            sync_ctrl_ui(&mut ctrl, &weak);
         });
     }
 
@@ -3258,28 +3471,36 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     candidate_paths = parse_dropped_pdf_paths(text.as_str());
                 }
             }
-            let mut accepted = false;
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                for path in candidate_paths {
-                    if path
-                        .extension()
+            let pdf_paths: Vec<PathBuf> = candidate_paths
+                .into_iter()
+                .filter(|path| {
+                    path.extension()
                         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-                    {
-                        match ctrl.open_pdf_path(&path) {
-                            Ok(_) => accepted = true,
-                            Err(err) => ctrl.status_banner = format!("Drop open failed: {err}"),
-                        }
-                    }
-                }
-            }
-            if accepted {
+                })
+                .collect();
+            if pdf_paths.is_empty() {
+                DragAction::None
+            } else {
+                let (target_pane, tx_done) = {
+                    let mut ctrl = ctrl_rc.borrow_mut();
+                    let pane = resolve_open_target_pane(&ctrl.workspace, None);
+                    ctrl.pane_loading.start_loading(pane);
+                    (pane, ctrl.async_load_tx.clone())
+                };
                 if let Some(win) = weak_win.upgrade() {
                     ctrl_rc.borrow_mut().sync_ui(&win);
                 }
+                let weak_done = weak_win.clone();
+                spawn_load_paths(pdf_paths, move |loaded| {
+                    let _ = tx_done.send(PendingAsyncEvent::LoadedPdfs {
+                        pane: target_pane,
+                        files: loaded,
+                    });
+                    if let Some(win) = weak_done.upgrade() {
+                        win.invoke_drain_async_loads();
+                    }
+                });
                 DragAction::Copy
-            } else {
-                DragAction::None
             }
         });
     }
@@ -3301,20 +3522,14 @@ enum SaveTarget {
 }
 
 fn step_active_page(ctrl_rc: &Rc<RefCell<AppController>>, delta: i32) {
-    let ctrl = ctrl_rc.borrow();
-    let pane = ctrl.workspace.split.active_pane;
-    let Some(tab) = ctrl.workspace.tab_for_pane(pane) else {
-        return;
+    let target = {
+        let ctrl = ctrl_rc.borrow();
+        let pane = ctrl.workspace.split.active_pane;
+        let Some(tab) = ctrl.workspace.tab_for_pane(pane) else {
+            return;
+        };
+        clamp_page_step(tab.current_page, tab.page_count, delta)
     };
-    let max_page = tab.page_count.saturating_sub(1);
-    let target = if delta < 0 {
-        tab.current_page.saturating_sub(delta.unsigned_abs())
-    } else {
-        tab.current_page
-            .saturating_add(delta.unsigned_abs())
-            .min(max_page)
-    };
-    drop(ctrl);
     jump_active_pane_to_page(ctrl_rc, target, HistoryMode::Skip);
 }
 
@@ -3387,7 +3602,7 @@ fn apply_active_zoom_mode(ctrl_rc: &Rc<RefCell<AppController>>, mode: ZoomMode) 
     ctrl.workspace.set_pane_zoom(pane, mode, vp_w, vp_h);
 }
 
-fn resolve_lasso_page_rect(
+fn resolve_ctrl_lasso_rect(
     ctrl: &AppController,
     pane: PaneId,
     vp_x: f32,
@@ -3397,24 +3612,19 @@ fn resolve_lasso_page_rect(
 ) -> Option<(TabDocument, PageIndex, PageRectPt)> {
     let pane_idx = pane_to_index(pane);
     let tab = ctrl.workspace.tab_for_pane(pane).cloned()?;
-    let canvas_x = vp_x;
-    let canvas_y = vp_y + tab.scroll_y_px;
-
-    let hit_page = *ctrl.pane_layouts[pane_idx].iter().find(|r| {
-        canvas_x + vp_w > r.x_px
-            && canvas_x < r.x_px + r.width_px
-            && canvas_y + vp_h > r.y_px
-            && canvas_y < r.y_px + r.height_px
-    })?;
-
-    let scale = hit_page.scale_px_per_pt.max(0.01);
-    let region_pt = PageRectPt {
-        left: ((canvas_x - hit_page.x_px).max(0.0)) / scale,
-        top: ((canvas_y - hit_page.y_px).max(0.0)) / scale,
-        right: ((canvas_x + vp_w - hit_page.x_px).min(hit_page.width_px)) / scale,
-        bottom: ((canvas_y + vp_h - hit_page.y_px).min(hit_page.height_px)) / scale,
-    };
-    Some((tab, hit_page.page_index, region_pt))
+    let (page_index, region_pt) = resolve_lasso_page_rect(
+        &ctrl.pane_layouts[pane_idx],
+        tab.scroll_x_px,
+        tab.scroll_y_px,
+        tab.rotation_steps_cw,
+        ViewportLassoRect {
+            x_px: vp_x,
+            y_px: vp_y,
+            width_px: vp_w,
+            height_px: vp_h,
+        },
+    )?;
+    Some((tab, page_index, region_pt))
 }
 
 fn schedule_ocr_idle_unload(ctrl_rc: &Rc<RefCell<AppController>>, delay: std::time::Duration) {
@@ -3436,13 +3646,6 @@ fn schedule_ocr_idle_unload(ctrl_rc: &Rc<RefCell<AppController>>, delay: std::ti
     ctrl_rc.borrow_mut().ocr_idle_timer = Some(timer);
 }
 
-fn format_beautify_banner(summary: &crate::ml_bridge::BeautifyTabSummary) -> String {
-    format!(
-        "Snappy converted {} glyph(s), kept {} raw ink ({:.1} ms) — Ctrl+Z undo / Ctrl+Y redo",
-        summary.recognized_count, summary.preserved_count, summary.total_latency_ms
-    )
-}
-
 fn math_snap_active_tab(ctrl_rc: &Rc<RefCell<AppController>>) {
     let mut ctrl = ctrl_rc.borrow_mut();
     ctrl.stylus.close_radial_menu();
@@ -3454,10 +3657,7 @@ fn math_snap_active_tab(ctrl_rc: &Rc<RefCell<AppController>>) {
         return;
     };
 
-    let config = kite_ml::BeautifyConfig::default();
-    let result = ctrl
-        .ml
-        .beautify_tab_writing(&mut tab, None, preferred_id, &mut next_id, config);
+    let result = run_snappy_active_tab(&mut ctrl.ml, &mut tab, preferred_id, &mut next_id);
     match result {
         Ok(summary) => {
             ctrl.next_element_id = next_id;
@@ -3488,7 +3688,7 @@ fn run_beautify_from_lasso(
     }
 
     let Some((_, _page_index, region_pt)) =
-        resolve_lasso_page_rect(&ctrl, pane, vp_x, vp_y, vp_w, vp_h)
+        resolve_ctrl_lasso_rect(&ctrl, pane, vp_x, vp_y, vp_w, vp_h)
     else {
         ctrl.status_banner = String::from("Snappy box missed page bounds");
         return;
@@ -3499,11 +3699,7 @@ fn run_beautify_from_lasso(
         return;
     };
 
-    let config = kite_ml::BeautifyConfig::default();
-    match ctrl
-        .ml
-        .beautify_tab_writing(&mut tab, Some(region_pt), None, &mut next_id, config)
-    {
+    match run_snappy_in_region(&mut ctrl.ml, &mut tab, region_pt, &mut next_id) {
         Ok(summary) => {
             ctrl.next_element_id = next_id;
             if let Some(target_tab) = ctrl.workspace.tab_for_pane_mut(pane) {
@@ -3532,7 +3728,7 @@ fn run_ocr_from_lasso(
         if ctrl.stylus.active_tool == SketchTool::Lasso {
             ctrl.stylus.set_active_tool(SketchTool::Browse);
         }
-        resolve_lasso_page_rect(&ctrl, pane, vp_x, vp_y, vp_w, vp_h)
+        resolve_ctrl_lasso_rect(&ctrl, pane, vp_x, vp_y, vp_w, vp_h)
     };
 
     let Some((tab, page_index, region_pt)) = resolved else {
@@ -3549,18 +3745,21 @@ fn run_ocr_from_lasso(
         } else {
             crate::ml_bridge::OcrDeskewMode::None
         };
-        match capture_region_rgba_with_options(
-            &ctrl.engine,
-            tab.doc_id,
-            page_index,
-            region_pt,
-            tab.preset,
-            tab.rotation_steps_cw,
-            TileFilterOptions {
-                scan_clean: tab.scan_clean,
-                page_dark_mode: false,
-            },
-        ) {
+        let crop_res = ctrl.engine_cloned().and_then(|engine| {
+            capture_region_rgba_with_options(
+                &engine,
+                tab.doc_id,
+                page_index,
+                region_pt,
+                tab.preset,
+                tab.rotation_steps_cw,
+                TileFilterOptions {
+                    scan_clean: tab.scan_clean,
+                    page_dark_mode: false,
+                },
+            )
+        });
+        match crop_res {
             Ok((rgba, w, h)) => match ctrl.ml.recognize_ocr_crop(&rgba, w, h, deskew_mode) {
                 Ok(res) => {
                     cold_loaded = res.model_was_cold_loaded;
@@ -3604,24 +3803,27 @@ fn create_pin_from_lasso(
         ctrl.stylus.set_active_tool(SketchTool::Browse);
     }
     let Some((tab, page_index, region_pt)) =
-        resolve_lasso_page_rect(&ctrl, pane, vp_x, vp_y, vp_w, vp_h)
+        resolve_ctrl_lasso_rect(&ctrl, pane, vp_x, vp_y, vp_w, vp_h)
     else {
         ctrl.status_banner = String::from("Pin lasso missed page bounds");
         return;
     };
 
-    match capture_pin_snippet_with_options(
-        &ctrl.engine,
-        tab.doc_id,
-        page_index,
-        region_pt,
-        tab.preset,
-        tab.rotation_steps_cw,
-        TileFilterOptions {
-            scan_clean: tab.scan_clean,
-            page_dark_mode: tab.page_dark_mode,
-        },
-    ) {
+    let pin_res = ctrl.engine_cloned().and_then(|engine| {
+        capture_pin_snippet_with_options(
+            &engine,
+            tab.doc_id,
+            page_index,
+            region_pt,
+            tab.preset,
+            tab.rotation_steps_cw,
+            TileFilterOptions {
+                scan_clean: tab.scan_clean,
+                page_dark_mode: tab.page_dark_mode,
+            },
+        )
+    });
+    match pin_res {
         Ok(image) => {
             let id = ctrl.next_pin_id;
             ctrl.next_pin_id = ctrl.next_pin_id.saturating_add(1);
@@ -4216,26 +4418,20 @@ fn dispatch_pointer_sample(
 fn commit_and_maybe_auto_beautify(ctrl: &mut AppController, pane: PaneId, element: SketchElement) {
     let committed_id = element.id;
     commit_sketch_element(ctrl, pane, element);
-    if !ctrl.workspace.auto_beautify_writing {
-        return;
-    }
+    let mode = if ctrl.workspace.auto_beautify_writing {
+        AutoSnappyMode::Enabled
+    } else {
+        AutoSnappyMode::Disabled
+    };
     let converted_id = ctrl.next_element_id;
     let Some(mut tab) = ctrl.workspace.tab_for_pane(pane).cloned() else {
         return;
     };
-    if let Ok(Some(outcome)) =
-        ctrl.ml
-            .maybe_auto_beautify_stroke(&mut tab, committed_id, converted_id, 0.78)
-    {
+    if auto_snappy_if_enabled(mode, &mut ctrl.ml, &mut tab, committed_id, converted_id).is_some() {
         ctrl.next_element_id = ctrl.next_element_id.saturating_add(1);
         if let Some(target_tab) = ctrl.workspace.tab_for_pane_mut(pane) {
             *target_tab = tab;
         }
-        let pct = (outcome.confidence * 100.0).round();
-        ctrl.status_banner = format!(
-            "Snappy '{}' ({pct:.0}% · {:.1} ms) — Ctrl+Z raw ink",
-            outcome.symbol, outcome.latency_ms
-        );
     }
 }
 
@@ -4662,108 +4858,6 @@ fn try_activate_link_at(ctrl: &mut AppController, pane: PaneId, x_px: f32, y_px:
     }
 }
 
-fn validate_external_uri(uri: &str) -> Result<&str, &'static str> {
-    if uri.chars().any(|c| matches!(c, '\r' | '\n' | '\0')) {
-        return Err("disallowed control character in URI");
-    }
-    let trimmed = uri.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if trimmed.is_empty()
-        || !(lower.starts_with("http://")
-            || lower.starts_with("https://")
-            || lower.starts_with("mailto:"))
-    {
-        return Err("disallowed URI scheme");
-    }
-    Ok(trimmed)
-}
-
-fn sanitize_and_open_external_uri(uri: &str) -> Result<(), String> {
-    let trimmed = validate_external_uri(uri).map_err(str::to_owned)?;
-    #[cfg(target_os = "linux")]
-    let spawn_res = std::process::Command::new("xdg-open").arg(trimmed).spawn();
-    #[cfg(target_os = "macos")]
-    let spawn_res = std::process::Command::new("open").arg(trimmed).spawn();
-    #[cfg(target_os = "windows")]
-    let spawn_res = std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", trimmed])
-        .spawn();
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    let spawn_res: Result<std::process::Child, std::io::Error> = Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "unsupported OS",
-    ));
-    spawn_res.map(|_| ()).map_err(|e| e.to_string())
-}
-
-fn parse_dropped_pdf_paths(raw: &str) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let path_str = if trimmed
-            .get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
-        {
-            let rest = &trimmed[7..];
-            let without_host = if rest
-                .get(..10)
-                .is_some_and(|h| h.eq_ignore_ascii_case("localhost/"))
-            {
-                &rest[9..]
-            } else {
-                rest
-            };
-            let decoded = decode_percent_utf8(without_host);
-            let bytes = decoded.as_bytes();
-            if bytes.len() >= 3
-                && bytes[0] == b'/'
-                && bytes[1].is_ascii_alphabetic()
-                && bytes[2] == b':'
-            {
-                decoded[1..].to_owned()
-            } else {
-                decoded
-            }
-        } else {
-            trimmed.to_owned()
-        };
-        if !path_str.is_empty() {
-            out.push(PathBuf::from(path_str));
-        }
-    }
-    out
-}
-
-fn decode_percent_utf8(input: &str) -> String {
-    let raw = input.as_bytes();
-    let mut bytes = Vec::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b'%' && i + 2 < raw.len() {
-            if let (Some(hi), Some(lo)) = (hex_val(raw[i + 1]), hex_val(raw[i + 2])) {
-                bytes.push((hi << 4) | lo);
-                i += 3;
-                continue;
-            }
-        }
-        bytes.push(raw[i]);
-        i += 1;
-    }
-    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-}
-
-const fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 #[expect(
     clippy::too_many_lines,
     reason = "Stage 3 navigation, selection, wheel zoom, and UX callback bindings"
@@ -4779,9 +4873,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
         let weak = weak_win.clone();
         window.on_select_sidebar_section(move |sec| {
             ctrl_rc.borrow_mut().sidebar_section = sec;
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -4810,9 +4902,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
                     }
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -4841,9 +4931,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
                     }
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -4852,9 +4940,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
         let weak = weak_win.clone();
         window.on_prev_search_hit(move || {
             step_search_hit(&ctrl_rc, -1);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -4863,9 +4949,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
         let weak = weak_win.clone();
         window.on_next_search_hit(move || {
             step_search_hit(&ctrl_rc, 1);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -4876,9 +4960,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
             if let Ok(i) = usize::try_from(idx) {
                 jump_search_hit_index(&ctrl_rc, i);
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -4888,9 +4970,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
         window.on_wheel_zoomed(move |pane_id, delta_y, cx, cy| {
             let pane = index_to_pane(pane_id);
             handle_wheel_zoom(&ctrl_rc, pane, delta_y, cx, cy);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -4899,9 +4979,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
         let weak = weak_win.clone();
         window.on_page_scroll_step(move |step| {
             handle_page_scroll_step(&ctrl_rc, step);
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -4938,9 +5016,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
         let weak = weak_win.clone();
         window.on_dismiss_status_banner(move || {
             ctrl_rc.borrow_mut().status_banner.clear();
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -4956,9 +5032,7 @@ fn wire_stage3_navigation_and_ux_callbacks(
                 }
                 ctrl.status_banner.clear();
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 }
@@ -4966,14 +5040,12 @@ fn wire_stage3_navigation_and_ux_callbacks(
 fn step_search_hit(ctrl_rc: &Rc<RefCell<AppController>>, delta: isize) {
     let target_idx = {
         let ctrl = ctrl_rc.borrow();
-        let len = ctrl.search_hits.len();
-        if len == 0 {
+        let Some(next) =
+            step_search_hit_index(ctrl.current_search_hit, ctrl.search_hits.len(), delta)
+        else {
             return;
-        }
-        let cur = isize::try_from(ctrl.current_search_hit).unwrap_or(0);
-        let total = isize::try_from(len).unwrap_or(1);
-        let next = (cur + delta).rem_euclid(total);
-        usize::try_from(next).unwrap_or(0)
+        };
+        next
     };
     jump_search_hit_index(ctrl_rc, target_idx);
 }
@@ -5225,7 +5297,9 @@ fn wire_password_and_toolkit_callbacks(
             match result {
                 Ok((saved_path, plaintext_bytes)) => {
                     if let Ok((new_doc_id, _, new_pages, new_outline)) =
-                        open_pdf_display_in_engine(&ctrl.engine, &plaintext_bytes, &tab.annotations)
+                        ctrl.engine_cloned().and_then(|engine| {
+                            open_pdf_display_in_engine(&engine, &plaintext_bytes, &tab.annotations)
+                        })
                     {
                         let old_doc_id = tab.doc_id;
                         if let Some(t) = ctrl
@@ -5249,7 +5323,9 @@ fn wire_password_and_toolkit_callbacks(
                         if old_doc_id != new_doc_id
                             && !ctrl.workspace.tabs.iter().any(|t| t.doc_id == old_doc_id)
                         {
-                            let _ = ctrl.engine.close_document(old_doc_id);
+                            if let Some(ref engine) = ctrl.engine {
+                                let _ = engine.close_document(old_doc_id);
+                            }
                             ctrl.tile_image_cache.remove_doc(old_doc_id);
                         }
                     }
@@ -5288,7 +5364,10 @@ fn wire_password_and_toolkit_callbacks(
             };
 
             let mut ctrl = ctrl_rc.borrow_mut();
-            match open_possibly_encrypted_pdf(&ctrl.engine, &path, Some(&secret)) {
+            let unlock_res = ctrl
+                .engine_cloned()
+                .and_then(|engine| open_possibly_encrypted_pdf(&engine, &path, Some(&secret)));
+            match unlock_res {
                 Ok(OpenPdfOutcome::Opened {
                     doc_id,
                     metadata,
@@ -5362,9 +5441,7 @@ fn wire_password_and_toolkit_callbacks(
                 ctrl.toolkit_dialog_open = true;
                 ctrl.toolkit_status = ToolkitStatus::None;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5376,9 +5453,7 @@ fn wire_password_and_toolkit_callbacks(
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.toolkit_dialog_open = false;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5395,9 +5470,7 @@ fn wire_password_and_toolkit_callbacks(
                 ctrl.toolkit_merge_paths.extend(picked);
                 ctrl.toolkit_status = ToolkitStatus::None;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5411,9 +5484,7 @@ fn wire_password_and_toolkit_callbacks(
                     ctrl.toolkit_merge_paths.swap(i, i - 1);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5427,9 +5498,7 @@ fn wire_password_and_toolkit_callbacks(
                     ctrl.toolkit_merge_paths.swap(i, i + 1);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5443,9 +5512,7 @@ fn wire_password_and_toolkit_callbacks(
                     ctrl.toolkit_merge_paths.remove(i);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5458,9 +5525,7 @@ fn wire_password_and_toolkit_callbacks(
                 ctrl.toolkit_merge_paths.clear();
                 ctrl.toolkit_status = ToolkitStatus::None;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5473,9 +5538,7 @@ fn wire_password_and_toolkit_callbacks(
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.toolkit_status =
                     ToolkitStatus::Error(String::from("Select at least 2 PDF files to merge."));
-                if let Some(win) = weak.upgrade() {
-                    ctrl.sync_ui(&win);
-                }
+                sync_ctrl_ui(&mut ctrl, &weak);
                 return;
             }
             let Some(out_path) = pick_save_pdf("merged.pdf") else {
@@ -5496,9 +5559,7 @@ fn wire_password_and_toolkit_callbacks(
                     ctrl.toolkit_status = ToolkitStatus::Error(format!("Merge failed: {err}"));
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl.sync_ui(&win);
-            }
+            sync_ctrl_ui(&mut ctrl, &weak);
         });
     }
 
@@ -5518,9 +5579,7 @@ fn wire_password_and_toolkit_callbacks(
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.toolkit_status =
                     ToolkitStatus::Error(String::from("Open a PDF document first."));
-                if let Some(win) = weak.upgrade() {
-                    ctrl.sync_ui(&win);
-                }
+                sync_ctrl_ui(&mut ctrl, &weak);
                 return;
             };
             if let Err(err_msg) =
@@ -5528,9 +5587,7 @@ fn wire_password_and_toolkit_callbacks(
             {
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.toolkit_status = ToolkitStatus::Error(err_msg);
-                if let Some(win) = weak.upgrade() {
-                    ctrl.sync_ui(&win);
-                }
+                sync_ctrl_ui(&mut ctrl, &weak);
                 return;
             }
 
@@ -5572,9 +5629,7 @@ fn wire_password_and_toolkit_callbacks(
                         ToolkitStatus::Error(format!("Page surgery failed: {err}"));
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl.sync_ui(&win);
-            }
+            sync_ctrl_ui(&mut ctrl, &weak);
         });
     }
 
@@ -5591,9 +5646,7 @@ fn wire_password_and_toolkit_callbacks(
                 ctrl.toolkit_image_paths.extend(picked);
                 ctrl.toolkit_status = ToolkitStatus::None;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5607,9 +5660,7 @@ fn wire_password_and_toolkit_callbacks(
                     ctrl.toolkit_image_paths.swap(i, i - 1);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5623,9 +5674,7 @@ fn wire_password_and_toolkit_callbacks(
                     ctrl.toolkit_image_paths.swap(i, i + 1);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5639,9 +5688,7 @@ fn wire_password_and_toolkit_callbacks(
                     ctrl.toolkit_image_paths.remove(i);
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5654,9 +5701,7 @@ fn wire_password_and_toolkit_callbacks(
                 ctrl.toolkit_image_paths.clear();
                 ctrl.toolkit_status = ToolkitStatus::None;
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl_rc.borrow_mut().sync_ui(&win);
-            }
+            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5669,9 +5714,7 @@ fn wire_password_and_toolkit_callbacks(
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.toolkit_status =
                     ToolkitStatus::Error(String::from("Add at least 1 image file first."));
-                if let Some(win) = weak.upgrade() {
-                    ctrl.sync_ui(&win);
-                }
+                sync_ctrl_ui(&mut ctrl, &weak);
                 return;
             }
             let preset = match preset_idx {
@@ -5698,9 +5741,7 @@ fn wire_password_and_toolkit_callbacks(
                         ToolkitStatus::Error(format!("Images to PDF failed: {err}"));
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl.sync_ui(&win);
-            }
+            sync_ctrl_ui(&mut ctrl, &weak);
         });
     }
 
@@ -5720,9 +5761,7 @@ fn wire_password_and_toolkit_callbacks(
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.toolkit_status =
                     ToolkitStatus::Error(String::from("Open a PDF document first."));
-                if let Some(win) = weak.upgrade() {
-                    ctrl.sync_ui(&win);
-                }
+                sync_ctrl_ui(&mut ctrl, &weak);
                 return;
             };
             if let Err(err_msg) =
@@ -5730,9 +5769,7 @@ fn wire_password_and_toolkit_callbacks(
             {
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.toolkit_status = ToolkitStatus::Error(err_msg);
-                if let Some(win) = weak.upgrade() {
-                    ctrl.sync_ui(&win);
-                }
+                sync_ctrl_ui(&mut ctrl, &weak);
                 return;
             }
             let Some(out_dir) = pick_export_folder() else {
@@ -5751,15 +5788,18 @@ fn wire_password_and_toolkit_callbacks(
             };
 
             let mut ctrl = ctrl_rc.borrow_mut();
-            match export_pdf_pages_as_images(
-                &ctrl.engine,
-                tab.doc_id,
-                tab.page_count,
-                range_spec.as_str(),
-                dpi,
-                format,
-                &out_dir,
-            ) {
+            let export_res = ctrl.engine_cloned().and_then(|engine| {
+                export_pdf_pages_as_images(
+                    &engine,
+                    tab.doc_id,
+                    tab.page_count,
+                    range_spec.as_str(),
+                    dpi,
+                    format,
+                    &out_dir,
+                )
+            });
+            match export_res {
                 Ok(written) => {
                     ctrl.toolkit_status = ToolkitStatus::Success(format!(
                         "Exported {} page image(s) at {dpi} DPI to {}",
@@ -5772,9 +5812,7 @@ fn wire_password_and_toolkit_callbacks(
                         ToolkitStatus::Error(format!("Image export failed: {err}"));
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl.sync_ui(&win);
-            }
+            sync_ctrl_ui(&mut ctrl, &weak);
         });
     }
 
@@ -5794,9 +5832,7 @@ fn wire_password_and_toolkit_callbacks(
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.toolkit_status =
                     ToolkitStatus::Error(String::from("Open a PDF document first."));
-                if let Some(win) = weak.upgrade() {
-                    ctrl.sync_ui(&win);
-                }
+                sync_ctrl_ui(&mut ctrl, &weak);
                 return;
             };
             let default_pptx_name = sanitize_dialog_filename(&tab.title, "slides", "pptx");
@@ -5817,7 +5853,10 @@ fn wire_password_and_toolkit_callbacks(
                 bytes: tab.source_bytes.as_deref(),
                 annotations: &tab.annotations,
             };
-            match export_pdf_to_pptx_file(&ctrl.engine, tab.doc_id, source, mode, dpi, &out_path) {
+            let export_res = ctrl.engine_cloned().and_then(|engine| {
+                export_pdf_to_pptx_file(&engine, tab.doc_id, source, mode, dpi, &out_path)
+            });
+            match export_res {
                 Ok(saved) => {
                     let label = saved
                         .file_name()
@@ -5831,9 +5870,7 @@ fn wire_password_and_toolkit_callbacks(
                         ToolkitStatus::Error(format!("PPTX export failed: {err}"));
                 }
             }
-            if let Some(win) = weak.upgrade() {
-                ctrl.sync_ui(&win);
-            }
+            sync_ctrl_ui(&mut ctrl, &weak);
         });
     }
 }
@@ -6010,32 +6047,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compose_sketch_style_combines_charcoal_stroke_pastel_fill_and_dashed_pattern() {
-        // Default indices: stroke=0 (#1e293b Charcoal), fill=1 (#93c5fd Soft Blue),
-        // fill_style=2 (Hachure), stroke_width=1 (2.5pt), stroke_pattern=1 (Dashed).
-        let style = compose_sketch_style(0, 1, 2, 1, 1);
-        assert_eq!(style.stroke, Rgba8::new(30, 41, 59, 255));
-        assert_eq!(style.fill, Some(Rgba8::new(147, 197, 253, 185)));
-        assert_eq!(style.fill_style, FillStyle::Hachure);
-        assert_eq!(style.stroke_pattern, StrokePattern::Dashed);
-        assert!((style.stroke_width_pt - 2.5).abs() < f32::EPSILON);
-
-        let solid_sage = compose_sketch_style(0, 3, 1, 0, 2);
-        assert_eq!(solid_sage.fill, Some(Rgba8::new(134, 239, 172, 72)));
-        assert_eq!(solid_sage.fill_style, FillStyle::Solid);
-        assert_eq!(solid_sage.stroke_pattern, StrokePattern::Dotted);
-    }
-
-    #[test]
-    fn compose_sketch_style_auto_fill_matches_stroke_rgb() {
-        let style = compose_sketch_style(2, 0, 3, 2, 0);
-        assert_eq!(style.stroke, Rgba8::new(239, 68, 68, 255));
-        assert_eq!(style.fill, Some(Rgba8::new(239, 68, 68, 185)));
-        assert_eq!(style.fill_style, FillStyle::CrossHatch);
-        assert_eq!(style.stroke_pattern, StrokePattern::Solid);
-    }
-
-    #[test]
     fn delete_selected_from_tab_removes_element_and_restores_via_undo() {
         let mut ws = WorkspaceState::new();
         ws.open_tab(
@@ -6071,7 +6082,7 @@ mod tests {
                 },
                 corner_radius_pt: 4.0,
             },
-            style: compose_sketch_style(0, 1, 2, 1, 0),
+            style: crate::sketch_bridge::compose_sketch_style(0, 1, 2, 1, 0),
         });
 
         let mut stylus = StylusRouter::new();
@@ -6128,7 +6139,8 @@ mod tests {
         let mut ctrl = AppController::new(engine, RenderPreset::TypedAcademic);
         let blank = build_blank_test_pdf(1);
         let (doc_id, meta, pages) = ctrl
-            .engine
+            .engine_ref()
+            .expect("engine initialized")
             .open_bytes(blank.clone(), None)
             .expect("open blank pdf");
         let tab_id = ctrl.mount_opened_pdf(OpenedPdfMount {
@@ -6224,7 +6236,7 @@ mod tests {
                 },
                 corner_radius_pt: 2.0,
             },
-            style: compose_sketch_style(0, 1, 1, 1, 0),
+            style: crate::sketch_bridge::compose_sketch_style(0, 1, 1, 1, 0),
         });
         tab.dirty = true;
         tab.clone()
@@ -6291,7 +6303,8 @@ mod tests {
         let mut ctrl = AppController::new(engine, RenderPreset::TypedAcademic);
         let blank = build_blank_test_pdf(1);
         let (doc_id, meta, pages) = ctrl
-            .engine
+            .engine_ref()
+            .expect("engine initialized")
             .open_bytes(blank.clone(), None)
             .expect("open blank pdf");
         ctrl.mount_opened_pdf(OpenedPdfMount {
@@ -6343,34 +6356,13 @@ mod tests {
     }
 
     #[test]
-    fn stage3_drop_uris_and_external_uri_validation() {
-        let dropped = parse_dropped_pdf_paths(
-            "file:///tmp/my%20notes%2B1.pdf\n# comment\nfile://localhost/tmp/second.pdf\n/tmp/plain.pdf",
-        );
-        assert_eq!(
-            dropped,
-            vec![
-                PathBuf::from("/tmp/my notes+1.pdf"),
-                PathBuf::from("/tmp/second.pdf"),
-                PathBuf::from("/tmp/plain.pdf"),
-            ]
-        );
-
-        assert!(validate_external_uri("javascript:alert(1)").is_err());
-        assert!(validate_external_uri("https://example.com\n").is_err());
-        assert_eq!(
-            validate_external_uri("https://example.com/docs?page=2"),
-            Ok("https://example.com/docs?page=2")
-        );
-    }
-
-    #[test]
     fn stage3_nav_history_and_inline_freetext_edit() {
         let engine = PdfEngine::new(PdfEngineConfig::default()).expect("init PdfEngine");
         let mut ctrl = AppController::new(engine, RenderPreset::TypedAcademic);
         let blank = build_blank_test_pdf(3);
         let (doc_id, meta, pages) = ctrl
-            .engine
+            .engine_ref()
+            .expect("engine initialized")
             .open_bytes(blank.clone(), None)
             .expect("open blank pdf");
         let tab_id = ctrl.mount_opened_pdf(OpenedPdfMount {

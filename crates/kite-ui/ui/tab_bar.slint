@@ -11,6 +11,7 @@ component ChromeIconButton inherits Rectangle {
 
     height: KiteTheme.tab-height;
     min-width: root.min-w;
+    horizontal-stretch: 0;
     border-radius: KiteTheme.radius-sm;
     background: root.active ? KiteTheme.accent-soft : (touch.has-hover ? KiteTheme.hover-bg : transparent);
     border-width: root.active ? 1px : 0px;
@@ -78,11 +79,13 @@ export component TabBar inherits Rectangle {
         // Sidebar toggle (Ctrl+B)
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
             ChromeIconButton {
                 label: "Sidebar";
                 tooltip: "Toggle Outline & Search Sidebar (Ctrl+B)";
                 hover-tip <=> root.hover-tip;
                 active: root.sidebar-open;
+                min-w: 68px;
                 clicked => { root.toggle-sidebar(); }
             }
         }
@@ -90,8 +93,10 @@ export component TabBar inherits Rectangle {
         // Minimalist product mark (cropped kite emblem + two-tone wordmark)
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
             Rectangle {
                 height: 26px;
+                horizontal-stretch: 0;
                 border-radius: KiteTheme.radius-sm;
                 background: KiteTheme.accent-soft;
                 border-width: 1px;
@@ -137,6 +142,7 @@ export component TabBar inherits Rectangle {
 
         // Scrollable / flexible pill tab strip
         tab-scroll-clip := Rectangle {
+            min-width: 140px;
             horizontal-stretch: 1;
             clip: true;
 
@@ -319,11 +325,13 @@ export component TabBar inherits Rectangle {
         // Split-pane toggle (Ctrl+\)
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
             ChromeIconButton {
                 label: "Split";
                 tooltip: "Toggle Split Pane View (Ctrl+\\)";
                 hover-tip <=> root.hover-tip;
                 active: root.split-active;
+                min-w: 56px;
                 clicked => { root.toggle-split(); }
             }
         }
@@ -331,8 +339,10 @@ export component TabBar inherits Rectangle {
         // Accent tint swatch cycler
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
             Rectangle {
                 width: 26px;
+                horizontal-stretch: 0;
                 height: KiteTheme.tab-height;
                 border-radius: KiteTheme.radius-sm;
                 background: accent-touch.has-hover ? KiteTheme.hover-bg : transparent;
@@ -363,6 +373,7 @@ export component TabBar inherits Rectangle {
         // Appearance & Setup Preview dialog trigger
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
             ChromeIconButton {
                 label: "Themes";
                 tooltip: "Appearance, Palettes & Setup Preview";
@@ -375,6 +386,7 @@ export component TabBar inherits Rectangle {
         // Keyboard shortcuts & gestures modal trigger
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
             ChromeIconButton {
                 label: "?";
                 tooltip: "Keyboard Shortcuts & Gestures (F1)";
@@ -387,6 +399,7 @@ export component TabBar inherits Rectangle {
         // Theme mode cycler (Auto/System -> Light -> Dark)
         VerticalLayout {
             alignment: center;
+            horizontal-stretch: 0;
             ChromeIconButton {
                 label: root.theme-mode == 0 ? "Auto" : (root.theme-mode == 1 ? "Light" : "Dark");
                 tooltip: "Cycle Theme Mode (System / Light / Dark)";

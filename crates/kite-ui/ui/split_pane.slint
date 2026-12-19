@@ -8,6 +8,120 @@ import {
 } from "theme.slint";
 import { Viewport } from "viewport.slint";
 
+component SplitPaneHeader inherits Rectangle {
+    in property <int> pane-id: 0;
+    in property <string> badge-label: "P1";
+    in property <string> title: "";
+    in property <bool> is-active: false;
+
+    callback focus-pane(int);
+    callback close-pane(int);
+
+    height: 28px;
+    background: KiteTheme.chrome-bg;
+    clip: true;
+
+    header-touch := TouchArea {
+        clicked => { root.focus-pane(root.pane-id); }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 6px;
+
+        // Left pill badge ("P1" / "P2")
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            Rectangle {
+                height: 18px;
+                min-width: 24px;
+                horizontal-stretch: 0;
+                border-radius: 4px;
+                background: root.is-active ? KiteTheme.accent-soft : KiteTheme.hover-bg;
+                border-width: 1px;
+                border-color: root.is-active ? KiteTheme.accent : KiteTheme.hairline-strong;
+
+                HorizontalLayout {
+                    padding-left: 5px;
+                    padding-right: 5px;
+                    alignment: center;
+                    Text {
+                        text: root.badge-label;
+                        color: root.is-active ? KiteTheme.accent : KiteTheme.text-secondary;
+                        font-family: KiteTheme.font-mono;
+                        font-size: 9px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Elided filename label
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.title != "" ? root.title : "No Document";
+            color: root.is-active ? KiteTheme.text-primary : KiteTheme.text-secondary;
+            font-family: KiteTheme.font-sans;
+            font-size: 11px;
+            font-weight: root.is-active ? 600 : 500;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        // Right-side explicit 22x22px close button
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 5px;
+                background: close-touch.has-hover ? KiteTheme.hover-bg : transparent;
+
+                animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
+
+                Text {
+                    text: "×";
+                    color: close-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
+                    font-family: KiteTheme.font-sans;
+                    font-size: 14px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                close-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.close-pane(root.pane-id); }
+                }
+            }
+        }
+    }
+
+    // Top 2px active focus indicator bar
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 2px;
+        background: root.is-active ? KiteTheme.accent : transparent;
+        animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
+    }
+
+    // Bottom 1px hairline separator
+    Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: KiteTheme.hairline;
+    }
+}
+
 export component SplitPane inherits Rectangle {
     in property <bool> split-active: false;
     in property <int> split-orientation: 0;
@@ -18,6 +132,15 @@ export component SplitPane inherits Rectangle {
     in property <bool> primary-page-dark: false;
     in property <bool> secondary-page-dark: false;
     in property <[string]> recent-files;
+    in property <image> welcome-bg-image;
+    in property <bool> welcome-bg-ready: false;
+    in property <image> welcome-icon-image;
+    in property <bool> welcome-icon-ready: false;
+    in property <string> primary-pane-title: "";
+    in property <string> secondary-pane-title: "";
+    in property <bool> primary-pane-loading: false;
+    in property <bool> secondary-pane-loading: false;
+    in property <string> pane-loading-label: "Opening PDF...";
 
     in property <bool> text-editor-open: false;
     in property <length> text-editor-x: 0px;
@@ -49,6 +172,7 @@ export component SplitPane inherits Rectangle {
     in property <[UiSketchPath]> secondary-live-paths;
 
     callback pane-focused(int);
+    callback close-split-pane(int);
     callback scroll-changed(int, length);
     callback scroll-x-changed(int, length);
     callback pinch-zoomed(int, float, length, length);
@@ -67,6 +191,29 @@ export component SplitPane inherits Rectangle {
 
     property <length> divider-size: 5px;
     property <float> clamped-ratio: clamp(root.split-ratio, 0.2, 0.8);
+    property <length> header-h: root.split-active ? 28px : 0px;
+
+    property <length> primary-x: 0px;
+    property <length> primary-y: 0px;
+    property <length> primary-w: (!root.split-active || root.split-orientation != 0)
+        ? root.width
+        : max(120px, (root.width - root.divider-size) * root.clamped-ratio);
+    property <length> primary-h: (!root.split-active || root.split-orientation == 0)
+        ? root.height
+        : max(120px, (root.height - root.divider-size) * root.clamped-ratio);
+
+    property <length> secondary-x: root.split-orientation == 0
+        ? root.primary-w + root.divider-size
+        : 0px;
+    property <length> secondary-y: root.split-orientation == 0
+        ? 0px
+        : root.primary-h + root.divider-size;
+    property <length> secondary-w: root.split-orientation == 0
+        ? max(120px, root.width - root.primary-w - root.divider-size)
+        : root.width;
+    property <length> secondary-h: root.split-orientation == 0
+        ? root.height
+        : max(120px, root.height - root.primary-h - root.divider-size);
 
     background: KiteTheme.canvas-bg;
 
@@ -90,19 +237,21 @@ export component SplitPane inherits Rectangle {
         active-tool: root.active-tool;
         page-dark-mode: root.primary-page-dark;
         recent-files: root.recent-files;
+        welcome-bg-image: root.welcome-bg-image;
+        welcome-bg-ready: root.welcome-bg-ready;
+        welcome-icon-image: root.welcome-icon-image;
+        welcome-icon-ready: root.welcome-icon-ready;
+        pane-loading: root.primary-pane-loading;
+        pane-loading-label: root.pane-loading-label;
         text-editor-open: root.text-editor-open;
         text-editor-x: root.text-editor-x;
         text-editor-y: root.text-editor-y;
         text-editor-value <=> root.text-editor-value;
 
-        x: 0px;
-        y: 0px;
-        width: (!root.split-active || root.split-orientation != 0)
-            ? root.width
-            : max(120px, (root.width - root.divider-size) * root.clamped-ratio);
-        height: (!root.split-active || root.split-orientation == 0)
-            ? root.height
-            : max(120px, (root.height - root.divider-size) * root.clamped-ratio);
+        x: root.primary-x;
+        y: root.primary-y + root.header-h;
+        width: root.primary-w;
+        height: max(60px, root.primary-h - root.header-h);
 
         pane-focused(id) => { root.pane-focused(id); }
         scroll-changed(id, sy) => { root.scroll-changed(id, sy); }
@@ -123,8 +272,8 @@ export component SplitPane inherits Rectangle {
 
     // Draggable divider
     if (root.split-active): Rectangle {
-        x: root.split-orientation == 0 ? max(120px, (root.width - root.divider-size) * root.clamped-ratio) : 0px;
-        y: root.split-orientation == 0 ? 0px : max(120px, (root.height - root.divider-size) * root.clamped-ratio);
+        x: root.split-orientation == 0 ? root.primary-w : 0px;
+        y: root.split-orientation == 0 ? 0px : root.primary-h;
         width: root.split-orientation == 0 ? root.divider-size : root.width;
         height: root.split-orientation == 0 ? root.height : root.divider-size;
         background: div-touch.has-hover || div-touch.pressed ? KiteTheme.accent : KiteTheme.hairline;
@@ -172,23 +321,21 @@ export component SplitPane inherits Rectangle {
         active-tool: root.active-tool;
         page-dark-mode: root.secondary-page-dark;
         recent-files: root.recent-files;
+        welcome-bg-image: root.welcome-bg-image;
+        welcome-bg-ready: root.welcome-bg-ready;
+        welcome-icon-image: root.welcome-icon-image;
+        welcome-icon-ready: root.welcome-icon-ready;
+        pane-loading: root.secondary-pane-loading;
+        pane-loading-label: root.pane-loading-label;
         text-editor-open: root.text-editor-open;
         text-editor-x: root.text-editor-x;
         text-editor-y: root.text-editor-y;
         text-editor-value <=> root.text-editor-value;
 
-        x: root.split-orientation == 0
-            ? max(120px, (root.width - root.divider-size) * root.clamped-ratio) + root.divider-size
-            : 0px;
-        y: root.split-orientation == 0
-            ? 0px
-            : max(120px, (root.height - root.divider-size) * root.clamped-ratio) + root.divider-size;
-        width: root.split-orientation == 0
-            ? max(120px, root.width - max(120px, (root.width - root.divider-size) * root.clamped-ratio) - root.divider-size)
-            : root.width;
-        height: root.split-orientation == 0
-            ? root.height
-            : max(120px, root.height - max(120px, (root.height - root.divider-size) * root.clamped-ratio) - root.divider-size);
+        x: root.secondary-x;
+        y: root.secondary-y + root.header-h;
+        width: root.secondary-w;
+        height: max(60px, root.secondary-h - root.header-h);
 
         pane-focused(id) => { root.pane-focused(id); }
         scroll-changed(id, sy) => { root.scroll-changed(id, sy); }
@@ -205,5 +352,33 @@ export component SplitPane inherits Rectangle {
         open-recent-file(idx) => { root.open-recent-file(idx); }
         can-accept-drop(ev) => { root.can-accept-drop(ev) }
         drop-received(ev) => { root.drop-received(ev) }
+    }
+
+    // Primary pane 28px frosted header bar
+    if (root.split-active): SplitPaneHeader {
+        x: root.primary-x;
+        y: root.primary-y;
+        width: root.primary-w;
+        height: 28px;
+        pane-id: 0;
+        badge-label: "P1";
+        title: root.primary-pane-title;
+        is-active: root.active-pane-id == 0;
+        focus-pane(id) => { root.pane-focused(id); }
+        close-pane(id) => { root.close-split-pane(id); }
+    }
+
+    // Secondary pane 28px frosted header bar
+    if (root.split-active): SplitPaneHeader {
+        x: root.secondary-x;
+        y: root.secondary-y;
+        width: root.secondary-w;
+        height: 28px;
+        pane-id: 1;
+        badge-label: "P2";
+        title: root.secondary-pane-title;
+        is-active: root.active-pane-id == 1;
+        focus-pane(id) => { root.pane-focused(id); }
+        close-pane(id) => { root.close-split-pane(id); }
     }
 }

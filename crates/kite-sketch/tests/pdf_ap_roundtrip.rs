@@ -995,3 +995,172 @@ fn strip_kite_annotations_clears_ghost_ap_pixels_and_preserves_third_party_annot
     let _ = engine.close_document(base_id);
     let _ = engine.close_document(stripped_id);
 }
+
+fn build_zero_ghost_test_doc() -> SketchDocument {
+    let mut doc = SketchDocument::new();
+    doc.add_element(SketchElement {
+        id: 501,
+        page_index: 0,
+        seed: 9101,
+        kind: SketchKind::Ink {
+            samples: vec![
+                InkSample {
+                    point: Point2D { x: 40.0, y: 50.0 },
+                    pressure: 0.5,
+                    timestamp_ms: 0,
+                },
+                InkSample {
+                    point: Point2D { x: 130.0, y: 95.0 },
+                    pressure: 0.85,
+                    timestamp_ms: 16,
+                },
+                InkSample {
+                    point: Point2D { x: 220.0, y: 65.0 },
+                    pressure: 0.65,
+                    timestamp_ms: 32,
+                },
+            ],
+        },
+        style: SketchStyle {
+            stroke: Rgba8::new(15, 98, 254, 255),
+            stroke_width_pt: 5.0,
+            ..SketchStyle::default()
+        },
+    });
+    doc.add_element(SketchElement {
+        id: 502,
+        page_index: 0,
+        seed: 9102,
+        kind: SketchKind::Rectangle {
+            bounds: pt_rect(45.0, 120.0, 215.0, 200.0),
+            corner_radius_pt: 6.0,
+        },
+        style: SketchStyle {
+            stroke: Rgba8::new(30, 41, 59, 255),
+            fill: Some(Rgba8::new(147, 197, 253, 210)),
+            fill_style: FillStyle::Hachure,
+            stroke_pattern: StrokePattern::Solid,
+            stroke_width_pt: 3.0,
+            ..SketchStyle::default()
+        },
+    });
+    doc.add_element(SketchElement {
+        id: 503,
+        page_index: 0,
+        seed: 9103,
+        kind: SketchKind::FreeText {
+            bounds: pt_rect(45.0, 220.0, 280.0, 290.0),
+            text: String::from("Zero-Ghost /AP Regression"),
+            font: SketchFontFamily::Roboto,
+            font_size_pt: 16.0,
+        },
+        style: SketchStyle {
+            stroke: Rgba8::new(185, 28, 28, 255),
+            fill: None,
+            fill_style: FillStyle::None,
+            ..SketchStyle::default()
+        },
+    });
+    doc
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "PDFium C FFI unsupported under Miri")]
+fn ap_save_reload_delete_resave_leaves_zero_ghost_pixels() {
+    let base_pdf = make_multipage_synthetic_pdf(1);
+
+    let engine_res = PdfEngine::new(PdfEngineConfig::default());
+    assert!(
+        engine_res.is_ok(),
+        "PdfEngine must initialize: {:?}",
+        engine_res.as_ref().err()
+    );
+    let Ok(engine) = engine_res else {
+        return;
+    };
+
+    // 1. Render blank baseline page at 100% / RenderPreset::TypedAcademic.
+    let Ok((base_id, _, _)) = engine.open_bytes(base_pdf.clone(), None) else {
+        panic!("PdfEngine must open blank synthetic PDF");
+    };
+    let baseline_tile = render_tile_zero(&engine, base_id, 0);
+    let baseline_non_white = count_matching_pixels(baseline_tile.rgba(), |r, g, b| {
+        r != 255 || g != 255 || b != 255
+    });
+    assert_eq!(
+        baseline_non_white, 0,
+        "blank synthetic page 0 must render 100% clean white (255, 255, 255)"
+    );
+    let _ = engine.close_document(base_id);
+
+    // 2. Add rich sketch elements (Ink + FreeText + Rectangle) on page 0 and save /AP.
+    let mut doc = build_zero_ghost_test_doc();
+    let saved_res = save_annotations_to_pdf_bytes(&base_pdf, &doc);
+    assert!(
+        saved_res.is_ok(),
+        "save_annotations_to_pdf_bytes must succeed: {:?}",
+        saved_res.as_ref().err()
+    );
+    let Ok(saved_bytes) = saved_res else {
+        return;
+    };
+
+    // 3. Reload saved PDF: verify elements present and PDFium renders visible /AP pixels.
+    let imported_res = import_annotations_from_pdf_bytes(&saved_bytes);
+    assert_eq!(
+        imported_res.ok(),
+        Some(doc.clone()),
+        "reloaded PDF must restore all saved Ink, Rectangle, and FreeText elements"
+    );
+
+    let Ok((saved_id, _, _)) = engine.open_bytes(saved_bytes.clone(), None) else {
+        panic!("PdfEngine must open annotated PDF");
+    };
+    let annotated_tile = render_tile_zero(&engine, saved_id, 0);
+    let annotated_non_white = count_matching_pixels(annotated_tile.rgba(), |r, g, b| {
+        r != 255 || g != 255 || b != 255
+    });
+    assert!(
+        annotated_non_white > 200,
+        "expected visible non-white /AP pixels on annotated page 0, got {annotated_non_white}"
+    );
+    let _ = engine.close_document(saved_id);
+
+    // 4. Clear annotations and re-save over the previously saved PDF bytes.
+    doc.elements.clear();
+    let cleared_res = save_annotations_to_pdf_bytes(&saved_bytes, &doc);
+    assert!(
+        cleared_res.is_ok(),
+        "re-saving cleared annotations must succeed: {:?}",
+        cleared_res.as_ref().err()
+    );
+    let Ok(cleared_bytes) = cleared_res else {
+        return;
+    };
+
+    let reimported_cleared = import_annotations_from_pdf_bytes(&cleared_bytes);
+    assert_eq!(
+        reimported_cleared.as_ref().map(|d| d.elements.len()).ok(),
+        Some(0),
+        "deleted-resaved PDF must contain 0 /KiteMeta elements"
+    );
+
+    // 5. Render deleted-resaved PDF via PDFium: zero ghost /AP pixels remain.
+    let Ok((cleared_id, _, _)) = engine.open_bytes(cleared_bytes, None) else {
+        panic!("PdfEngine must open deleted-resaved PDF");
+    };
+    let cleared_tile = render_tile_zero(&engine, cleared_id, 0);
+    let ghost_non_white = count_matching_pixels(cleared_tile.rgba(), |r, g, b| {
+        r != 255 || g != 255 || b != 255
+    });
+    assert_eq!(
+        ghost_non_white, 0,
+        "deleted-resaved PDF must render 100% clean white (255, 255, 255) with zero ghost /AP pixels"
+    );
+    assert_eq!(
+        cleared_tile.rgba(),
+        baseline_tile.rgba(),
+        "deleted-resaved PDF page 0 must match blank baseline pixel-for-pixel"
+    );
+    let _ = engine.close_document(cleared_id);
+}

@@ -525,9 +525,6 @@ impl WorkspaceState {
 
         if self.split.enabled && self.split.active_pane == PaneId::Secondary {
             self.split.secondary_tab = Some(tab_id);
-            if self.split.primary_tab.is_none() {
-                self.split.primary_tab = Some(tab_id);
-            }
         } else {
             self.split.primary_tab = Some(tab_id);
         }
@@ -683,8 +680,17 @@ impl WorkspaceState {
 
     /// Returns a reference to the tab assigned to `pane`, if any.
     pub fn tab_for_pane(&self, pane: PaneId) -> Option<&TabDocument> {
+        if self.tabs.is_empty() {
+            return None;
+        }
         let tab_id = match pane {
-            PaneId::Primary => self.split.primary_tab.or(self.active_tab),
+            PaneId::Primary => {
+                if self.split.enabled {
+                    self.split.primary_tab
+                } else {
+                    self.split.primary_tab.or(self.active_tab)
+                }
+            }
             PaneId::Secondary => self.split.secondary_tab,
         }?;
         self.tabs.iter().find(|t| t.tab_id == tab_id)
@@ -692,8 +698,17 @@ impl WorkspaceState {
 
     /// Returns a mutable reference to the tab assigned to `pane`, if any.
     pub fn tab_for_pane_mut(&mut self, pane: PaneId) -> Option<&mut TabDocument> {
+        if self.tabs.is_empty() {
+            return None;
+        }
         let tab_id = match pane {
-            PaneId::Primary => self.split.primary_tab.or(self.active_tab),
+            PaneId::Primary => {
+                if self.split.enabled {
+                    self.split.primary_tab
+                } else {
+                    self.split.primary_tab.or(self.active_tab)
+                }
+            }
             PaneId::Secondary => self.split.secondary_tab,
         }?;
         self.tabs.iter_mut().find(|t| t.tab_id == tab_id)
@@ -736,7 +751,17 @@ impl WorkspaceState {
 
         if self.split.enabled {
             if self.split.primary_tab.is_none() {
-                self.split.primary_tab = self.active_tab;
+                self.split.primary_tab = self
+                    .active_tab
+                    .filter(|&id| Some(id) != self.split.secondary_tab)
+                    .or_else(|| {
+                        self.tabs
+                            .iter()
+                            .map(|t| t.tab_id)
+                            .find(|&id| Some(id) != self.split.secondary_tab)
+                    })
+                    .or(self.active_tab)
+                    .or(self.split.secondary_tab);
             }
             if self.split.secondary_tab.is_none() {
                 self.split.secondary_tab = self
@@ -750,8 +775,40 @@ impl WorkspaceState {
             self.split.active_pane = PaneId::Primary;
             if let Some(primary) = self.split.primary_tab {
                 self.active_tab = Some(primary);
+            } else if let Some(secondary) = self.split.secondary_tab {
+                self.split.primary_tab = Some(secondary);
+                self.split.secondary_tab = None;
+                self.active_tab = Some(secondary);
             }
         }
+    }
+
+    /// Closes one split pane and collapses the workspace back to single-pane mode.
+    ///
+    /// Returns `false` if split mode is not currently enabled.
+    pub fn close_split_pane(&mut self, pane: PaneId) -> bool {
+        if !self.split.enabled {
+            return false;
+        }
+        match pane {
+            PaneId::Secondary => {
+                self.split.enabled = false;
+                self.split.active_pane = PaneId::Primary;
+                if let Some(p) = self.split.primary_tab {
+                    self.active_tab = Some(p);
+                }
+            }
+            PaneId::Primary => {
+                if self.split.secondary_tab.is_some() {
+                    self.split.primary_tab = self.split.secondary_tab;
+                    self.split.secondary_tab = None;
+                }
+                self.split.enabled = false;
+                self.split.active_pane = PaneId::Primary;
+                self.active_tab = self.split.primary_tab;
+            }
+        }
+        true
     }
 
     /// Updates the split divider ratio, clamping finite values to `0.2..=0.8`.
@@ -1062,11 +1119,17 @@ pub fn save_session(path: &Path, snap: &SessionSnapshot) -> io::Result<()> {
 
 /// Loads a [`SessionSnapshot`] from a JSON file at `path`.
 ///
+/// Always forces `auto_beautify_writing` to `false` on load so live pen-up
+/// handwriting beautification never activates unexpectedly across sessions.
+///
 /// # Errors
 /// Returns an [`io::Error`] if the file cannot be read or contains invalid JSON.
 pub fn load_session(path: &Path) -> io::Result<SessionSnapshot> {
     let bytes = fs::read(path)?;
-    serde_json::from_slice(&bytes).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+    let mut snapshot: SessionSnapshot = serde_json::from_slice(&bytes)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    snapshot.auto_beautify_writing = false;
+    Ok(snapshot)
 }
 
 fn derive_tab_title(metadata: &DocumentMetadata, path: Option<&Path>) -> String {
@@ -1612,5 +1675,174 @@ mod tests {
         assert_eq!(legacy_tabs[0].path, PathBuf::from("/docs/legacy.pdf"));
         assert_eq!(legacy_tabs[0].page_index, 0);
         assert_eq!(legacy_tabs[0].zoom_pct, 100);
+    }
+
+    #[test]
+    fn load_session_always_forces_auto_beautify_writing_false() {
+        let mut ws = WorkspaceState::new();
+        ws.auto_beautify_writing = true;
+        let _t1 = ws.open_tab(
+            1,
+            Some(PathBuf::from("/docs/beautify.pdf")),
+            &sample_meta(Some("Beautify"), 1),
+            Vec::new(),
+            Vec::new(),
+        );
+        let snap = ws.to_snapshot();
+        assert!(snap.auto_beautify_writing);
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let temp_file = std::env::temp_dir().join(format!(
+            "kitepdf_auto_beautify_restore_{}_{}.json",
+            std::process::id(),
+            nanos
+        ));
+        save_session(&temp_file, &snap).expect("save session with auto_beautify_writing=true");
+
+        let raw_json = fs::read_to_string(&temp_file).expect("read saved session JSON");
+        assert!(
+            raw_json.contains("\"auto_beautify_writing\": true"),
+            "serialized JSON contains auto_beautify_writing: true"
+        );
+
+        let loaded = load_session(&temp_file).expect("load session");
+        let _ = fs::remove_file(&temp_file);
+        assert!(
+            !loaded.auto_beautify_writing,
+            "load_session must force auto_beautify_writing=false on restore"
+        );
+    }
+
+    #[test]
+    fn zero_tab_split_open_into_secondary_and_primary_avoids_duplicate_assignment() {
+        let mut ws = WorkspaceState::new();
+        assert!(
+            !ws.auto_beautify_writing,
+            "auto_beautify_writing defaults false"
+        );
+
+        // Enable split with zero tabs: neither pane has a document and no deadlock occurs.
+        ws.toggle_split(Some(SplitOrientation::Horizontal));
+        assert!(ws.split.enabled);
+        assert!(ws.tab_for_pane(PaneId::Primary).is_none());
+        assert!(ws.tab_for_pane(PaneId::Secondary).is_none());
+
+        // Focus secondary pane and open a document: only secondary_tab is bound.
+        ws.split.active_pane = PaneId::Secondary;
+        let t_sec = ws.open_tab(
+            101,
+            Some(PathBuf::from("/docs/secondary.pdf")),
+            &sample_meta(Some("Secondary Doc"), 3),
+            vec![sample_page(600.0, 800.0)],
+            Vec::new(),
+        );
+        assert_eq!(ws.split.secondary_tab, Some(t_sec));
+        assert_eq!(
+            ws.split.primary_tab, None,
+            "opening into secondary pane must not overwrite empty primary_tab"
+        );
+        assert!(
+            ws.tab_for_pane(PaneId::Primary).is_none(),
+            "empty primary pane must not mirror active secondary tab"
+        );
+        assert_eq!(
+            ws.tab_for_pane(PaneId::Secondary).map(|t| t.tab_id),
+            Some(t_sec)
+        );
+
+        // Focus primary pane and open a document: only primary_tab is bound.
+        ws.split.active_pane = PaneId::Primary;
+        let t_pri = ws.open_tab(
+            102,
+            Some(PathBuf::from("/docs/primary.pdf")),
+            &sample_meta(Some("Primary Doc"), 5),
+            vec![sample_page(600.0, 800.0)],
+            Vec::new(),
+        );
+        assert_eq!(ws.split.primary_tab, Some(t_pri));
+        assert_eq!(ws.split.secondary_tab, Some(t_sec));
+        assert_eq!(
+            ws.tab_for_pane(PaneId::Primary).map(|t| t.tab_id),
+            Some(t_pri)
+        );
+        assert_eq!(
+            ws.tab_for_pane(PaneId::Secondary).map(|t| t.tab_id),
+            Some(t_sec)
+        );
+    }
+
+    #[test]
+    fn close_split_pane_handles_primary_promotion_and_secondary_collapse() {
+        let mut ws = WorkspaceState::new();
+        assert!(
+            !ws.close_split_pane(PaneId::Primary),
+            "closing split pane when split disabled returns false"
+        );
+
+        let t1 = ws.open_tab(
+            1,
+            None,
+            &sample_meta(Some("Doc 1"), 1),
+            vec![sample_page(600.0, 800.0)],
+            Vec::new(),
+        );
+        let t2 = ws.open_tab(
+            2,
+            None,
+            &sample_meta(Some("Doc 2"), 1),
+            vec![sample_page(600.0, 800.0)],
+            Vec::new(),
+        );
+
+        assert!(ws.set_pane_tab(PaneId::Primary, t1));
+        assert!(ws.set_pane_tab(PaneId::Secondary, t2));
+        ws.toggle_split(Some(SplitOrientation::Horizontal));
+        ws.split.active_pane = PaneId::Secondary;
+
+        // Closing Secondary collapses split and keeps Primary active.
+        assert!(ws.close_split_pane(PaneId::Secondary));
+        assert!(!ws.split.enabled);
+        assert_eq!(ws.split.active_pane, PaneId::Primary);
+        assert_eq!(ws.active_tab, Some(t1));
+        assert_eq!(ws.split.primary_tab, Some(t1));
+
+        // Re-enable split and close Primary: Secondary promotes into Primary.
+        ws.toggle_split(Some(SplitOrientation::Vertical));
+        assert!(ws.set_pane_tab(PaneId::Primary, t1));
+        assert!(ws.set_pane_tab(PaneId::Secondary, t2));
+        assert!(ws.close_split_pane(PaneId::Primary));
+        assert!(!ws.split.enabled);
+        assert_eq!(ws.split.active_pane, PaneId::Primary);
+        assert_eq!(ws.split.primary_tab, Some(t2));
+        assert_eq!(ws.split.secondary_tab, None);
+        assert_eq!(ws.active_tab, Some(t2));
+        assert_eq!(ws.tab_for_pane(PaneId::Primary).map(|t| t.tab_id), Some(t2));
+    }
+
+    #[test]
+    fn toggle_split_promotes_secondary_only_tab_when_collapsing() {
+        let mut ws = WorkspaceState::new();
+        ws.toggle_split(Some(SplitOrientation::Horizontal));
+        ws.split.active_pane = PaneId::Secondary;
+        let t_sec = ws.open_tab(
+            10,
+            None,
+            &sample_meta(Some("Only Secondary"), 1),
+            vec![sample_page(600.0, 800.0)],
+            Vec::new(),
+        );
+        assert_eq!(ws.split.primary_tab, None);
+
+        ws.toggle_split(None);
+        assert!(!ws.split.enabled);
+        assert_eq!(ws.split.active_pane, PaneId::Primary);
+        assert_eq!(ws.split.primary_tab, Some(t_sec));
+        assert_eq!(ws.active_tab, Some(t_sec));
+        assert_eq!(
+            ws.tab_for_pane(PaneId::Primary).map(|t| t.tab_id),
+            Some(t_sec)
+        );
     }
 }

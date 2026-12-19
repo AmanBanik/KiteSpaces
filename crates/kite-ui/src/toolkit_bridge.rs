@@ -621,6 +621,115 @@ pub fn open_possibly_encrypted_pdf(
     }
 }
 
+/// Opens a PDF document directly from pre-read `raw_bytes` (already hydrated off the UI
+/// thread), inspecting encryption without repeating synchronous disk reads on the UI thread.
+///
+/// # Errors
+/// Returns [`UiError::Crypto`], [`UiError::Sketch`], or [`UiError::Engine`] on failure.
+pub fn open_possibly_encrypted_pdf_from_bytes(
+    engine: &PdfEngine,
+    path: &Path,
+    raw_bytes: &[u8],
+    password: Option<&Zeroizing<String>>,
+) -> Result<OpenPdfOutcome, UiError> {
+    if let Some(secret) = password {
+        match decrypt_pdf_bytes(raw_bytes, secret) {
+            Ok(decrypted) => {
+                let annotations = pdf_export::import_annotations_from_pdf_bytes(&decrypted)?;
+                let (doc_id, metadata, pages, outline) =
+                    open_pdf_display_in_engine(engine, &decrypted, &annotations)?;
+                return Ok(OpenPdfOutcome::Opened {
+                    doc_id,
+                    metadata,
+                    pages,
+                    outline,
+                    annotations,
+                    source_bytes: Some(decrypted),
+                    was_encrypted: true,
+                });
+            }
+            Err(CryptoError::WrongPassword) => {
+                return Err(UiError::Crypto(CryptoError::WrongPassword));
+            }
+            Err(CryptoError::UnsupportedEncryption(_) | CryptoError::MalformedPdf(_)) => {
+                match engine.open_bytes(raw_bytes.to_vec(), Some(secret.as_str())) {
+                    Ok((doc_id, metadata, pages)) => {
+                        let outline = engine.outline_tree(doc_id).unwrap_or_default();
+                        return Ok(OpenPdfOutcome::Opened {
+                            doc_id,
+                            metadata,
+                            pages,
+                            outline,
+                            annotations: SketchDocument::new(),
+                            source_bytes: None,
+                            was_encrypted: true,
+                        });
+                    }
+                    Err(EngineError::EncryptedDocument) => {
+                        return Err(UiError::Crypto(CryptoError::WrongPassword));
+                    }
+                    Err(err) => return Err(UiError::Engine(err)),
+                }
+            }
+            Err(err) => return Err(UiError::Crypto(err)),
+        }
+    }
+
+    if let Ok(info) = inspect_encryption_status(raw_bytes) {
+        if info.is_encrypted {
+            return Ok(OpenPdfOutcome::PasswordRequired {
+                path: path.to_path_buf(),
+                info: Some(info),
+            });
+        }
+    }
+
+    match engine.open_bytes(raw_bytes.to_vec(), None) {
+        Ok((doc_id, metadata, pages)) => {
+            let annotations = match pdf_export::import_annotations_from_pdf_bytes(raw_bytes) {
+                Ok(annotations) => annotations,
+                Err(err) => {
+                    let _ = engine.close_document(doc_id);
+                    return Err(UiError::Sketch(err));
+                }
+            };
+            if annotations.elements.is_empty() {
+                let outline = engine.outline_tree(doc_id).unwrap_or_default();
+                Ok(OpenPdfOutcome::Opened {
+                    doc_id,
+                    metadata,
+                    pages,
+                    outline,
+                    annotations,
+                    source_bytes: None,
+                    was_encrypted: false,
+                })
+            } else {
+                let _ = engine.close_document(doc_id);
+                let (stripped_doc_id, stripped_metadata, stripped_pages, outline) =
+                    open_pdf_display_in_engine(engine, raw_bytes, &annotations)?;
+                Ok(OpenPdfOutcome::Opened {
+                    doc_id: stripped_doc_id,
+                    metadata: stripped_metadata,
+                    pages: stripped_pages,
+                    outline,
+                    annotations,
+                    source_bytes: None,
+                    was_encrypted: false,
+                })
+            }
+        }
+        Err(EngineError::EncryptedDocument) => {
+            let info = inspect_encryption_status(raw_bytes).ok();
+            Ok(OpenPdfOutcome::PasswordRequired {
+                path: path.to_path_buf(),
+                info,
+            })
+        }
+        Err(err) => Err(UiError::Engine(err)),
+    }
+}
+
 /// Opens a native multi-file picker for selecting PDFs to merge.
 pub fn pick_merge_pdfs() -> Vec<PathBuf> {
     FileDialog::new()

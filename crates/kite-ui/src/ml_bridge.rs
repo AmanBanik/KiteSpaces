@@ -321,6 +321,48 @@ fn ink_bounding_box(samples: &[InkSample]) -> Option<(f32, f32, f32, f32)> {
     Some((min_x, min_y, max_x, max_y))
 }
 
+fn tight_freetext_geometry(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> (PageRectPt, f32) {
+    let raw_width = (max_x - min_x).max(2.0);
+    let raw_height = (max_y - min_y).max(2.0);
+    let center_x = f32::midpoint(min_x, max_x);
+    let center_y = f32::midpoint(min_y, max_y);
+    let font_size_pt = (raw_height * 0.85).clamp(6.0, 256.0);
+    let target_w = raw_width.max(font_size_pt * 0.85);
+    let target_h = raw_height.max(font_size_pt);
+    let left = (center_x - target_w * 0.5).max(0.0);
+    let top = (center_y - target_h * 0.5).max(0.0);
+    let bounds = PageRectPt {
+        left,
+        top,
+        right: left + target_w,
+        bottom: top + target_h,
+    };
+    (bounds, font_size_pt)
+}
+
+fn union_source_ink_bbox(
+    source_ids: &[ElementId],
+    by_id: &HashMap<ElementId, SketchElement>,
+) -> Option<(f32, f32, f32, f32)> {
+    let mut union: Option<(f32, f32, f32, f32)> = None;
+    for id in source_ids {
+        let Some(el) = by_id.get(id) else {
+            continue;
+        };
+        let SketchKind::Ink { ref samples } = el.kind else {
+            continue;
+        };
+        let Some((l, t, r, b)) = ink_bounding_box(samples) else {
+            continue;
+        };
+        union = Some(match union {
+            Some((ul, ut, ur, ub)) => (ul.min(l), ut.min(t), ur.max(r), ub.max(b)),
+            None => (l, t, r, b),
+        });
+    }
+    union
+}
+
 /// Snaps a target freehand ink element inside `tab` using `engine`, pushing the pre-snap
 /// [`SketchDocument`] onto `tab.undo_redo` so `Ctrl+Z` restores the raw ink and `Ctrl+Y` redoes.
 ///
@@ -362,15 +404,7 @@ pub fn snap_ink_element_in_tab(
 
     let (min_x, min_y, max_x, max_y) = ink_bounding_box(samples)
         .ok_or_else(|| MlError::InvalidInput("ink stroke has zero coordinates".to_owned()))?;
-    let height = (max_y - min_y).max(18.0);
-    let width = (max_x - min_x).max(height * 0.9);
-    let font_size_pt = height.clamp(16.0, 64.0);
-    let bounds = PageRectPt {
-        left: min_x,
-        top: min_y,
-        right: min_x + width,
-        bottom: min_y + height,
-    };
+    let (bounds, font_size_pt) = tight_freetext_geometry(min_x, min_y, max_x, max_y);
 
     let replacement = SketchElement {
         id: new_element_id,
@@ -506,14 +540,21 @@ fn apply_beautified_tokens(
                 font_size_pt,
                 ..
             } => {
+                let (effective_bounds, effective_font_size_pt) =
+                    match union_source_ink_bbox(&token.source_ids, by_id) {
+                        Some((min_x, min_y, max_x, max_y)) => {
+                            tight_freetext_geometry(min_x, min_y, max_x, max_y)
+                        }
+                        None => (token.bounds, font_size_pt),
+                    };
                 for id in token.source_ids {
                     ids_to_remove.insert(id);
                 }
                 if try_append_contiguous_word(
                     &mut new_text_elements,
                     &symbol,
-                    token.bounds,
-                    font_size_pt,
+                    effective_bounds,
+                    effective_font_size_pt,
                 ) {
                     continue;
                 }
@@ -524,10 +565,10 @@ fn apply_beautified_tokens(
                     page_index: target_page,
                     seed: lead_el.seed,
                     kind: SketchKind::FreeText {
-                        bounds: token.bounds,
+                        bounds: effective_bounds,
                         text: symbol,
                         font: SketchFontFamily::Roboto,
-                        font_size_pt,
+                        font_size_pt: effective_font_size_pt,
                     },
                     style: lead_el.style.clone(),
                 });
@@ -1246,5 +1287,102 @@ mod tests {
             explicit_missing.snap_tab_ink(&mut missing_tab, Some(42), 101),
             Err(MlError::ModelNotFound(_))
         ));
+    }
+
+    #[test]
+    fn snapped_glyph_matches_tight_bbox_height_and_center() {
+        // Sigma stroke with exact bbox_h = 40.0 (y: 180.0..220.0) centered at (150.0, 200.0).
+        let pts = [
+            (167.2_f32, 180.0_f32),
+            (132.8, 180.0),
+            (152.8, 200.0),
+            (132.8, 220.0),
+            (167.2, 220.0),
+        ];
+        let samples: Vec<InkSample> = pts
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, y))| InkSample {
+                point: Point2D { x, y },
+                pressure: 0.8,
+                timestamp_ms: u64::try_from(i).unwrap_or(0) * 10,
+            })
+            .collect();
+
+        let mut snap_bridge = MlBridge::new();
+        snap_bridge.models_dir = None;
+        snap_bridge.explicit_models_dir = false;
+        let mut snap_tab = sample_tab_with_ink(samples.clone());
+        let outcome = snap_bridge
+            .snap_tab_ink(&mut snap_tab, Some(42), 99)
+            .expect("embedded snap should succeed");
+        assert_eq!(outcome.symbol, "∑");
+        match snap_tab.annotations.elements[0].kind {
+            SketchKind::FreeText {
+                bounds,
+                font_size_pt,
+                ..
+            } => {
+                assert!(
+                    (font_size_pt - 34.0).abs() < 0.01,
+                    "expected font_size_pt == 34.0 (40.0 * 0.85), got {font_size_pt}"
+                );
+                let cx = f32::midpoint(bounds.left, bounds.right);
+                let cy = f32::midpoint(bounds.top, bounds.bottom);
+                assert!(
+                    (cx - 150.0).abs() < 0.01,
+                    "expected bounds center x == 150.0, got {cx}"
+                );
+                assert!(
+                    (cy - 200.0).abs() < 0.01,
+                    "expected bounds center y == 200.0, got {cy}"
+                );
+            }
+            _ => panic!("expected FreeText after snap"),
+        }
+
+        let mut beautify_bridge = MlBridge::new();
+        beautify_bridge.models_dir = None;
+        beautify_bridge.explicit_models_dir = false;
+        let mut beautify_tab = sample_tab_with_ink(samples);
+        let mut next_id = 100;
+        let summary = beautify_bridge
+            .beautify_tab_writing(
+                &mut beautify_tab,
+                None,
+                Some(42),
+                &mut next_id,
+                BeautifyConfig {
+                    min_confidence: 0.72,
+                },
+            )
+            .expect("embedded beautify should succeed");
+        assert!(
+            summary.recognized_count >= 1,
+            "expected recognized sigma in beautify"
+        );
+        match beautify_tab.annotations.elements[0].kind {
+            SketchKind::FreeText {
+                bounds,
+                font_size_pt,
+                ..
+            } => {
+                assert!(
+                    (font_size_pt - 34.0).abs() < 0.01,
+                    "expected beautified font_size_pt == 34.0, got {font_size_pt}"
+                );
+                let cx = f32::midpoint(bounds.left, bounds.right);
+                let cy = f32::midpoint(bounds.top, bounds.bottom);
+                assert!(
+                    (cx - 150.0).abs() < 0.01,
+                    "expected beautified center x == 150.0, got {cx}"
+                );
+                assert!(
+                    (cy - 200.0).abs() < 0.01,
+                    "expected beautified center y == 200.0, got {cy}"
+                );
+            }
+            _ => panic!("expected FreeText after beautify"),
+        }
     }
 }

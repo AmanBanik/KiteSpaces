@@ -1,0 +1,61 @@
+import { KiteTheme } from "theme.slint";
+
+export component ToastPill inherits Rectangle {
+    in property <string> message;
+    in property <bool> visible-toast: false;
+    in property <color> bg-glass: KiteTheme.elevated-bg;
+    in property <color> border-col: KiteTheme.hairline-strong;
+    in property <color> text-col: KiteTheme.text-primary;
+    callback dismiss();
+
+    // Hard bounds — NEVER stretch vertically or block document canvas clicks
+    width: min(420px, max(200px, label.preferred-width + 52px));
+    height: min(44px, label.preferred-height + 20px);
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    border-radius: 10px;
+    background: root.bg-glass;
+    border-width: 1px;
+    border-color: root.border-col;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: KiteTheme.paper-shadow;
+
+    opacity: root.visible-toast ? 1.0 : 0.0;
+    animate opacity { duration: 150ms; easing: ease-out; }
+
+    // Body has NO TouchArea -> clicks and wheel events pass straight through to canvas
+    label := Text {
+        x: 14px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 46px;
+        text: root.message;
+        color: root.text-col;
+        font-family: KiteTheme.font-sans;
+        font-size: 12.5px;
+        overflow: elide;
+    }
+
+    // Only the right-aligned 24x24 close button captures pointer clicks
+    Rectangle {
+        x: parent.width - 30px;
+        y: (parent.height - 24px) / 2;
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        background: close-ta.has-hover ? KiteTheme.hover-bg : transparent;
+
+        Text {
+            text: "×";
+            color: root.text-col;
+            font-family: KiteTheme.font-sans;
+            font-size: 14px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        close-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.dismiss(); }
+        }
+    }
+}

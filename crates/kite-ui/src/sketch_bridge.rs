@@ -8,7 +8,7 @@ use std::path::Path;
 use kite_core_types::{PageIndex, PageRectPt, Point2D, Rgba8, TextCharBox};
 use kite_sketch::{
     build_render_plan, geometry::apply_stroke_pattern, pdf_export, ArrowHeadStyle, ElementId,
-    InkSample, SketchDocument, SketchElement, SketchFontFamily, SketchKind, SketchStyle,
+    FillStyle, InkSample, SketchDocument, SketchElement, SketchFontFamily, SketchKind, SketchStyle,
     StrokePattern, VectorOp,
 };
 
@@ -18,6 +18,89 @@ use crate::UiError;
 
 /// Default maximum number of undo/redo snapshots retained per open tab.
 const DEFAULT_UNDO_HISTORY_LIMIT: usize = 64;
+
+pub(crate) const SKETCH_STROKE_COLORS: [Rgba8; 5] = [
+    Rgba8::new(30, 41, 59, 255),
+    Rgba8::new(10, 132, 255, 255),
+    Rgba8::new(239, 68, 68, 255),
+    Rgba8::new(16, 185, 129, 255),
+    Rgba8::new(245, 158, 11, 255),
+];
+
+pub(crate) const SKETCH_FILL_COLORS: [Option<Rgba8>; 6] = [
+    None,
+    Some(Rgba8::new(147, 197, 253, 255)),
+    Some(Rgba8::new(252, 211, 77, 255)),
+    Some(Rgba8::new(134, 239, 172, 255)),
+    Some(Rgba8::new(253, 164, 175, 255)),
+    Some(Rgba8::new(203, 213, 225, 255)),
+];
+
+pub(crate) const SKETCH_STROKE_WIDTHS_PT: [f32; 3] = [1.5, 2.5, 4.5];
+pub(crate) const SKETCH_OPACITIES: [f32; 2] = [1.0, 0.42];
+
+/// Composes a [`SketchStyle`] from toolbar palette, fill, width, pattern, and opacity indices.
+pub fn compose_sketch_style_with_opacity(
+    stroke_color_idx: usize,
+    fill_color_idx: usize,
+    fill_style_idx: usize,
+    stroke_width_idx: usize,
+    stroke_pattern_idx: usize,
+    stroke_opacity_idx: usize,
+) -> SketchStyle {
+    let mut style = compose_sketch_style(
+        stroke_color_idx,
+        fill_color_idx,
+        fill_style_idx,
+        stroke_width_idx,
+        stroke_pattern_idx,
+    );
+    style.opacity = SKETCH_OPACITIES[stroke_opacity_idx % SKETCH_OPACITIES.len()];
+    style
+}
+
+/// Composes a [`SketchStyle`] from toolbar palette, fill, width, and pattern indices.
+pub fn compose_sketch_style(
+    stroke_color_idx: usize,
+    fill_color_idx: usize,
+    fill_style_idx: usize,
+    stroke_width_idx: usize,
+    stroke_pattern_idx: usize,
+) -> SketchStyle {
+    let stroke = SKETCH_STROKE_COLORS[stroke_color_idx % SKETCH_STROKE_COLORS.len()];
+    let fill_base = SKETCH_FILL_COLORS[fill_color_idx % SKETCH_FILL_COLORS.len()].unwrap_or(stroke);
+    let stroke_width_pt = SKETCH_STROKE_WIDTHS_PT[stroke_width_idx % SKETCH_STROKE_WIDTHS_PT.len()];
+    let (fill_style, fill) = match fill_style_idx % 4 {
+        1 => (
+            FillStyle::Solid,
+            Some(Rgba8::new(fill_base.r, fill_base.g, fill_base.b, 72)),
+        ),
+        2 => (
+            FillStyle::Hachure,
+            Some(Rgba8::new(fill_base.r, fill_base.g, fill_base.b, 185)),
+        ),
+        3 => (
+            FillStyle::CrossHatch,
+            Some(Rgba8::new(fill_base.r, fill_base.g, fill_base.b, 185)),
+        ),
+        _ => (FillStyle::None, None),
+    };
+    let stroke_pattern = match stroke_pattern_idx % 3 {
+        1 => StrokePattern::Dashed,
+        2 => StrokePattern::Dotted,
+        _ => StrokePattern::Solid,
+    };
+    SketchStyle {
+        stroke,
+        fill,
+        fill_style,
+        stroke_pattern,
+        stroke_width_pt,
+        roughness: 1.0,
+        bowing: 1.0,
+        opacity: 1.0,
+    }
+}
 
 /// Viewport-positioned vector path ready for Slint `Path` rendering.
 #[derive(Debug, Clone, PartialEq)]
@@ -1590,5 +1673,29 @@ mod tests {
         );
         assert_eq!(rev_txt, multi_txt);
         assert_eq!(rev_rects, multi_rects);
+    }
+
+    #[test]
+    fn compose_sketch_style_combines_charcoal_stroke_pastel_fill_and_dashed_pattern() {
+        let style = compose_sketch_style(0, 1, 2, 1, 1);
+        assert_eq!(style.stroke, Rgba8::new(30, 41, 59, 255));
+        assert_eq!(style.fill, Some(Rgba8::new(147, 197, 253, 185)));
+        assert_eq!(style.fill_style, FillStyle::Hachure);
+        assert_eq!(style.stroke_pattern, StrokePattern::Dashed);
+        assert!((style.stroke_width_pt - 2.5).abs() < f32::EPSILON);
+
+        let solid_sage = compose_sketch_style(0, 3, 1, 0, 2);
+        assert_eq!(solid_sage.fill, Some(Rgba8::new(134, 239, 172, 72)));
+        assert_eq!(solid_sage.fill_style, FillStyle::Solid);
+        assert_eq!(solid_sage.stroke_pattern, StrokePattern::Dotted);
+    }
+
+    #[test]
+    fn compose_sketch_style_auto_fill_matches_stroke_rgb() {
+        let style = compose_sketch_style(2, 0, 3, 2, 0);
+        assert_eq!(style.stroke, Rgba8::new(239, 68, 68, 255));
+        assert_eq!(style.fill, Some(Rgba8::new(239, 68, 68, 185)));
+        assert_eq!(style.fill_style, FillStyle::CrossHatch);
+        assert_eq!(style.stroke_pattern, StrokePattern::Solid);
     }
 }

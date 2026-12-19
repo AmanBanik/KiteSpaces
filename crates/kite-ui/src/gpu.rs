@@ -47,6 +47,11 @@ pub struct GpuBackendStatus {
 pub fn low_power_wgpu_settings() -> WGPUSettings {
     let mut settings = WGPUSettings::default();
     settings.power_preference = wgpu::PowerPreference::LowPower;
+    #[cfg(target_os = "windows")]
+    {
+        // Pin WGPU on Windows to DX12 so Vulkan/GL probing never wakes discrete GPUs.
+        settings.backends = wgpu::Backends::DX12;
+    }
     settings.device_label = Some(std::borrow::Cow::Borrowed("kitepdf-lowpower-igpu"));
     settings
 }
@@ -103,33 +108,21 @@ pub fn probe_low_power_adapters() -> Vec<AdapterSummary> {
 /// Returns [`UiError::BackendSelection`] if both the WGPU `LowPower` backend and the
 /// fallback Slint backend fail to initialize.
 pub fn select_low_power_backend() -> Result<GpuBackendStatus, UiError> {
-    let adapters = probe_low_power_adapters();
-    let preferred_adapter = adapters
-        .iter()
-        .find(|a| a.is_integrated_or_low_power)
-        .or_else(|| adapters.first())
-        .cloned();
-
-    let wgpu_config = WGPUConfiguration::Automatic(low_power_wgpu_settings());
+    let settings = low_power_wgpu_settings();
+    let backends = settings.backends;
+    let wgpu_config = WGPUConfiguration::Automatic(settings);
     match slint::BackendSelector::new()
         .require_wgpu_30(wgpu_config)
         .select()
     {
         Ok(()) => {
-            if let Some(ref adapter) = preferred_adapter {
-                info!(
-                    adapter = %adapter.name,
-                    backend = ?adapter.backend,
-                    device_type = ?adapter.device_type,
-                    integrated = adapter.is_integrated_or_low_power,
-                    "selected WGPU LowPower backend"
-                );
-            } else {
-                info!("selected WGPU LowPower backend (no pre-enumerated adapters)");
-            }
+            info!(
+                backends = ?backends,
+                "selected WGPU LowPower backend (deferred adapter enumeration)"
+            );
             Ok(GpuBackendStatus {
                 renderer: "wgpu-30-femtovg",
-                selected_adapter: preferred_adapter,
+                selected_adapter: None,
                 power_preference: wgpu::PowerPreference::LowPower,
                 is_software_fallback: false,
             })
@@ -149,7 +142,7 @@ pub fn select_low_power_backend() -> Result<GpuBackendStatus, UiError> {
 
             Ok(GpuBackendStatus {
                 renderer: "slint-default-fallback",
-                selected_adapter: preferred_adapter,
+                selected_adapter: None,
                 power_preference: wgpu::PowerPreference::LowPower,
                 is_software_fallback: true,
             })
@@ -233,6 +226,28 @@ mod tests {
             settings.power_preference,
             wgpu::PowerPreference::LowPower,
             "KitePDF must explicitly prefer LowPower integrated GPUs"
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            settings.backends,
+            wgpu::Backends::DX12,
+            "KitePDF on Windows must pin WGPU backends to DX12"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn low_power_settings_pin_dx12_on_windows() {
+        let settings = low_power_wgpu_settings();
+        assert_eq!(
+            settings.backends,
+            wgpu::Backends::DX12,
+            "Windows LowPower settings must use DX12 exclusively"
+        );
+        assert_eq!(
+            settings.power_preference,
+            wgpu::PowerPreference::LowPower,
+            "Windows LowPower settings must enforce LowPower preference"
         );
     }
 

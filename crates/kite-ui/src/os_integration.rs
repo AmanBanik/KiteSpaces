@@ -47,6 +47,10 @@ pub struct CliArgs {
     /// Launch the v1.00 Setup & Appearance preview dialog on startup.
     #[arg(long)]
     pub setup: bool,
+
+    /// Print startup milestone timings in milliseconds to stderr.
+    #[arg(long)]
+    pub diag_startup: bool,
 }
 
 /// CLI-facing rendering preset selector mapped to [`RenderPreset`].
@@ -574,5 +578,22 @@ mod tests {
         let un_err = uninstall_windows_default_viewer()
             .expect_err("must return UnsupportedPlatform on Linux");
         assert!(matches!(un_err, OsIntegrationError::UnsupportedPlatform));
+    }
+
+    #[test]
+    fn cli_parses_diag_startup_flag() {
+        let default_args =
+            CliArgs::try_parse_from(["kitepdf"]).expect("default CLI args parse cleanly");
+        assert!(
+            !default_args.diag_startup,
+            "diag_startup defaults to false when omitted"
+        );
+
+        let diag_args = CliArgs::try_parse_from(["kitepdf", "--diag-startup"])
+            .expect("--diag-startup parses cleanly");
+        assert!(
+            diag_args.diag_startup,
+            "--diag-startup sets diag_startup to true"
+        );
     }
 }

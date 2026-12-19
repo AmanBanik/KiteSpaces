@@ -22,6 +22,7 @@ import { SetupPreviewDialog } from "setup_preview_dialog.slint";
 import { ShortcutsDialog } from "shortcuts_dialog.slint";
 import { ConfirmDialog } from "confirm_dialog.slint";
 import { PrintDialog } from "print_dialog.slint";
+import { ToastPill } from "toast.slint";
 
 export {
     KiteTheme,
@@ -61,6 +62,7 @@ export component MainWindow inherits Window {
     in-out property <string> hover-tip: "";
 
     in property <bool> zen-mode: false;
+    in property <bool> zen-entry-pill-visible: false;
     in property <bool> split-active: false;
     in property <int> split-orientation: 0;
     in-out property <float> split-ratio: 0.5;
@@ -184,12 +186,22 @@ export component MainWindow inherits Window {
     in property <[UiSketchText]> secondary-sketch-texts;
     in property <[UiSketchPath]> secondary-live-paths;
     in property <bool> secondary-page-dark: false;
+    in property <image> welcome-bg-image;
+    in property <bool> welcome-bg-ready: false;
+    in property <image> welcome-icon-image;
+    in property <bool> welcome-icon-ready: false;
+    in property <string> primary-pane-title: "";
+    in property <string> secondary-pane-title: "";
+    in property <bool> primary-pane-loading: false;
+    in property <bool> secondary-pane-loading: false;
+    in property <string> pane-loading-label: "Opening PDF...";
 
     in property <[UiPinSnippet]> pins;
 
     // Callbacks wired to Rust workspace & PDF engine
     callback select-tab(int);
     callback close-tab(int);
+    callback close-active-tab();
     callback reorder-tab(int, int);
     callback open-pdf();
     callback open-recent-file(int);
@@ -197,6 +209,8 @@ export component MainWindow inherits Window {
     callback save-pdf-as();
     callback copy-selection();
     callback toggle-split();
+    callback close-split-pane(int);
+    callback drain-async-loads();
     callback toggle-sidebar();
     callback toggle-theme();
     callback cycle-accent();
@@ -208,6 +222,7 @@ export component MainWindow inherits Window {
     callback set-theme-mode(int);
     callback register-default-viewer();
     callback toggle-zen();
+    callback escape-pressed();
 
     callback select-sidebar-section(int);
     callback jump-to-page(int);
@@ -322,6 +337,13 @@ export component MainWindow inherits Window {
         KiteTheme.accent-idx = root.accent-idx;
     }
 
+    changed zen-mode => {
+        if (!root.zen-mode) {
+            canvas-area.zen-edge-hovered = false;
+            canvas-area.zen-pill-hovered = false;
+        }
+    }
+
     changed password-dialog-open => {
         if (root.password-dialog-open) {
             password-dialog.focus-input();
@@ -430,6 +452,10 @@ export component MainWindow inherits Window {
         KeyBinding {
             keys: @keys(Control + "p");
             activated => { root.print-doc(); }
+        }
+        KeyBinding {
+            keys: @keys(Control + "w");
+            activated => { root.close-active-tab(); }
         }
         KeyBinding {
             keys: @keys(F11);
@@ -543,51 +569,21 @@ export component MainWindow inherits Window {
                 root.shortcuts-dialog-open = !root.shortcuts-dialog-open;
                 return accept;
             }
+            if (event.text == Key.Tab
+                && !root.text-editor-open
+                && !root.password-dialog-open
+                && !root.toolkit-dialog-open
+                && !root.setup-dialog-open
+                && !root.shortcuts-dialog-open
+                && !root.confirm-dialog-open
+                && !root.print-dialog-open
+                && !(root.sidebar-open && root.sidebar-section == 1))
+            {
+                return accept;
+            }
             if (event.text == Key.Escape) {
-                if (root.confirm-dialog-open) {
-                    root.confirm-cancel();
-                    return accept;
-                }
-                if (root.print-dialog-open) {
-                    root.dismiss-print-dialog();
-                    return accept;
-                }
-                if (root.shortcuts-dialog-open) {
-                    root.dismiss-shortcuts-dialog();
-                    return accept;
-                }
-                if (root.password-dialog-open) {
-                    root.dismiss-password-dialog();
-                    return accept;
-                }
-                if (root.toolkit-dialog-open) {
-                    root.dismiss-toolkit-dialog();
-                    return accept;
-                }
-                if (root.setup-dialog-open) {
-                    root.dismiss-setup-dialog();
-                    return accept;
-                }
-                if (root.radial-open) {
-                    root.radial-dismiss();
-                    return accept;
-                }
-                if (root.text-editor-open) {
-                    root.cancel-text-annotation();
-                    return accept;
-                }
-                if (root.lasso-active || root.ocr-lasso-active || root.beautify-lasso-active) {
-                    root.cancel-lasso();
-                    return accept;
-                }
-                if (root.ocr-result-text != "") {
-                    root.dismiss-ocr-result();
-                    return accept;
-                }
-                if (root.zen-mode) {
-                    root.toggle-zen();
-                    return accept;
-                }
+                root.escape-pressed();
+                return accept;
             }
             reject
         }
@@ -647,6 +643,11 @@ export component MainWindow inherits Window {
                     horizontal-stretch: 1;
                     clip: true;
 
+                    property <bool> zen-edge-hovered: false;
+                    property <bool> zen-pill-hovered: false;
+                    property <float> zen-exit-reveal: (root.zen-mode && (self.zen-edge-hovered || self.zen-pill-hovered)) ? 1.0 : 0.0;
+                    animate zen-exit-reveal { duration: 180ms; easing: ease-out; }
+
                     split-pane := SplitPane {
                         width: 100%;
                         height: 100%;
@@ -660,6 +661,15 @@ export component MainWindow inherits Window {
                         text-editor-x: root.text-editor-x;
                         text-editor-y: root.text-editor-y;
                         text-editor-value <=> root.text-editor-value;
+                        welcome-bg-image: root.welcome-bg-image;
+                        welcome-bg-ready: root.welcome-bg-ready;
+                        welcome-icon-image: root.welcome-icon-image;
+                        welcome-icon-ready: root.welcome-icon-ready;
+                        primary-pane-title: root.primary-pane-title;
+                        secondary-pane-title: root.secondary-pane-title;
+                        primary-pane-loading: root.primary-pane-loading;
+                        secondary-pane-loading: root.secondary-pane-loading;
+                        pane-loading-label: root.pane-loading-label;
 
                         primary-has-doc: root.primary-has-doc;
                         primary-content-width: root.primary-content-width;
@@ -689,6 +699,7 @@ export component MainWindow inherits Window {
                         secondary-page-dark: root.secondary-page-dark;
 
                         pane-focused(id) => { root.pane-focused(id); }
+                        close-split-pane(id) => { root.close-split-pane(id); }
                         scroll-changed(id, sy) => { root.scroll-changed(id, sy); }
                         scroll-x-changed(id, sx) => { root.scroll-x-changed(id, sx); }
                         pinch-zoomed(id, s, cx, cy) => { root.pinch-zoomed(id, s, cx, cy); }
@@ -728,64 +739,90 @@ export component MainWindow inherits Window {
                         active-tool: root.radial-active-tool;
                         can-beautify: root.can-math-snap;
                         auto-beautify: root.auto-beautify;
+                        zen-mode: root.zen-mode;
 
                         select-tool(t) => { root.radial-select-tool(t); }
                         beautify-writing => { root.math-snap-stroke(); }
                         toggle-auto-beautify => { root.toggle-auto-beautify(); }
+                        exit-zen => { root.toggle-zen(); }
                         dismiss => { root.radial-dismiss(); }
                     }
 
-                    // Subtle closable word-wrapped status notification pill
-                    if (root.status-banner != ""): Rectangle {
+                    // Top-center Zen entry feedback pill (2.5s auto-dismiss, non-blocking)
+                    if (root.zen-mode && root.zen-entry-pill-visible && !canvas-area.zen-edge-hovered && !canvas-area.zen-pill-hovered): Rectangle {
                         x: (parent.width - self.width) / 2;
-                        y: 12px;
-                        width: min(parent.width - 32px, max(160px, banner-row.preferred-width));
-                        min-height: 30px;
-                        border-radius: KiteTheme.radius-md;
+                        y: 16px;
+                        width: min(parent.width - 32px, zen-entry-label.preferred-width + 28px);
+                        height: 32px;
+                        vertical-stretch: 0;
+                        horizontal-stretch: 0;
+                        border-radius: 16px;
                         background: KiteTheme.elevated-bg;
                         border-width: 1px;
                         border-color: KiteTheme.hairline-strong;
-                        drop-shadow-blur: 10px;
+                        drop-shadow-blur: 12px;
                         drop-shadow-color: KiteTheme.paper-shadow;
 
-                        banner-row := HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 8px;
-                            padding-top: 6px;
-                            padding-bottom: 6px;
-                            spacing: 8px;
-                            alignment: center;
+                        zen-entry-label := Text {
+                            text: "Zen Mode — Press Esc or F11 to exit";
+                            color: KiteTheme.text-primary;
+                            font-family: KiteTheme.font-sans;
+                            font-size: 12px;
+                            font-weight: 500;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
 
-                            Text {
-                                horizontal-stretch: 1;
-                                text: root.status-banner;
-                                color: KiteTheme.text-primary;
-                                font-family: KiteTheme.font-sans;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                                vertical-alignment: center;
+                    // Top-edge 12px invisible hover zone revealing Exit Zen pill
+                    if (root.zen-mode): zen-edge-trigger := Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 12px;
+                        background: transparent;
+
+                        zen-edge-touch := TouchArea {
+                            changed has-hover => {
+                                canvas-area.zen-edge-hovered = self.has-hover;
                             }
+                        }
+                    }
 
-                            Rectangle {
-                                width: 18px;
-                                height: 18px;
-                                border-radius: 4px;
-                                background: banner-close-touch.has-hover ? KiteTheme.hover-bg : transparent;
+                    // Frosted Exit Zen (Esc) escape-hatch pill revealed on top-edge hover
+                    if (root.zen-mode && (canvas-area.zen-edge-hovered || canvas-area.zen-pill-hovered || canvas-area.zen-exit-reveal > 0.01)): Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: 12px;
+                        width: max(124px, exit-zen-label.preferred-width + 28px);
+                        height: 32px;
+                        vertical-stretch: 0;
+                        horizontal-stretch: 0;
+                        border-radius: 16px;
+                        background: canvas-area.zen-pill-hovered ? KiteTheme.accent : KiteTheme.elevated-bg;
+                        border-width: 1px;
+                        border-color: KiteTheme.accent;
+                        drop-shadow-blur: 14px;
+                        drop-shadow-color: KiteTheme.paper-shadow;
+                        opacity: canvas-area.zen-exit-reveal;
 
-                                Text {
-                                    text: "×";
-                                    color: KiteTheme.text-secondary;
-                                    font-family: KiteTheme.font-sans;
-                                    font-size: 12px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
+                        animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
 
-                                banner-close-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.dismiss-status-banner(); }
-                                }
+                        exit-zen-label := Text {
+                            text: "Exit Zen (Esc)";
+                            color: canvas-area.zen-pill-hovered ? KiteTheme.accent-fg : KiteTheme.accent;
+                            font-family: KiteTheme.font-sans;
+                            font-size: 12px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        exit-zen-pill-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            changed has-hover => {
+                                canvas-area.zen-pill-hovered = self.has-hover;
                             }
+                            clicked => { root.toggle-zen(); }
                         }
                     }
 
@@ -1082,5 +1119,15 @@ export component MainWindow inherits Window {
             discard-clicked => { root.confirm-discard(); }
             cancel-clicked => { root.confirm-cancel(); }
         }
+    }
+
+    // Constrained non-blocking status toast pill anchored at top-right of Window
+    ToastPill {
+        x: root.width - self.width - 16px;
+        y: root.zen-mode ? 16px : 54px;
+        visible: root.status-banner != "";
+        visible-toast: root.status-banner != "";
+        message: root.status-banner;
+        dismiss => { root.dismiss-status-banner(); }
     }
 }
