@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage pre-bundled native PDFium, ONNX Runtime, PP-OCRv4, and branding assets for KitePDF packages.
+"""Stage pre-bundled native PDFium, ONNX Runtime, PP-OCRv4, and branding assets for KiteSpaces packages.
 
 Uses Python standard library only so CI and developer hosts need zero pip dependencies
 during release packaging. Supports both offline local resolution (for WSL2 smoke builds)
@@ -74,7 +74,7 @@ def sha256_file(path: Path) -> str:
 
 
 def download_file(url: str, dest: Path, expected_sha256: str | None = None) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "KitePDF-Packager/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "KiteSpaces-Packager/1.0"})
     with urllib.request.urlopen(req, timeout=180) as resp, dest.open("wb") as out:
         shutil.copyfileobj(resp, out)
     if expected_sha256 is not None:
@@ -281,7 +281,7 @@ def stage_branding_and_icons(repo_root: Path, share_dir: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Stage KitePDF runtime libraries, ML models, and branding assets")
+    parser = argparse.ArgumentParser(description="Stage KiteSpaces runtime libraries, ML models, and branding assets")
     parser.add_argument("--target-os", choices=("linux", "windows"), required=True)
     parser.add_argument("--lib-dir", type=Path, required=True, help="Destination directory for PDFium and ORT libraries")
     parser.add_argument("--share-dir", type=Path, required=True, help="Destination root where assets/models, assets/icons, and assets/branding live")

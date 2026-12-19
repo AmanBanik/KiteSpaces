@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build an FHS-compliant Debian (.deb) package for KitePDF with pre-bundled
+# Build an FHS-compliant Debian (.deb) package for KiteSpaces with pre-bundled
 # PDFium, ONNX Runtime, Apache-2.0 PP-OCRv4 weights, desktop entry, and icons.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -87,10 +87,10 @@ Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE_KB}
 Maintainer: Aman Banik <aman@kitepdf.local>
-Homepage: https://github.com/AmanBanik/KitePDF
+Homepage: https://github.com/AmanBanik/KiteSpaces
 Depends: libc6, libfontconfig1, libxkbcommon0, libwayland-client0 | libx11-6
 Description: Lightweight iGPU-first PDF reader, Sketch-Vector studio & Snappy ML viewer
- KitePDF renders PDFs inside a bounded 512x512 sliding-window tile pool pinned
+ KiteSpaces renders PDFs inside a bounded 512x512 sliding-window tile pool pinned
  to LowPower integrated GPUs, pairs stylus-first Sketch-Vector markups with
  portable ISO 32000 /AP appearance streams, includes offline Snappy STEM stroke
  recognition and lazy-loaded Selection OCR, and ships AES-256 document tools.

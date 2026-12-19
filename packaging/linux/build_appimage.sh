@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a self-contained AppImage (or verified AppDir layout) for KitePDF
+# Build a self-contained AppImage (or verified AppDir layout) for KiteSpaces
 # containing pre-bundled PDFium, ONNX Runtime, PP-OCRv4 weights, and icons.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,9 +29,9 @@ while [ "$#" -gt 0 ]; do
 done
 
 VERSION="${VERSION#v}"
-APPDIR="${REPO_ROOT}/target/pkg-appimage/KitePDF.AppDir"
+APPDIR="${REPO_ROOT}/target/pkg-appimage/KiteSpaces.AppDir"
 BIN_PATH="${REPO_ROOT}/target/release/kitepdf"
-OUT_NAME="KitePDF-${VERSION}-${ARCH}.AppImage"
+OUT_NAME="KiteSpaces-${VERSION}-${ARCH}.AppImage"
 
 if [ "${SKIP_BUILD}" -eq 0 ]; then
   echo "==> Building release binary (kitepdf)..."
@@ -90,7 +90,7 @@ EOF
 chmod 0755 "${APPDIR}/AppRun"
 
 if [ "${STAGE_ONLY}" -eq 1 ]; then
-  echo "==> Staged KitePDF AppDir cleanly at: ${APPDIR}"
+  echo "==> Staged KiteSpaces AppDir cleanly at: ${APPDIR}"
   exit 0
 fi
 

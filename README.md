@@ -1,6 +1,6 @@
-# KitePDF (`v1.00`)
+# KiteSpaces (`v1.00`)
 
-[![KitePDF CI (Linux & Windows)](https://github.com/AmanBanik/KitePDF/actions/workflows/ci.yml/badge.svg?branch=v1.00)](https://github.com/AmanBanik/KitePDF/actions/workflows/ci.yml)
+[![KiteSpaces CI (Linux & Windows)](https://github.com/AmanBanik/KiteSpaces/actions/workflows/ci.yml/badge.svg?branch=v1.00)](https://github.com/AmanBanik/KiteSpaces/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust 1.95+](https://img.shields.io/badge/rust-1.95%2B-orange.svg)](Cargo.toml)
 [![Platforms: Linux & Windows](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational.svg)](MASTER.md)
@@ -9,14 +9,14 @@
 
 ---
 
-## How the Idea Originated & What KitePDF Solves
+## How the Idea Originated & What KiteSpaces Solves
 
 Desktop PDF software has been stuck between two frustrating extremes:
 
 - **Bloated commercial PDF suites** consume gigabytes of RAM across multi-tab study sessions, wake power-hungry discrete GPUs on hybrid laptops just to scroll static lecture slides, and clutter reading behind upsells, paywalled merge/split tools, and background telemetry.
 - **Minimalist legacy readers** start fast, yet offer rigid, dated markup tools that fall short when sketching engineering diagrams, annotating LaTeX derivations on a 2-in-1 stylus, or comparing lecture notes side-by-side.
 
-**KitePDF** started with a straightforward goal: combine **deterministic Rust memory discipline** and **integrated-GPU efficiency** with a **warm, minimalist visual workspace**, an expressive hand-drawn **Sketch-Vector annotator**, standard **AES-256 protection**, and a built-in **offline document toolkit** — with zero telemetry, zero subscriptions, and zero unsolicited AI clutter.
+**KiteSpaces** started with a straightforward goal: combine **deterministic Rust memory discipline** and **integrated-GPU efficiency** with a **warm, minimalist visual workspace**, an expressive hand-drawn **Sketch-Vector annotator**, standard **AES-256 protection**, and a built-in **offline document toolkit** — with zero telemetry, zero subscriptions, and zero unsolicited AI clutter.
 
 ---
 
@@ -31,7 +31,7 @@ Desktop PDF software has been stuck between two frustrating extremes:
 
 ### Portable Sketch-Vector Studio & 2-in-1 Stylus Ergonomics
 - **Seeded Rough-Stroke Engine:** Pure-Rust deterministic perturbation for arrows, boxes, diamonds, ellipses, speech callouts (with inline editor), freehand ink, hachure/cross-hatch fills, dashed/dotted borders, and `FreeText` notes (`Patrick Hand` & `Roboto` embedded via `skrifa` + `subsetter`).
-- **ISO 32000 Portable Saves:** Serializes annotations into standard PDF objects with vector `/AP` appearance streams so markups render identically in browsers, macOS Preview, and mobile viewers while staying lossless and re-editable in KitePDF.
+- **ISO 32000 Portable Saves:** Serializes annotations into standard PDF objects with vector `/AP` appearance streams so markups render identically in browsers, macOS Preview, and mobile viewers while staying lossless and re-editable in KiteSpaces.
 - **Stylus-First Input & Offline Edge ML:** Automatic palm rejection separating touch pan/pinch from stylus nib ink, a 10-sector barrel radial wheel, offline `< 10 ms` single-thread `tract-onnx` **Snappy** handwriting & STEM math conversion (lossless `Ctrl+Z` / `Ctrl+Y` back to raw ink), and lazy-loaded on-demand **Selection OCR** (`ort`, auto-unloads after idle timeout).
 - **Pure-Rust Scan & Dark-Mode CV:** Projection-profile deskewing, page whitening/contrast enhancement, and diagram-preserving page dark mode.
 
@@ -59,6 +59,8 @@ Desktop PDF software has been stuck between two frustrating extremes:
 ---
 
 ## Workspace Crates
+
+> **Note:** Internal `kite-*` crate names and the `kitepdf` binary entrypoint remain modular engine components for `v1.00` stability while the public project and desktop application brand is **KiteSpaces**.
 
 | Crate | Role | Safety Policy |
 | :--- | :--- | :--- |
@@ -97,7 +99,7 @@ cargo run --release --bin kitepdf -- --register-default-viewer
 
 - **Source Code:** Dual-licensed under **MIT OR Apache-2.0** ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
 - **Bundled Fonts:** `Roboto` (Apache-2.0) and `PatrickHand` (SIL OFL-1.1) in `assets/fonts/`.
-- **ML & Branding Attribution:** Model card details in [assets/models/README.md](assets/models/README.md); palette and artwork attributions in [assets/branding/CREDITS.md](assets/branding/CREDITS.md).
+- **ML & Branding Attribution:** Local edge ML weights use `tract-onnx` (`stroke_math_snap.onnx`) and optional Apache-2.0 PP-OCRv4 via lazy-loaded `ort`; palette and artwork attributions are listed in [assets/branding/CREDITS.md](assets/branding/CREDITS.md).
 
 ---
 

@@ -1783,7 +1783,7 @@ impl AppController {
                     )
                 } else {
                     format!(
-                        "\"{doc_name}\" has unsaved annotation edits. Save before exiting KitePDF?"
+                        "\"{doc_name}\" has unsaved annotation edits. Save before exiting KiteSpaces?"
                     )
                 };
                 window.set_confirm_body(SharedString::from(body));
@@ -1795,7 +1795,7 @@ impl AppController {
                 window.set_confirm_dialog_open(true);
                 window.set_confirm_title(SharedString::from("Open External Link?"));
                 window.set_confirm_body(SharedString::from(format!(
-                    "KitePDF is about to open this external link in your system handler:\n\n{uri}\n\nVerify the destination before continuing."
+                    "KiteSpaces is about to open this external link in your system handler:\n\n{uri}\n\nVerify the destination before continuing."
                 )));
                 window.set_confirm_save_label(SharedString::from("Open Link"));
                 window.set_confirm_discard_label(SharedString::new());
@@ -1813,7 +1813,7 @@ impl AppController {
                 window.set_confirm_dialog_open(true);
                 window.set_confirm_title(SharedString::from("Restore Previous Session?"));
                 window.set_confirm_body(SharedString::from(format!(
-                    "KitePDF did not shut down cleanly last time.\n\nContinue from where you left off ({count} tab(s): {}{suffix})?",
+                    "KiteSpaces did not shut down cleanly last time.\n\nContinue from where you left off ({count} tab(s): {}{suffix})?",
                     preview.join(", ")
                 )));
                 window.set_confirm_save_label(SharedString::from("Restore Session"));
@@ -2515,7 +2515,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_register_default_viewer(move || {
             let msg = match handle_register_default_viewer() {
-                Ok(()) => String::from("Registered KitePDF as system PDF viewer."),
+                Ok(()) => String::from("Registered KiteSpaces as system PDF viewer."),
                 Err(err) => format!("Registration note: {err}"),
             };
             {

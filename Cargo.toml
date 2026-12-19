@@ -15,7 +15,7 @@ members = [
 edition = "2021"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/AmanBanik/KitePDF"
+repository = "https://github.com/AmanBanik/KiteSpaces"
 
 [workspace.dependencies]
 kite-core-types = { path = "crates/kite-core-types", version = "0.1.0" }

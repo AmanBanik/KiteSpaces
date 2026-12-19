@@ -1,4 +1,4 @@
-name: KitePDF Release Installers
+name: KiteSpaces Release Installers
 
 on:
   push:
@@ -66,12 +66,12 @@ jobs:
       - name: Upload Linux installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kitepdf-linux-amd64
+          name: kitespaces-linux-amd64
           path: |
             target/dist/kitepdf_*.deb
             target/dist/kitepdf_*.deb.sha256
-            target/dist/KitePDF-*.AppImage
-            target/dist/KitePDF-*.AppImage.sha256
+            target/dist/KiteSpaces-*.AppImage
+            target/dist/KiteSpaces-*.AppImage.sha256
 
   package-windows:
     runs-on: windows-latest
@@ -117,7 +117,7 @@ jobs:
       - name: Verify staged Windows runtime bundle
         shell: pwsh
         run: |
-          $stage = "target\pkg-windows\KitePDF-${{ steps.meta.outputs.version }}-windows-x64"
+          $stage = "target\pkg-windows\KiteSpaces-${{ steps.meta.outputs.version }}-windows-x64"
           if (-not (Test-Path "$stage\pdfium.dll")) { throw "Missing pdfium.dll" }
           if (-not (Test-Path "$stage\onnxruntime.dll")) { throw "Missing onnxruntime.dll" }
           if (-not (Test-Path "$stage\assets\models\en_PP-OCRv4_rec_infer.onnx")) { throw "Missing PP-OCRv4 model" }
@@ -132,12 +132,12 @@ jobs:
       - name: Upload Windows installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kitepdf-windows-x64
+          name: kitespaces-windows-x64
           path: |
-            target/dist/KitePDF-*-windows-x64.msi
-            target/dist/KitePDF-*-windows-x64.msi.sha256
-            target/dist/KitePDF-*-windows-x64.zip
-            target/dist/KitePDF-*-windows-x64.zip.sha256
+            target/dist/KiteSpaces-*-windows-x64.msi
+            target/dist/KiteSpaces-*-windows-x64.msi.sha256
+            target/dist/KiteSpaces-*-windows-x64.zip
+            target/dist/KiteSpaces-*-windows-x64.zip.sha256
 
   publish-release:
     needs: [package-linux, package-windows]

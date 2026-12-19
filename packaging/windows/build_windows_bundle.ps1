@@ -13,7 +13,7 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) {
     $OutDir = Join-Path $RepoRoot "target\dist"
 }
 
-$BundleName = "KitePDF-$Version-windows-x64"
+$BundleName = "KiteSpaces-$Version-windows-x64"
 $StageDir = Join-Path $RepoRoot "target\pkg-windows\$BundleName"
 $ExePath = Join-Path $RepoRoot "target\release\kitepdf.exe"
 

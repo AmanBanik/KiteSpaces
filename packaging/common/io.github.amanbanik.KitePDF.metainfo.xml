@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>io.github.amanbanik.KitePDF</id>
-  <name>KitePDF</name>
+  <name>KiteSpaces</name>
   <summary>Lightweight iGPU-first PDF reader, Sketch-Vector annotator, Snappy math recognizer, and AES-256 toolkit</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
@@ -10,14 +10,14 @@
   </developer>
   <description>
     <p>
-      KitePDF is a cross-platform Rust PDF reader and Sketch-Vector annotation studio designed
+      KiteSpaces is a cross-platform Rust PDF reader and Sketch-Vector annotation studio designed
       for sustained battery life, bounded 512x512 sliding-window memory efficiency, stylus-first
       ergonomics, offline Snappy STEM stroke recognition, lazy-loaded Selection OCR, and ISO 32000-2
       AES-256 encryption.
     </p>
   </description>
   <launchable type="desktop-id">kitepdf.desktop</launchable>
-  <url type="homepage">https://github.com/AmanBanik/KitePDF</url>
+  <url type="homepage">https://github.com/AmanBanik/KiteSpaces</url>
   <provides>
     <binary>kitepdf</binary>
     <mediatype>application/pdf</mediatype>

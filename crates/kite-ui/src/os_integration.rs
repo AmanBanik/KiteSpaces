@@ -14,7 +14,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, Parser)]
 #[command(
     name = "kitepdf",
-    about = "KitePDF — Lightweight iGPU PDF Reader & Sketch Studio"
+    about = "KiteSpaces — Lightweight iGPU PDF Reader & Sketch Studio"
 )]
 #[expect(
     clippy::struct_excessive_bools,
@@ -144,7 +144,7 @@ pub fn build_linux_desktop_entry(exec_path: &Path) -> String {
         "[Desktop Entry]\n\
          Version=1.0\n\
          Type=Application\n\
-         Name=KitePDF\n\
+         Name=KiteSpaces\n\
          Comment=Lightweight iGPU PDF Reader & Sketch Studio\n\
          Exec={exec_field} %F\n\
          Icon=kitepdf\n\
@@ -213,7 +213,7 @@ pub fn build_windows_progid_entries(exec_path: &Path) -> Vec<(String, String, St
         (
             r"HKCU\Software\Classes\KitePDF.Document".to_owned(),
             String::new(),
-            "KitePDF Document".to_owned(),
+            "KiteSpaces Document".to_owned(),
         ),
         (
             r"HKCU\Software\Classes\KitePDF.Document\DefaultIcon".to_owned(),

@@ -1,4 +1,4 @@
-name: KitePDF CI (Linux & Windows)
+name: KiteSpaces CI (Linux & Windows)
 
 on:
   push:

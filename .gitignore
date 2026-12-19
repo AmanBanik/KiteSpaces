@@ -21,7 +21,8 @@ __pycache__/
 *.safetensors
 *.onnx
 !assets/models/stroke_math_snap.onnx
-!assets/models/README.md
+# Internal dev/ML-lab READMEs (kept locally, not tracked in repo)
+assets/models/README.md
 
 # OS, IDE, Secrets & Local Agent Harness
 .DS_Store

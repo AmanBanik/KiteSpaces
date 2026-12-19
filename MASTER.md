@@ -1,16 +1,16 @@
-# KitePDF — `v1.00` Master Blueprint
+# KiteSpaces — `v1.00` Master Blueprint
 
 > **A zero-bloat, iGPU-paced, open-source PDF reader and hand-drawn visual annotation studio built in Rust for Linux and Windows.**
 
 ---
 
-## Why KitePDF Exists
+## Why KiteSpaces Exists
 
 Desktop PDF software is currently trapped between two frustrating extremes:
 - **Heavy commercial suites** bury reading behind upsell pop-ups, unwanted AI overlays, paywalled utilities, gigabytes of multi-tab RAM overhead, and rendering contexts that wake discrete GPUs on hybrid laptops just to scroll static lecture slides.
 - **Barebones lightweight readers** launch instantly but offer rigid, outdated markup tools ill-suited for visual note-taking, engineering diagrams, or 2-in-1 stylus workflows.
 
-**KitePDF** bridges that gap: deterministic Rust memory discipline and smooth high-refresh-rate rendering paired with an expressive **Sketch-Vector annotation canvas**, built-in offline utilities, standard AES-256 password protection, and zero telemetry or bloat.
+**KiteSpaces** bridges that gap: deterministic Rust memory discipline and smooth high-refresh-rate rendering paired with an expressive **Sketch-Vector annotation canvas**, built-in offline utilities, standard AES-256 password protection, and zero telemetry or bloat.
 
 ---
 
@@ -30,7 +30,7 @@ Desktop PDF software is currently trapped between two frustrating extremes:
 - **Deterministic Rough-Stroke Engine:** Pure-Rust seeded cubic Bezier perturbation generates organic double-pass lines, arrows, rectangles, ellipses, diamonds, and hachure fills.
 - **Hybrid Note-Taking:** Pressure-sensitive freehand ink alongside crisp bundled hand-lettered and `Roboto` text boxes.
 - **2-in-1 Convertible & Stylus Ergonomics:** Automatic separation of touch (kinetic pan/pinch-zoom) from active stylus nib (zero-latency predicted ink), plus a barrel-button radial pie menu and eraser-tail support.
-- **ISO 32000 Portability:** Annotations serialize into standard PDF objects (`/Ink`, `/Line`, `/Square`, `/Polygon`, `/FreeText`) with embedded vector **Appearance Streams (`/AP`)** and subsetted fonts via `lopdf`, ensuring identical visuals across browsers, macOS Preview, and mobile viewers while remaining re-editable in KitePDF.
+- **ISO 32000 Portability:** Annotations serialize into standard PDF objects (`/Ink`, `/Line`, `/Square`, `/Polygon`, `/FreeText`) with embedded vector **Appearance Streams (`/AP`)** and subsetted fonts via `lopdf`, ensuring identical visuals across browsers, macOS Preview, and mobile viewers while remaining re-editable in KiteSpaces.
 
 ### 4. Password Protection, Exam Power Tools & Offline Utilities
 - **AES-256 PDF Password Protection (`kite-crypto`):** Standard ISO 32000-2 encryption (`V=5`, `R=6`) featuring:
@@ -48,6 +48,8 @@ Desktop PDF software is currently trapped between two frustrating extremes:
 ---
 
 ## Crate Architecture (`v1.00`)
+
+> **Note:** Internal `kite-*` crates remain modular engine components while the public repository and application brand is **KiteSpaces**.
 
 | Crate | Responsibility | Safety Policy |
 | :--- | :--- | :--- |
@@ -71,7 +73,7 @@ Desktop PDF software is currently trapped between two frustrating extremes:
 
 ## Contributor Litmus Test
 
-Every PR merged into KitePDF must satisfy four invariants:
+Every PR merged into KiteSpaces must satisfy four invariants:
 1. **Power:** Does not wake discrete GPUs or run idle render loops.
 2. **Memory:** All decoded page bitmaps flow through the bounded FIFO tile cache.
 3. **Portability:** Saved annotations and encrypted PDFs work cleanly in external ISO 32000 viewers.

@@ -572,8 +572,8 @@ fn print_request_validation_and_linux_lp_args() {
 fn os_integration_desktop_progid_cli_and_low_power_gpu_preference() {
     let desktop = build_linux_desktop_entry(Path::new("/opt/Kite PDF/kitepdf"));
     assert!(
-        desktop.contains("Name=KitePDF"),
-        "desktop entry sets Name=KitePDF"
+        desktop.contains("Name=KiteSpaces"),
+        "desktop entry sets Name=KiteSpaces"
     );
     assert!(
         desktop.contains("Exec=\"/opt/Kite PDF/kitepdf\" %F"),

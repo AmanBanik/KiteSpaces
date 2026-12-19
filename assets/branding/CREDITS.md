@@ -1,4 +1,4 @@
-# KitePDF `v1.00` Branding & Artwork Credits
+# KiteSpaces `v1.00` Branding & Artwork Credits
 
 - **`v1_00_identity_bg.jpg`** (`v1.00` Setup/Installer & Welcome Backdrop — Kolkata Victoria Memorial & Tram halftone illustration):
   - Source attribution: https://x.com/imsethidev/status/2127660017847590983?a=cGhrFyPRnmoJSPWXxOw&s=20
