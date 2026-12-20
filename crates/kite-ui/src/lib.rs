@@ -102,8 +102,8 @@ use crate::split_pane::{
 };
 use crate::startup::{
     default_session_path, handle_print_adapter_info, handle_register_default_viewer,
-    handle_unregister_default_viewer, register_sketch_fonts_with_slint, spawn_bootstrap_worker,
-    BootstrapPayload, StartupDiagMode, StartupTimer,
+    handle_unregister_default_viewer, spawn_bootstrap_worker, BootstrapPayload, StartupDiagMode,
+    StartupTimer,
 };
 use crate::stylus::{
     HardwareTouchTracker, PointerKind, PointerPhase, PointerSample, SketchTool, StylusAction,
@@ -1989,8 +1989,9 @@ fn apply_bootstrap_payload(
     cli_files: Vec<PathBuf>,
     timer: &StartupTimer,
 ) {
-    register_sketch_fonts_with_slint();
-    timer.mark("bootstrap: fonts_registered");
+    // Bundled Roboto & PatrickHand fonts are embedded via `theme.slint` imports;
+    // do not rescan system fonts post-init on the UI thread (avoids 4.5s Windows stall).
+    timer.mark("bootstrap: fonts_ready");
     let (bg_img, icon_img) = payload.welcome_art.into_slint_images();
     let mut initialized_engine = false;
 

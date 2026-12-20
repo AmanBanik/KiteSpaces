@@ -5,10 +5,18 @@
 //! Guarantees decoded RGBA8 tile memory never exceeds the configured byte budget
 //! (`48 MiB` default, `32–128 MiB` user-tunable) regardless of total document page count.
 
+pub mod governor;
 pub mod queue;
 
 use std::collections::{HashMap, VecDeque};
 
+pub use governor::{
+    adaptive_tile_budget_bytes, quantize_zoom_bucket, FilteredTileKey, GovernedJob,
+    LowResMipmapCache, MemoryGovernor, MipmapBitmap, MipmapKey, OutgoingTabVisibility,
+    PageDarkMode, ViewportGeneration, GOVERNOR_DEFAULT_ACTIVE_BUDGET_BYTES,
+    GOVERNOR_HIGH_RAM_ACTIVE_BUDGET_BYTES, GOVERNOR_LOW_RAM_ACTIVE_BUDGET_BYTES,
+    MIPMAP_CACHE_MAX_BYTES, MIPMAP_TARGET_WIDTH_PX,
+};
 pub use kite_core_types::{
     CacheConfig, DocId, PageIndex, RenderPreset, RenderRequest, TileBitmap, TileKey, TilePriority,
     TILE_BYTES_RGBA8, TILE_SIZE_PX,

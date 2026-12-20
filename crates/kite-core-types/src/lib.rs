@@ -168,15 +168,19 @@ pub enum RenderPreset {
 }
 
 /// Scheduling priority for queued tile rasterization jobs.
+///
+/// Strict ordering: `Visible` > `Mipmap` > `PrefetchNear` > `PrefetchOuter`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TilePriority {
     /// Currently intersects the active viewport; rasterized immediately.
     Visible = 0,
+    /// Lightweight low-resolution page preview (`~350 px` wide) for instant zoom/tab restore.
+    Mipmap = 1,
     /// Lies within `±1` page of the viewport.
-    PrefetchNear = 1,
+    PrefetchNear = 2,
     /// Lies within `±2` pages of the viewport.
-    PrefetchOuter = 2,
+    PrefetchOuter = 3,
 }
 
 /// Work descriptor submitted to the background PDF rasterization worker.

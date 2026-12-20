@@ -256,13 +256,17 @@ where
     }
 }
 
-/// Registers bundled `Roboto` and `HandLettered` sketch fonts with Slint's font collection.
+/// Registers bundled `Roboto` and `HandLettered` sketch fonts when called prior to
+/// Slint context initialization; otherwise Slint already embeds them via `theme.slint`
+/// `import` statements, avoiding a `4.5 s` redundant `C:\Windows\Fonts` scan.
 pub fn register_sketch_fonts_with_slint() {
     use slint::fontique_012::fontique;
 
+    // `set_shared_collection` returns `AlreadySet` after `BackendSelector::select()`, so
+    // building a full `system_fonts: true` collection post-init wastes seconds and is discarded.
     let mut collection = fontique::Collection::new(fontique::CollectionOptions {
         shared: true,
-        system_fonts: true,
+        system_fonts: false,
     });
     for family in [SketchFontFamily::Roboto, SketchFontFamily::HandLettered] {
         let bytes = kite_sketch::fonts::font_bytes(family);

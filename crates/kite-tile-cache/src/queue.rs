@@ -509,4 +509,36 @@ mod tests {
         assert_eq!(cancelled, 1, "inverted window keeps 0..=4 and cancels 10");
         assert_eq!(queue.len(), 1, "only page 0 remains");
     }
+
+    #[test]
+    fn prioritizes_visible_before_mipmap_before_prefetch_tiers() {
+        let mut queue = TilePriorityQueue::new();
+        let outer = make_req(
+            1,
+            4,
+            0,
+            TilePriority::PrefetchOuter,
+            RenderPreset::TypedAcademic,
+        );
+        let near = make_req(
+            1,
+            2,
+            0,
+            TilePriority::PrefetchNear,
+            RenderPreset::TypedAcademic,
+        );
+        let mipmap = make_req(1, 1, 0, TilePriority::Mipmap, RenderPreset::TypedAcademic);
+        let visible = make_req(1, 0, 0, TilePriority::Visible, RenderPreset::TypedAcademic);
+
+        queue.push(outer);
+        queue.push(near);
+        queue.push(mipmap);
+        queue.push(visible);
+
+        assert_eq!(queue.pop_next(), Some(visible));
+        assert_eq!(queue.pop_next(), Some(mipmap));
+        assert_eq!(queue.pop_next(), Some(near));
+        assert_eq!(queue.pop_next(), Some(outer));
+        assert_eq!(queue.pop_next(), None);
+    }
 }
