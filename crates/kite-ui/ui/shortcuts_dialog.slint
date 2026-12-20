@@ -126,8 +126,10 @@ export component ShortcutsDialog inherits Rectangle {
                         background: KiteTheme.hairline;
                     }
 
-                    ShortcutRow { keys: "Ctrl + O / S"; desc: "Open PDF / Save portable PDF in place"; }
+                    ShortcutRow { keys: "Ctrl + O / W / S"; desc: "Open PDF / Close active tab / Save in place"; }
                     ShortcutRow { keys: "Ctrl + Shift + S"; desc: "Save PDF As (choose new file path)"; }
+                    ShortcutRow { keys: "A"; desc: "Toggle collapsible Annotate Dock"; }
+                    ShortcutRow { keys: "Space + Drag"; desc: "Temporary Pan / Hand tool while held"; }
                     ShortcutRow { keys: "Ctrl + C / P"; desc: "Copy selected text / Print document"; }
                     ShortcutRow { keys: "Ctrl + F / B"; desc: "Find in document / Toggle outline sidebar"; }
                     ShortcutRow { keys: "Alt + Left / Right"; desc: "Jump back / forward in navigation history"; }

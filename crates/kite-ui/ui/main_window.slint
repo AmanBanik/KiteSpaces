@@ -67,6 +67,8 @@ export component MainWindow inherits Window {
     in property <bool> zen-mode: false;
     in property <bool> zen-entry-pill-visible: false;
     in-out property <bool> annotate-open: false;
+    in-out property <bool> space-pan-held: false;
+    property <int> prev-tool-before-space: 0;
     in-out property <int> active-menu: -1;
     in-out property <length> menu-anchor-x: 0px;
     in property <bool> split-active: false;
@@ -625,6 +627,33 @@ export component MainWindow inherits Window {
                 root.active-menu = -1;
                 return accept;
             }
+            if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                && event.text == " "
+                && root.page-count > 0
+                && !root.space-pan-held
+                && !root.text-editor-open
+                && !root.password-dialog-open
+                && !root.toolkit-dialog-open
+                && !root.setup-dialog-open
+                && !root.shortcuts-dialog-open
+                && !root.confirm-dialog-open
+                && !root.print-dialog-open
+                && !(root.sidebar-open && root.sidebar-section == 1 && sidebar.search-has-focus))
+            {
+                root.prev-tool-before-space = root.active-tool;
+                root.space-pan-held = true;
+                root.select-tool(0);
+                return accept;
+            }
+            reject
+        }
+
+        key-released(event) => {
+            if (event.text == " " && root.space-pan-held) {
+                root.space-pan-held = false;
+                root.select-tool(root.prev-tool-before-space);
+                return accept;
+            }
             reject
         }
 
@@ -714,6 +743,7 @@ export component MainWindow inherits Window {
                         split-ratio <=> root.split-ratio;
                         active-pane-id: root.active-pane-id;
                         lasso-active: root.lasso-active || root.ocr-lasso-active || root.beautify-lasso-active;
+                        annotate-open: root.annotate-open;
                         active-tool: root.active-tool;
                         text-editor-open: root.text-editor-open;
                         text-editor-x: root.text-editor-x;

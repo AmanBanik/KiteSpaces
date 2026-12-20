@@ -128,6 +128,7 @@ export component SplitPane inherits Rectangle {
     in-out property <float> split-ratio: 0.5;
     in property <int> active-pane-id: 0;
     in property <bool> lasso-active: false;
+    in property <bool> annotate-open: false;
     in property <int> active-tool: 0;
     in property <bool> primary-page-dark: false;
     in property <bool> secondary-page-dark: false;
@@ -223,6 +224,7 @@ export component SplitPane inherits Rectangle {
         is-active: root.active-pane-id == 0;
         split-active: root.split-active;
         has-doc: root.primary-has-doc;
+        annotate-open: root.annotate-open;
         content-width: root.primary-content-width;
         content-height: root.primary-content-height;
         scroll-x <=> root.primary-scroll-x;
@@ -307,6 +309,7 @@ export component SplitPane inherits Rectangle {
         is-active: root.active-pane-id == 1;
         split-active: root.split-active;
         has-doc: root.secondary-has-doc;
+        annotate-open: root.annotate-open;
         content-width: root.secondary-content-width;
         content-height: root.secondary-content-height;
         scroll-x <=> root.secondary-scroll-x;

@@ -24,7 +24,10 @@ export component RadialPieMenu inherits Rectangle {
 
     property <length> menu-size: 248px;
     property <length> half-size: 124px;
-    property <length> ring-radius: 86px;
+    property <float> rollout-progress: root.open ? 1.0 : 0.0;
+    property <length> ring-radius: 56px + 30px * root.rollout-progress;
+    property <string> hovered-label: "";
+    animate rollout-progress { duration: 140ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
     property <[RadialSliceItem]> slices: [
         { tool-id: 1,  short-code: "~",   label: "Ink",     angle: -90deg },
         { tool-id: 2,  short-code: "->",  label: "Arrow",   angle: -54deg },
@@ -57,6 +60,7 @@ export component RadialPieMenu inherits Rectangle {
         background: KiteTheme.elevated-bg;
         border-width: 1px;
         border-color: KiteTheme.hairline-strong;
+        opacity: root.rollout-progress;
         drop-shadow-blur: 18px;
         drop-shadow-color: KiteTheme.paper-shadow;
 
@@ -85,11 +89,13 @@ export component RadialPieMenu inherits Rectangle {
         // 10 radial tool slices (aligned with kite_ui::stylus::RADIAL_SLICES)
         for slice in root.slices: Rectangle {
             property <bool> is-selected: root.active-tool == slice.tool-id;
+            property <length> hover-boost: slice-touch.has-hover ? 6px : 0px;
+            animate hover-boost { duration: 90ms; easing: ease-out; }
 
-            width: 46px;
-            height: 32px;
-            x: root.half-size + root.ring-radius * cos(slice.angle) - self.width / 2;
-            y: root.half-size + root.ring-radius * sin(slice.angle) - self.height / 2;
+            width: slice-touch.has-hover ? 50px : 46px;
+            height: slice-touch.has-hover ? 35px : 32px;
+            x: root.half-size + (root.ring-radius + self.hover-boost) * cos(slice.angle) - self.width / 2;
+            y: root.half-size + (root.ring-radius + self.hover-boost) * sin(slice.angle) - self.height / 2;
             border-radius: 10px;
             background: is-selected
                 ? KiteTheme.accent-soft
@@ -98,6 +104,8 @@ export component RadialPieMenu inherits Rectangle {
             border-color: is-selected ? KiteTheme.accent : transparent;
 
             animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
+            animate width { duration: 90ms; easing: ease-out; }
+            animate height { duration: 90ms; easing: ease-out; }
 
             VerticalLayout {
                 alignment: center;
@@ -124,17 +132,24 @@ export component RadialPieMenu inherits Rectangle {
 
             slice-touch := TouchArea {
                 mouse-cursor: pointer;
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.hovered-label = slice.label;
+                    } else if (root.hovered-label == slice.label) {
+                        root.hovered-label = "";
+                    }
+                }
                 clicked => { root.select-tool(slice.tool-id); }
             }
         }
 
-        // Inner hub (shows Pan/Browse toggle or dismiss)
+        // Inner frosted hub displaying hovered tool readout (or Pan toggle)
         Rectangle {
-            x: root.half-size - 24px;
-            y: root.half-size - 24px;
-            width: 48px;
-            height: 48px;
-            border-radius: 24px;
+            x: root.half-size - 30px;
+            y: root.half-size - 30px;
+            width: 60px;
+            height: 60px;
+            border-radius: 30px;
             background: hub-touch.has-hover ? KiteTheme.hover-bg : KiteTheme.chrome-bg;
             border-width: 1px;
             border-color: root.active-tool == 0 ? KiteTheme.accent : KiteTheme.hairline-strong;
@@ -142,12 +157,13 @@ export component RadialPieMenu inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Text {
-                    text: "Pan";
-                    color: root.active-tool == 0 ? KiteTheme.accent : KiteTheme.text-secondary;
+                    text: root.hovered-label != "" ? root.hovered-label : "Pan";
+                    color: (root.active-tool == 0 || root.hovered-label != "") ? KiteTheme.accent : KiteTheme.text-secondary;
                     font-family: KiteTheme.font-sans;
                     font-size: 10px;
                     font-weight: 600;
                     horizontal-alignment: center;
+                    overflow: elide;
                 }
             }
 

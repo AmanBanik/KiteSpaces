@@ -41,6 +41,7 @@ pub mod snappy_controller;
 pub mod split_pane;
 pub mod startup;
 pub mod stylus;
+pub mod theme_contrast;
 pub mod toolkit_bridge;
 pub mod workspace;
 pub mod zoom;
