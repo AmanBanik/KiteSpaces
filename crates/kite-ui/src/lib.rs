@@ -43,6 +43,7 @@ pub mod startup;
 pub mod stylus;
 pub mod toolkit_bridge;
 pub mod workspace;
+pub mod zoom;
 
 pub use slint::ComponentHandle;
 
@@ -66,9 +67,9 @@ pub use slint_generated::{
 
 use crate::compositor::{
     capture_pin_snippet_with_options, capture_region_rgba_with_options,
-    compose_visible_tiles_in_viewport_cached, compute_page_layouts, compute_page_layouts_for_view,
-    max_content_width_px, PageLayoutRect, TileComposeConfig, TileFilterOptions, TileImageCache,
-    ViewportWindow,
+    compose_visible_tiles_in_viewport_debounced, compute_page_layouts,
+    compute_page_layouts_for_view, max_content_width_px, PageLayoutRect, TileComposeConfig,
+    TileFilterOptions, TileImageCache, ViewportWindow,
 };
 use crate::dialogs::{pick_save_pdf, sanitize_dialog_filename};
 use crate::file_dialog::{
@@ -117,8 +118,12 @@ use crate::toolkit_bridge::{
     OpenPdfOutcome, PasscodeValidationUi, PdfTabSource,
 };
 use crate::workspace::{
-    compute_cursor_zoom_scroll, load_session, save_session, NavJumpEntry, PaneId, PinSnippetItem,
-    RedactedSecret, SessionSnapshot, TabDocument, TabId, ThemePreference, WorkspaceState,
+    load_session, save_session, NavJumpEntry, PaneId, PinSnippetItem, RedactedSecret,
+    SessionSnapshot, TabDocument, TabId, ThemePreference, WorkspaceState,
+};
+use crate::zoom::{
+    apply_pinch_zoom_to_workspace, apply_wheel_zoom_to_workspace, arm_zoom_settle_timer,
+    resolve_page_scroll_step, ScrollStepAction, ZoomDebounceState,
 };
 
 /// Typed errors produced by `KitePDF`'s UI, compositor, GPU setup, and OS integration layers.
@@ -347,6 +352,8 @@ struct AppController {
     zen_pill_timer: Option<slint::Timer>,
     damage: DamageScheduler,
     tile_image_cache: TileImageCache,
+    zoom_debounce: ZoomDebounceState,
+    zoom_settle_timer: Option<slint::Timer>,
     tile_damage_pending: Arc<AtomicBool>,
     session_path: Option<PathBuf>,
     password_dialog_open: bool,
@@ -443,6 +450,8 @@ impl AppController {
             zen_pill_timer: None,
             damage: DamageScheduler::new(),
             tile_image_cache: TileImageCache::default(),
+            zoom_debounce: ZoomDebounceState::default(),
+            zoom_settle_timer: None,
             tile_damage_pending: Arc::new(AtomicBool::new(false)),
             session_path: if cfg!(test) {
                 None
@@ -903,23 +912,20 @@ impl AppController {
         let StylusAction::TouchPinchZoom { scale_factor, .. } = action else {
             return false;
         };
-        let Some(tab) = self.workspace.tab_for_pane_mut(pane) else {
-            return false;
-        };
-        let raw_pct = (f32::from(tab.effective_zoom_pct) * scale_factor).round();
-        let clamped_pct = raw_pct.clamp(f32::from(MIN_ZOOM_PCT), f32::from(MAX_ZOOM_PCT));
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "clamped_pct is finite and bounded within MIN_ZOOM_PCT..=MAX_ZOOM_PCT"
-        )]
-        let next_zoom = (clamped_pct as u16).clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT);
-        if next_zoom == tab.effective_zoom_pct {
-            return false;
+        let changed = apply_pinch_zoom_to_workspace(
+            &mut self.workspace,
+            pane,
+            scale_factor,
+            anchor_x,
+            anchor_y,
+        );
+        if changed {
+            self.zoom_debounce.record_zoom_tick(Instant::now());
+            if let Some(ref engine) = self.engine {
+                let _ = engine.bump_viewport_gen();
+            }
         }
-        tab.effective_zoom_pct = next_zoom;
-        tab.zoom = ZoomMode::CustomPct(next_zoom);
-        true
+        changed
     }
 
     fn open_unlock_prompt(&mut self, path: &Path) {
@@ -1313,7 +1319,8 @@ impl AppController {
         };
         let pages = Self::visible_page_cards(&layouts, viewport);
         let composed = if let Some(ref engine) = self.engine {
-            compose_visible_tiles_in_viewport_cached(
+            let prefetch = self.zoom_debounce.prefetch_mode(Instant::now());
+            compose_visible_tiles_in_viewport_debounced(
                 engine,
                 tab.doc_id,
                 &layouts,
@@ -1328,6 +1335,7 @@ impl AppController {
                     },
                 },
                 &mut self.tile_image_cache,
+                prefetch,
             )
             .unwrap_or_else(|err| {
                 warn!(error = %err, "tile composition error");
@@ -2304,7 +2312,9 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                                 .tab_for_pane(PaneId::Secondary)
                                 .is_some_and(|t| t.doc_id == old_doc_id));
                     if !still_shown {
+                        ctrl.tile_image_cache.remove_doc(old_doc_id);
                         if let Some(ref engine) = ctrl.engine {
+                            let _ = engine.bump_viewport_gen();
                             let _ = engine.shed_inactive_doc(old_doc_id, Some(keep_pg));
                         }
                     }
@@ -2415,7 +2425,9 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                                     .tab_for_pane(PaneId::Secondary)
                                     .is_some_and(|t| t.doc_id == old_doc_id));
                         if !still_shown {
+                            ctrl.tile_image_cache.remove_doc(old_doc_id);
                             if let Some(ref engine) = ctrl.engine {
+                                let _ = engine.bump_viewport_gen();
                                 let _ = engine.shed_inactive_doc(old_doc_id, Some(keep_pg));
                             }
                         }
@@ -2677,26 +2689,28 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
         window.on_scroll_changed(move |pane_id, scroll_y| {
-            let pane = index_to_pane(pane_id);
             {
                 let mut ctrl = ctrl_rc.borrow_mut();
-                if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
+                if let Some(tab) = ctrl.workspace.tab_for_pane_mut(index_to_pane(pane_id)) {
                     tab.scroll_y_px = scroll_y.max(0.0);
+                }
+                if let Some(ref e) = ctrl.engine {
+                    let _ = e.bump_viewport_gen();
                 }
             }
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_scroll_x_changed(move |pane_id, scroll_x| {
-            let pane = index_to_pane(pane_id);
             {
                 let mut ctrl = ctrl_rc.borrow_mut();
-                if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
+                if let Some(tab) = ctrl.workspace.tab_for_pane_mut(index_to_pane(pane_id)) {
                     tab.scroll_x_px = scroll_x.max(0.0);
+                }
+                if let Some(ref e) = ctrl.engine {
+                    let _ = e.bump_viewport_gen();
                 }
             }
             sync_weak_ui(&ctrl_rc, &weak);
@@ -2712,6 +2726,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 .borrow_mut()
                 .handle_pinch_zoom(pane, scale_factor, cx, cy);
             if zoomed {
+                schedule_zoom_settle(&ctrl_rc, &weak);
                 sync_weak_ui(&ctrl_rc, &weak);
             }
         });
@@ -4983,18 +4998,14 @@ fn wire_stage3_navigation_and_ux_callbacks(
     }
 
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_wheel_zoomed(move |pane_id, delta_y, cx, cy| {
-            let pane = index_to_pane(pane_id);
-            handle_wheel_zoom(&ctrl_rc, pane, delta_y, cx, cy);
+            handle_wheel_zoom(&ctrl_rc, &weak, index_to_pane(pane_id), delta_y, cx, cy);
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_page_scroll_step(move |step| {
             handle_page_scroll_step(&ctrl_rc, step);
             sync_weak_ui(&ctrl_rc, &weak);
@@ -5078,90 +5089,79 @@ fn jump_search_hit_index(ctrl_rc: &Rc<RefCell<AppController>>, idx: usize) {
     jump_pane_to_page_with_history(&mut ctrl, pane, pg, HistoryMode::Record);
 }
 
+fn schedule_zoom_settle(ctrl_rc: &Rc<RefCell<AppController>>, weak: &slint::Weak<MainWindow>) {
+    let (cb_ctrl, cb_weak) = (Rc::clone(ctrl_rc), weak.clone());
+    arm_zoom_settle_timer(&mut ctrl_rc.borrow_mut().zoom_settle_timer, move || {
+        if cb_ctrl
+            .borrow_mut()
+            .zoom_debounce
+            .take_ready_reraster(Instant::now())
+        {
+            sync_weak_ui(&cb_ctrl, &cb_weak);
+        }
+    });
+}
+
 fn handle_wheel_zoom(
     ctrl_rc: &Rc<RefCell<AppController>>,
+    weak: &slint::Weak<MainWindow>,
     pane: PaneId,
     delta_y: f32,
-    cursor_x: f32,
-    cursor_y: f32,
+    cx: f32,
+    cy: f32,
 ) {
     let mut ctrl = ctrl_rc.borrow_mut();
-    let pane_idx = pane_to_index(pane);
-    let (vp_w, vp_h) = ctrl.pane_viewports[pane_idx];
-    let Some((old_pct, old_horiz_scroll, old_vert_scroll)) = ctrl
-        .workspace
-        .tab_for_pane(pane)
-        .map(|t| (t.effective_zoom_pct, t.scroll_x_px, t.scroll_y_px))
-    else {
-        return;
-    };
-    let factor = if delta_y > 0.0 { 1.12 } else { 1.0 / 1.12 };
-    let raw_pct = (f32::from(old_pct) * factor).round();
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped to MIN_ZOOM_PCT..=MAX_ZOOM_PCT"
-    )]
-    let new_pct = raw_pct.clamp(f32::from(MIN_ZOOM_PCT), f32::from(MAX_ZOOM_PCT)) as u16;
-    if new_pct == old_pct {
+    let (vp_w, vp_h) = ctrl.pane_viewports[pane_to_index(pane)];
+    if !apply_wheel_zoom_to_workspace(&mut ctrl.workspace, pane, vp_w, vp_h, delta_y, cx, cy) {
         return;
     }
-    let (next_horiz_scroll, next_vert_scroll) = compute_cursor_zoom_scroll(
-        old_horiz_scroll,
-        old_vert_scroll,
-        old_pct,
-        new_pct,
-        cursor_x,
-        cursor_y,
-    );
-    ctrl.workspace
-        .set_pane_zoom(pane, ZoomMode::CustomPct(new_pct), vp_w, vp_h);
-    if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
-        tab.scroll_x_px = next_horiz_scroll;
-        tab.scroll_y_px = next_vert_scroll;
+    ctrl.zoom_debounce.record_zoom_tick(Instant::now());
+    if let Some(ref e) = ctrl.engine {
+        let _ = e.bump_viewport_gen();
     }
+    drop(ctrl);
+    schedule_zoom_settle(ctrl_rc, weak);
 }
 
 fn handle_page_scroll_step(ctrl_rc: &Rc<RefCell<AppController>>, step: i32) {
     let mut ctrl = ctrl_rc.borrow_mut();
     let pane = ctrl.workspace.split.active_pane;
-    let pane_idx = pane_to_index(pane);
-    let (_, vp_h) = ctrl.pane_viewports[pane_idx];
-    let content_h = ctrl.pane_content_heights[pane_idx];
-    let max_scroll = (content_h - vp_h).max(0.0);
-    let Some(tab_meta) = ctrl
-        .workspace
-        .tab_for_pane(pane)
-        .map(|t| (t.reading_mode, t.current_page, t.page_count, t.scroll_y_px))
-    else {
+    let idx = pane_to_index(pane);
+    let (_, vp_h) = ctrl.pane_viewports[idx];
+    let content_h = ctrl.pane_content_heights[idx];
+    let Some(t) = ctrl.workspace.tab_for_pane(pane) else {
         return;
     };
-    let (mode, cur_pg, page_count, cur_sy) = tab_meta;
-    match step {
-        0 => {
-            if mode == ReadingMode::SinglePage || cur_sy <= 0.5 {
-                let target = cur_pg.saturating_sub(1);
-                jump_pane_to_page_with_history(&mut ctrl, pane, target, HistoryMode::Skip);
-            } else if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
-                tab.scroll_y_px = (cur_sy - vp_h * 0.85).max(0.0);
+    match resolve_page_scroll_step(
+        step,
+        t.reading_mode,
+        t.current_page,
+        t.page_count,
+        t.scroll_y_px,
+        vp_h,
+        content_h,
+    ) {
+        ScrollStepAction::ScrollToY(y) => {
+            if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
+                tab.scroll_y_px = y;
             }
         }
-        1 => {
-            if mode == ReadingMode::SinglePage || cur_sy >= max_scroll - 0.5 {
-                let target = cur_pg.saturating_add(1).min(page_count.saturating_sub(1));
-                jump_pane_to_page_with_history(&mut ctrl, pane, target, HistoryMode::Skip);
-            } else if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
-                tab.scroll_y_px = (cur_sy + vp_h * 0.85).min(max_scroll);
-            }
+        ScrollStepAction::JumpToPage {
+            page_index,
+            record_history,
+        } => {
+            jump_pane_to_page_with_history(
+                &mut ctrl,
+                pane,
+                page_index,
+                if record_history {
+                    HistoryMode::Record
+                } else {
+                    HistoryMode::Skip
+                },
+            );
         }
-        2 => {
-            jump_pane_to_page_with_history(&mut ctrl, pane, 0, HistoryMode::Record);
-        }
-        3 => {
-            let last_pg = page_count.saturating_sub(1);
-            jump_pane_to_page_with_history(&mut ctrl, pane, last_pg, HistoryMode::Record);
-        }
-        _ => {}
+        ScrollStepAction::None => {}
     }
 }
 

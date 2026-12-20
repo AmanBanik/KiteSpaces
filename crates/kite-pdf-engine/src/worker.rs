@@ -18,7 +18,7 @@ use kite_core_types::{
     PdfPageLink, RenderPreset, RenderRequest, TextCharBox, TextSearchHit, TileBitmap, TileKey,
     TilePriority, MAX_ZOOM_PCT, MIN_ZOOM_PCT, TILE_SIZE_PX,
 };
-use kite_tile_cache::{CacheStats, SlidingWindowTileCache, TilePriorityQueue};
+use kite_tile_cache::{CacheStats, SlidingWindowTileCache, TilePriorityQueue, ViewportGeneration};
 use pdfium_render::prelude::{
     PdfBitmap, PdfBitmapFormat, PdfColor, PdfDocument, PdfDocumentMetadataTagType, PdfPage,
     PdfPageIndex, PdfPageRenderRotation, PdfRenderConfig, Pdfium, PdfiumError, PdfiumInternalError,
@@ -29,6 +29,7 @@ use zeroize::Zeroizing;
 
 use crate::outline::extract_outline_tree;
 use crate::pdfium_loader::load_pdfium;
+use crate::pool::should_drop_stale_job;
 use crate::text::{
     extract_page_links_from_page, extract_page_text_from_page, search_document_text,
 };
@@ -64,6 +65,7 @@ struct PdfEngineInner {
     cache: Arc<Mutex<SlidingWindowTileCache>>,
     cache_config: CacheConfig,
     damage_callback: Arc<Mutex<Option<DamageCallback>>>,
+    viewport_gen: ViewportGeneration,
     urgent_tx: Option<Sender<UrgentCommand>>,
     prefetch_tx: Option<Sender<PrefetchCommand>>,
     worker_thread: Option<JoinHandle<()>>,
@@ -149,6 +151,7 @@ struct PrefetchCommand {
     max_visible_page: PageIndex,
     zoom_pct: u16,
     preset: RenderPreset,
+    viewport_gen: u64,
     reply: Option<Sender<Result<usize, EngineError>>>,
 }
 
@@ -163,27 +166,30 @@ impl PdfEngine {
             config.cache_config,
         )));
         let damage_callback = Arc::new(Mutex::new(None));
+        let viewport_gen = ViewportGeneration::new();
         let (urgent_tx, urgent_rx) = unbounded();
         let (prefetch_tx, prefetch_rx) = unbounded();
         let (ready_tx, ready_rx) = crossbeam_channel::bounded(1);
 
         let worker_cache = Arc::clone(&cache);
         let worker_damage_cb = Arc::clone(&damage_callback);
+        let worker_viewport_gen = viewport_gen.clone();
         let cache_config = config.cache_config;
         let pdfium_dir = config.pdfium_dir;
 
         let handle = thread::Builder::new()
             .name(String::from("kite-pdfium-worker"))
             .spawn(move || {
-                worker_main(
-                    pdfium_dir.as_deref(),
-                    &worker_cache,
+                worker_main(WorkerBootstrap {
+                    pdfium_dir: pdfium_dir.as_deref(),
+                    cache: &worker_cache,
                     cache_config,
-                    &worker_damage_cb,
-                    &ready_tx,
-                    &urgent_rx,
-                    &prefetch_rx,
-                );
+                    damage_callback: &worker_damage_cb,
+                    viewport_gen: worker_viewport_gen,
+                    ready_tx: &ready_tx,
+                    urgent_rx: &urgent_rx,
+                    prefetch_rx: &prefetch_rx,
+                });
             })?;
 
         match ready_rx.recv() {
@@ -192,6 +198,7 @@ impl PdfEngine {
                     cache,
                     cache_config,
                     damage_callback,
+                    viewport_gen,
                     urgent_tx: Some(urgent_tx),
                     prefetch_tx: Some(prefetch_tx),
                     worker_thread: Some(handle),
@@ -215,6 +222,22 @@ impl PdfEngine {
         if let Ok(mut guard) = self.inner.damage_callback.lock() {
             *guard = cb;
         }
+    }
+
+    /// Returns a clone of the shared [`ViewportGeneration`] counter used to cancel stale jobs.
+    pub fn viewport_gen(&self) -> ViewportGeneration {
+        self.inner.viewport_gen.clone()
+    }
+
+    /// Returns the currently active viewport generation.
+    pub fn current_viewport_gen(&self) -> u64 {
+        self.inner.viewport_gen.current()
+    }
+
+    /// Advances the viewport generation (call on scroll, zoom, or tab switch) so queued
+    /// non-mipmap tile jobs are dropped before touching `PDFium`.
+    pub fn bump_viewport_gen(&self) -> u64 {
+        self.inner.viewport_gen.bump()
     }
 
     /// Opens a PDF file from disk, optionally decrypting it with `password`.
@@ -433,6 +456,7 @@ impl PdfEngine {
             max_visible_page,
             zoom_pct,
             preset,
+            viewport_gen: self.inner.viewport_gen.current(),
             reply: Some(reply_tx),
         })
         .map_err(|_| EngineError::WorkerDisconnected)?;
@@ -472,6 +496,7 @@ impl PdfEngine {
             max_visible_page,
             zoom_pct,
             preset,
+            viewport_gen: self.inner.viewport_gen.current(),
             reply: None,
         })
         .map_err(|_| EngineError::WorkerDisconnected)
@@ -620,15 +645,28 @@ impl PdfEngine {
     }
 }
 
-fn worker_main(
-    pdfium_dir: Option<&Path>,
-    cache: &Arc<Mutex<SlidingWindowTileCache>>,
+struct WorkerBootstrap<'a> {
+    pdfium_dir: Option<&'a Path>,
+    cache: &'a Arc<Mutex<SlidingWindowTileCache>>,
     cache_config: CacheConfig,
-    damage_callback: &Arc<Mutex<Option<DamageCallback>>>,
-    ready_tx: &Sender<Result<(), EngineError>>,
-    urgent_rx: &Receiver<UrgentCommand>,
-    prefetch_rx: &Receiver<PrefetchCommand>,
-) {
+    damage_callback: &'a Arc<Mutex<Option<DamageCallback>>>,
+    viewport_gen: ViewportGeneration,
+    ready_tx: &'a Sender<Result<(), EngineError>>,
+    urgent_rx: &'a Receiver<UrgentCommand>,
+    prefetch_rx: &'a Receiver<PrefetchCommand>,
+}
+
+fn worker_main(boot: WorkerBootstrap<'_>) {
+    let WorkerBootstrap {
+        pdfium_dir,
+        cache,
+        cache_config,
+        damage_callback,
+        viewport_gen,
+        ready_tx,
+        urgent_rx,
+        prefetch_rx,
+    } = boot;
     let pdfium = match load_pdfium(pdfium_dir) {
         Ok(instance) => {
             let _ = ready_tx.send(Ok(()));
@@ -647,6 +685,7 @@ fn worker_main(
         cache,
         cache_config,
         damage_callback,
+        viewport_gen,
         priority_queue: TilePriorityQueue::new(),
     };
 
@@ -694,6 +733,7 @@ struct WorkerState<'p, 'c> {
     cache: &'c Arc<Mutex<SlidingWindowTileCache>>,
     cache_config: CacheConfig,
     damage_callback: &'c Arc<Mutex<Option<DamageCallback>>>,
+    viewport_gen: ViewportGeneration,
     priority_queue: TilePriorityQueue,
 }
 
@@ -832,6 +872,15 @@ impl<'p> WorkerState<'p, '_> {
                 }
 
                 if !self.docs.contains_key(&req.key.doc_id) {
+                    continue;
+                }
+
+                // Drop superseded non-mipmap prefetch work before invoking PDFium.
+                if should_drop_stale_job(
+                    cmd.viewport_gen,
+                    self.viewport_gen.current(),
+                    req.priority,
+                ) {
                     continue;
                 }
 

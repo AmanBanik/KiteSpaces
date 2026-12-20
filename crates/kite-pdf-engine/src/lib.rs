@@ -8,6 +8,7 @@
 
 mod outline;
 mod pdfium_loader;
+pub mod pool;
 mod text;
 mod worker;
 
@@ -17,7 +18,13 @@ pub use kite_core_types::{
     TextSearchHit, TileBitmap, TileKey, TilePriority, MAX_ZOOM_PCT, MIN_ZOOM_PCT, TILE_BYTES_RGBA8,
     TILE_SIZE_PX,
 };
-pub use kite_tile_cache::CacheStats;
+pub use kite_tile_cache::{CacheStats, ViewportGeneration};
+pub use pool::{
+    aspect_matches_expected, downscale_to_mipmap, format_one_based_page_label, rotate_rgba_buffer,
+    should_drop_stale_job, validate_rgba_stride, TileFilterHook, TilePostProcessOutcome,
+    TilePostProcessPool, TilePostProcessRequest, DEFAULT_POST_PROCESS_THREADS,
+    MAX_POST_PROCESS_THREADS,
+};
 pub use worker::{PdfEngine, PdfEngineConfig};
 
 #[cfg(test)]

@@ -946,3 +946,49 @@ fn extracts_page_links_and_rejects_unsafe_uri_schemes() {
 
     engine.close_document(doc_id).expect("close link PDF");
 }
+
+#[test]
+fn page_count_and_one_based_labels_match_lopdf_across_doc_sizes() {
+    let engine = PdfEngine::new(PdfEngineConfig::default()).expect("init PdfEngine");
+    for count in [1_usize, 12, 76] {
+        let bytes = build_test_pdf(count, OutlineMode::None);
+        let parsed = lopdf::Document::load_mem(&bytes).expect("lopdf parses synthetic pdf");
+        let lopdf_count = parsed.get_pages().len();
+        assert_eq!(lopdf_count, count);
+
+        let (doc_id, meta, metrics) = engine.open_bytes(bytes, None).expect("engine opens pdf");
+        assert_eq!(meta.page_count as usize, lopdf_count);
+        assert_eq!(metrics.len(), lopdf_count);
+        assert_eq!(
+            kite_pdf_engine::format_one_based_page_label(0, &metrics),
+            (1, count)
+        );
+        assert_eq!(
+            kite_pdf_engine::format_one_based_page_label(
+                u32::try_from(count - 1).expect("fits u32"),
+                &metrics
+            ),
+            (u32::try_from(count).expect("fits u32"), count)
+        );
+        engine.close_document(doc_id).expect("close pdf");
+    }
+}
+
+#[test]
+fn viewport_gen_bumps_monotonically_for_stale_cancellation() {
+    let engine = PdfEngine::new(PdfEngineConfig::default()).expect("init PdfEngine");
+    let g1 = engine.current_viewport_gen();
+    let g2 = engine.bump_viewport_gen();
+    let g3 = engine.bump_viewport_gen();
+    assert!(g1 < g2 && g2 < g3);
+    assert!(kite_pdf_engine::should_drop_stale_job(
+        g1,
+        g3,
+        TilePriority::Visible
+    ));
+    assert!(!kite_pdf_engine::should_drop_stale_job(
+        g1,
+        g3,
+        TilePriority::Mipmap
+    ));
+}

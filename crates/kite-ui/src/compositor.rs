@@ -9,7 +9,8 @@ use kite_core_types::{
     RenderRequest, TileBitmap, TileKey, TilePriority, MAX_ZOOM_PCT, MIN_ZOOM_PCT, TILE_SIZE_PX,
 };
 use kite_ml::{deskew_image, diagram_preserving_dark_mode, enhance_scanned_page};
-use kite_pdf_engine::PdfEngine;
+use kite_pdf_engine::{validate_rgba_stride, PdfEngine};
+use kite_tile_cache::{FilteredTileKey, PageDarkMode};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::UiError;
@@ -276,9 +277,23 @@ pub const DEFAULT_TILE_IMAGE_CACHE_ENTRIES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ProcessedTileKey {
-    tile: TileKey,
+    filtered: FilteredTileKey,
     rotation_steps_cw: u8,
-    filters: TileFilterOptions,
+}
+
+impl ProcessedTileKey {
+    fn from_tile(tile: TileKey, rotation_steps_cw: u8, filters: TileFilterOptions) -> Self {
+        let dark = if filters.page_dark_mode {
+            PageDarkMode::On
+        } else {
+            PageDarkMode::Off
+        };
+        let clean_level = u8::from(filters.scan_clean);
+        Self {
+            filtered: FilteredTileKey::from_tile_key(tile, clean_level, dark),
+            rotation_steps_cw: rotation_steps_cw % 4,
+        }
+    }
 }
 
 /// Bounded FIFO cache for rotated and CV-filtered Slint [`Image`] tile textures.
@@ -330,8 +345,8 @@ impl TileImageCache {
         let high = max_visible.saturating_add(radius);
         let entries = &mut self.entries;
         self.fifo.retain(|k| {
-            let keep =
-                k.tile.doc_id != doc_id || (k.tile.page_index >= low && k.tile.page_index <= high);
+            let keep = k.filtered.doc_id != doc_id
+                || (k.filtered.page_index >= low && k.filtered.page_index <= high);
             if !keep {
                 entries.remove(k);
             }
@@ -343,7 +358,7 @@ impl TileImageCache {
     pub fn remove_doc(&mut self, doc_id: DocId) {
         let entries = &mut self.entries;
         self.fifo.retain(|k| {
-            let keep = k.tile.doc_id != doc_id;
+            let keep = k.filtered.doc_id != doc_id;
             if !keep {
                 entries.remove(k);
             }
@@ -473,11 +488,7 @@ fn image_for_tile(
     mut image_cache: Option<&mut TileImageCache>,
 ) -> Image {
     if let Some(ref mut cache) = image_cache {
-        let processed_key = ProcessedTileKey {
-            tile: key,
-            rotation_steps_cw: rot,
-            filters,
-        };
+        let processed_key = ProcessedTileKey::from_tile(key, rot, filters);
         cache.get_or_insert_with(processed_key, || {
             bitmap_to_filtered_rotated_slint_image(bitmap, rot, filters)
         })
@@ -721,6 +732,46 @@ fn compose_layout_tiles(
 ///
 /// # Errors
 /// Returns [`UiError::Engine`] if `PDFium` fails to rasterize a visible tile or `doc_id` is invalid.
+/// Whether a compositor pass schedules asynchronous `viewport ± 2` background prefetching.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrefetchMode {
+    /// Normal steady-state rendering: evict out-of-window tiles and enqueue background prefetch.
+    Enabled,
+    /// Active zoom gesture debounce: serve instant GPU-scaled cached/stale tiles without prefetch.
+    Deferred,
+}
+
+/// Composes visible `512x512` PDF tiles with explicit debounce control: when `prefetch`
+/// is [`PrefetchMode::Deferred`] (during active `Ctrl+Scroll`/pinch gestures), serves instant
+/// GPU-scaled cached or stale-zoom fallback tiles without queuing fresh `PDFium` prefetch work.
+///
+/// # Errors
+/// Returns [`UiError::Engine`] if `PDFium` fails to rasterize a visible tile or `doc_id` is invalid.
+pub fn compose_visible_tiles_in_viewport_debounced(
+    engine: &PdfEngine,
+    doc_id: DocId,
+    layouts: &[PageLayoutRect],
+    viewport: ViewportWindow,
+    config: TileComposeConfig,
+    image_cache: &mut TileImageCache,
+    prefetch: PrefetchMode,
+) -> Result<Vec<ComposedTile>, UiError> {
+    compose_visible_tiles_inner(
+        engine,
+        doc_id,
+        layouts,
+        viewport,
+        config,
+        Some(image_cache),
+        prefetch,
+    )
+}
+
+/// Composes visible `512x512` PDF tiles with `image_cache` reuse and async `viewport ± 2` prefetch.
+///
+/// # Errors
+/// Returns [`UiError::Engine`] if `PDFium` fails to rasterize a visible tile or `doc_id` is invalid.
 pub fn compose_visible_tiles_in_viewport_cached(
     engine: &PdfEngine,
     doc_id: DocId,
@@ -729,7 +780,15 @@ pub fn compose_visible_tiles_in_viewport_cached(
     config: TileComposeConfig,
     image_cache: &mut TileImageCache,
 ) -> Result<Vec<ComposedTile>, UiError> {
-    compose_visible_tiles_inner(engine, doc_id, layouts, viewport, config, Some(image_cache))
+    compose_visible_tiles_inner(
+        engine,
+        doc_id,
+        layouts,
+        viewport,
+        config,
+        Some(image_cache),
+        PrefetchMode::Enabled,
+    )
 }
 
 /// Composes visible `512x512` PDF tiles intersecting the 2D `viewport` window,
@@ -747,7 +806,15 @@ pub fn compose_visible_tiles_in_viewport(
     viewport: ViewportWindow,
     config: TileComposeConfig,
 ) -> Result<Vec<ComposedTile>, UiError> {
-    compose_visible_tiles_inner(engine, doc_id, layouts, viewport, config, None)
+    compose_visible_tiles_inner(
+        engine,
+        doc_id,
+        layouts,
+        viewport,
+        config,
+        None,
+        PrefetchMode::Enabled,
+    )
 }
 
 fn compose_visible_tiles_inner(
@@ -757,6 +824,7 @@ fn compose_visible_tiles_inner(
     viewport: ViewportWindow,
     config: TileComposeConfig,
     mut image_cache: Option<&mut TileImageCache>,
+    prefetch: PrefetchMode,
 ) -> Result<Vec<ComposedTile>, UiError> {
     if layouts.is_empty()
         || !viewport.width_px.is_finite()
@@ -821,11 +889,14 @@ fn compose_visible_tiles_inner(
     }
 
     if let (Some(min_p), Some(max_p)) = (min_vis, max_vis) {
-        let _ = engine.evict_outside_window(doc_id, min_p, max_p);
-        if let Some(cache) = image_cache {
-            cache.evict_outside_window(doc_id, min_p, max_p, 2);
+        if prefetch == PrefetchMode::Enabled {
+            let _ = engine.evict_outside_window(doc_id, min_p, max_p);
+            if let Some(cache) = image_cache {
+                cache.evict_outside_window(doc_id, min_p, max_p, 2);
+            }
+            let _ =
+                engine.prefetch_window_async(doc_id, min_p, max_p, config.zoom_pct, config.preset);
         }
-        let _ = engine.prefetch_window_async(doc_id, min_p, max_p, config.zoom_pct, config.preset);
     }
 
     Ok(tiles)
@@ -1007,8 +1078,10 @@ pub fn capture_pin_snippet_with_options(
         rotation_steps_cw,
         filters,
     )?;
-    let pixel_buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&out, crop_w, crop_h);
-    Ok(Image::from_rgba8(pixel_buf))
+    let Some(img) = validated_slint_image(&out, crop_w, crop_h) else {
+        return Err(UiError::InvalidPinRegion);
+    };
+    Ok(img)
 }
 
 /// Captures a high-DPI (`250%`) cropped image for an Exam-Mode Pin Snippet card.
@@ -1107,17 +1180,21 @@ fn rotate_rgba_buffer(
     (rotated, out_w, out_h)
 }
 
+/// Validates `rgba.len() == width * height * 4` and non-zero dimensions before uploading
+/// into a Slint [`SharedPixelBuffer`], preventing horizontal pixel tearing (`OBS-055`).
+pub fn validated_slint_image(rgba: &[u8], width: u32, height: u32) -> Option<Image> {
+    validate_rgba_stride(width, height, rgba.len())?;
+    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba, width, height);
+    Some(Image::from_rgba8(buf))
+}
+
 /// Converts a [`TileBitmap`] into a Slint [`Image`], optionally rotating pixels clockwise
 /// by `90° * (rotation_steps_cw % 4)`.
 pub fn bitmap_to_rotated_slint_image(bitmap: &TileBitmap, rotation_steps_cw: u8) -> Image {
     let rot = rotation_steps_cw % 4;
     if rot == 0 {
-        let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-            bitmap.rgba(),
-            bitmap.width(),
-            bitmap.height(),
-        );
-        return Image::from_rgba8(buf);
+        return validated_slint_image(bitmap.rgba(), bitmap.width(), bitmap.height())
+            .unwrap_or_default();
     }
 
     let (rotated, out_w, out_h) = rotate_rgba_buffer(
@@ -1126,8 +1203,7 @@ pub fn bitmap_to_rotated_slint_image(bitmap: &TileBitmap, rotation_steps_cw: u8)
         bitmap.height(),
         rotation_steps_cw,
     );
-    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rotated, out_w, out_h);
-    Image::from_rgba8(buf)
+    validated_slint_image(&rotated, out_w, out_h).unwrap_or_default()
 }
 
 fn oriented_pixel_size(page: PageMetrics, scale: f32, rotation_steps_cw: u8) -> (f32, f32) {
@@ -1438,6 +1514,54 @@ mod tests {
             cache.len(),
             cached_after_first,
             "second pass hits TileImageCache cleanly without duplicate insertions"
+        );
+    }
+
+    #[test]
+    fn validated_slint_image_rejects_stride_mismatch_without_tearing() {
+        assert!(validated_slint_image(&[], 0, 10).is_none());
+        assert!(validated_slint_image(&[0_u8; 4 * 4 * 4 - 1], 4, 4).is_none());
+        assert!(validated_slint_image(&[255_u8; 4 * 4 * 4], 4, 4).is_some());
+        assert_eq!(
+            kite_tile_cache::quantize_zoom_bucket(102),
+            kite_tile_cache::quantize_zoom_bucket(100)
+        );
+    }
+
+    #[test]
+    fn processed_tile_key_shares_zoom_bucket_and_separates_cv_filters() {
+        let k1 = TileKey {
+            doc_id: 1,
+            page_index: 2,
+            tile_x: 0,
+            tile_y: 1,
+            zoom_pct: 100,
+            preset: RenderPreset::ScannedNotes,
+        };
+        let k2 = TileKey {
+            zoom_pct: 102,
+            ..k1
+        };
+        let base_f = TileFilterOptions::default();
+        let clean_f = TileFilterOptions {
+            scan_clean: true,
+            page_dark_mode: false,
+        };
+        let dark_f = TileFilterOptions {
+            scan_clean: false,
+            page_dark_mode: true,
+        };
+        assert_eq!(
+            ProcessedTileKey::from_tile(k1, 0, base_f),
+            ProcessedTileKey::from_tile(k2, 0, base_f)
+        );
+        assert_ne!(
+            ProcessedTileKey::from_tile(k1, 0, base_f),
+            ProcessedTileKey::from_tile(k1, 0, clean_f)
+        );
+        assert_ne!(
+            ProcessedTileKey::from_tile(k1, 0, base_f),
+            ProcessedTileKey::from_tile(k1, 0, dark_f)
         );
     }
 
