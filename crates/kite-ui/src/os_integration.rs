@@ -48,9 +48,13 @@ pub struct CliArgs {
     #[arg(long)]
     pub setup: bool,
 
-    /// Print startup milestone timings in milliseconds to stderr.
+    /// Print startup milestone timings in milliseconds to stderr (and log file on Windows).
     #[arg(long)]
     pub diag_startup: bool,
+
+    /// Write startup milestone timings to the specified log file path.
+    #[arg(long, value_name = "PATH")]
+    pub diag_log: Option<PathBuf>,
 }
 
 /// CLI-facing rendering preset selector mapped to [`RenderPreset`].
@@ -294,7 +298,7 @@ fn linux_xdg_data_home() -> Result<PathBuf, OsIntegrationError> {
 }
 
 #[cfg(target_os = "linux")]
-const LINUX_ICON_256_PNG: &[u8] = include_bytes!("../../../assets/icons/kitepdf-icon-256.png");
+const LINUX_ICON_256_PNG: &[u8] = include_bytes!("../../../assets/icons/kitespaces-icon-256.png");
 
 #[cfg(target_os = "linux")]
 fn install_linux_desktop_entry_in(
@@ -589,11 +593,17 @@ mod tests {
             "diag_startup defaults to false when omitted"
         );
 
-        let diag_args = CliArgs::try_parse_from(["kitepdf", "--diag-startup"])
-            .expect("--diag-startup parses cleanly");
+        let diag_args =
+            CliArgs::try_parse_from(["kitepdf", "--diag-startup", "--diag-log", "startup.log"])
+                .expect("--diag-startup and --diag-log parse cleanly");
         assert!(
             diag_args.diag_startup,
             "--diag-startup sets diag_startup to true"
+        );
+        assert_eq!(
+            diag_args.diag_log,
+            Some(PathBuf::from("startup.log")),
+            "--diag-log parses provided log path"
         );
     }
 }

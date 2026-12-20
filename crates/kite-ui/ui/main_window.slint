@@ -39,7 +39,9 @@ export {
 
 export component MainWindow inherits Window {
     title: "KiteSpaces";
-    icon: @image-url("../../../assets/icons/kitepdf-icon-256.png");
+    icon: @image-url("../../../assets/icons/kitespaces-icon-256.png");
+    forward-focus: key-handler;
+    init => { key-handler.focus(); }
     preferred-width: 1280px;
     preferred-height: 840px;
     min-width: 720px;
@@ -341,6 +343,20 @@ export component MainWindow inherits Window {
         if (!root.zen-mode) {
             canvas-area.zen-edge-hovered = false;
             canvas-area.zen-pill-hovered = false;
+        }
+        key-handler.focus();
+    }
+
+    changed text-editor-open => {
+        if (!root.text-editor-open
+            && !root.password-dialog-open
+            && !root.confirm-dialog-open
+            && !root.print-dialog-open
+            && !root.setup-dialog-open
+            && !root.toolkit-dialog-open
+            && !root.shortcuts-dialog-open)
+        {
+            key-handler.focus();
         }
     }
 
@@ -698,7 +714,19 @@ export component MainWindow inherits Window {
                         secondary-live-paths: root.secondary-live-paths;
                         secondary-page-dark: root.secondary-page-dark;
 
-                        pane-focused(id) => { root.pane-focused(id); }
+                        pane-focused(id) => {
+                            if (!root.text-editor-open
+                                && !root.password-dialog-open
+                                && !root.confirm-dialog-open
+                                && !root.print-dialog-open
+                                && !root.setup-dialog-open
+                                && !root.toolkit-dialog-open
+                                && !root.shortcuts-dialog-open)
+                            {
+                                key-handler.focus();
+                            }
+                            root.pane-focused(id);
+                        }
                         close-split-pane(id) => { root.close-split-pane(id); }
                         scroll-changed(id, sy) => { root.scroll-changed(id, sy); }
                         scroll-x-changed(id, sx) => { root.scroll-x-changed(id, sx); }

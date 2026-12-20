@@ -10,7 +10,7 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of KiteSpaces is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <Icon Id="KitePdfAppIcon" SourceFile="$(var.StageDir)\assets\icons\kitepdf.ico" />
+    <Icon Id="KitePdfAppIcon" SourceFile="$(var.StageDir)\assets\icons\kitespaces.ico" />
     <Property Id="ARPPRODUCTICON" Value="KitePdfAppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/AmanBanik/KiteSpaces" />
 
@@ -56,7 +56,7 @@
       </Component>
       <Component Id="PdfOpenWithReg" Guid="*">
         <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF" Value="KiteSpaces Document" Type="string" KeyPath="yes" />
-        <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF\DefaultIcon" Value="[IconsDir]kitepdf.ico,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF\DefaultIcon" Value="[IconsDir]kitespaces.ico,0" Type="string" />
         <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF\shell\open\command" Value="&quot;[INSTALLFOLDER]kitepdf.exe&quot; &quot;%1&quot;" Type="string" />
         <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="KitePDF.PDF" Value="" Type="string" />
       </Component>
@@ -79,19 +79,19 @@
 
     <ComponentGroup Id="IconAssets" Directory="IconsDir">
       <Component Id="IconIcoComp" Guid="*">
-        <File Id="IconIco" Source="$(var.StageDir)\assets\icons\kitepdf.ico" KeyPath="yes" />
+        <File Id="IconIco" Source="$(var.StageDir)\assets\icons\kitespaces.ico" KeyPath="yes" />
       </Component>
       <Component Id="IconLogoComp" Guid="*">
-        <File Id="IconLogo" Source="$(var.StageDir)\assets\icons\kitepdf-logo.png" KeyPath="yes" />
+        <File Id="IconLogo" Source="$(var.StageDir)\assets\icons\kitespaces-logo.png" KeyPath="yes" />
       </Component>
       <Component Id="Icon64Comp" Guid="*">
-        <File Id="Icon64" Source="$(var.StageDir)\assets\icons\kitepdf-icon-64.png" KeyPath="yes" />
+        <File Id="Icon64" Source="$(var.StageDir)\assets\icons\kitespaces-icon-64.png" KeyPath="yes" />
       </Component>
       <Component Id="Icon256Comp" Guid="*">
-        <File Id="Icon256" Source="$(var.StageDir)\assets\icons\kitepdf-icon-256.png" KeyPath="yes" />
+        <File Id="Icon256" Source="$(var.StageDir)\assets\icons\kitespaces-icon-256.png" KeyPath="yes" />
       </Component>
       <Component Id="Icon512Comp" Guid="*">
-        <File Id="Icon512" Source="$(var.StageDir)\assets\icons\kitepdf-icon-512.png" KeyPath="yes" />
+        <File Id="Icon512" Source="$(var.StageDir)\assets\icons\kitespaces-icon-512.png" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 

@@ -11,8 +11,8 @@ export component PinSnippetOverlay inherits Rectangle {
     background: transparent;
 
     for pin in root.pins: Rectangle {
-        x: clamp(pin.x, 0px, max(0px, root.width - pin.width));
-        y: clamp(pin.y, 0px, max(0px, root.height - pin.height));
+        x: clamp(pin.x, 0px, max(0px, root.width - self.width));
+        y: clamp(pin.y, 0px, max(0px, root.height - self.height));
         width: max(120px, pin.width);
         height: max(88px, pin.height);
         opacity: clamp(pin.opacity, 0.2, 1.0);
@@ -180,7 +180,7 @@ export component PinSnippetOverlay inherits Rectangle {
                 background: KiteTheme.hairline;
             }
 
-            // High-DPI cropped snippet image on paper surface
+            // High-DPI cropped snippet image on paper surface (also draggable to reposition)
             Rectangle {
                 vertical-stretch: 1;
                 background: KiteTheme.paper-bg;
@@ -191,6 +191,29 @@ export component PinSnippetOverlay inherits Rectangle {
                     width: 100%;
                     height: 100%;
                     image-fit: contain;
+                }
+
+                body-drag := TouchArea {
+                    property <length> last-x: 0px;
+                    property <length> last-y: 0px;
+                    mouse-cursor: grab;
+
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                            self.last-x = self.mouse-x;
+                            self.last-y = self.mouse-y;
+                        }
+                    }
+
+                    moved => {
+                        if (self.pressed) {
+                            let dx = self.mouse-x - self.last-x;
+                            let dy = self.mouse-y - self.last-y;
+                            if (abs(dx) >= 1px || abs(dy) >= 1px) {
+                                root.move-pin(pin.id, dx, dy);
+                            }
+                        }
+                    }
                 }
             }
         }

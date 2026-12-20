@@ -263,7 +263,7 @@ fn spool_to_os(_req: &PrintRequest, target_path: &Path) -> Result<(), PrintError
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "Start-Process -LiteralPath $env:KITEPDF_PRINT_PATH -Verb Print -Wait",
+            "Start-Process -FilePath $env:KITEPDF_PRINT_PATH -Verb Print -Wait",
         ])
         .env("KITEPDF_PRINT_PATH", target_path)
         .output()

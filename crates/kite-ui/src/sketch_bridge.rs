@@ -1698,4 +1698,36 @@ mod tests {
         assert_eq!(style.fill_style, FillStyle::CrossHatch);
         assert_eq!(style.stroke_pattern, StrokePattern::Solid);
     }
+
+    #[test]
+    fn callout_click_preview_never_panics() {
+        let style = compose_sketch_style(0, 1, 0, 0, 1);
+        let doc = SketchDocument::new();
+        let layouts = [PageLayoutRect {
+            page_index: 0,
+            x_px: 0.0,
+            y_px: 0.0,
+            width_px: 612.0,
+            height_px: 792.0,
+            scale_px_per_pt: 1.0,
+        }];
+        let viewport = ViewportWindow {
+            scroll_x_px: 0.0,
+            scroll_y_px: 0.0,
+            width_px: 800.0,
+            height_px: 600.0,
+        };
+        let click_pt = Point2D { x: 180.0, y: 220.0 };
+        let preview = LiveSketchPreview {
+            live_ink: None,
+            live_shape: Some((SketchTool::Callout, 0, click_pt, click_pt, &style, 1)),
+            selected_element_id: None,
+        };
+        let (_overlay, live_paths) =
+            build_pane_sketch_overlays_2d(&doc, &layouts, viewport, 0, Some(preview));
+        assert!(
+            !live_paths.is_empty(),
+            "zero-size Callout click preview must render paths without panicking"
+        );
+    }
 }

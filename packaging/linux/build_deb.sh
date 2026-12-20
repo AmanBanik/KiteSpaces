@@ -70,11 +70,11 @@ install -m 0644 "${REPO_ROOT}/packaging/common/kitepdf.desktop" \
 install -m 0644 "${REPO_ROOT}/packaging/common/io.github.amanbanik.KitePDF.metainfo.xml" \
   "${PKG_ROOT}/usr/share/metainfo/io.github.amanbanik.KitePDF.metainfo.xml"
 
-install -m 0644 "${REPO_ROOT}/assets/icons/kitepdf-icon-64.png" \
+install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-64.png" \
   "${PKG_ROOT}/usr/share/icons/hicolor/64x64/apps/kitepdf.png"
-install -m 0644 "${REPO_ROOT}/assets/icons/kitepdf-icon-256.png" \
+install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-256.png" \
   "${PKG_ROOT}/usr/share/icons/hicolor/256x256/apps/kitepdf.png"
-install -m 0644 "${REPO_ROOT}/assets/icons/kitepdf-icon-512.png" \
+install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-512.png" \
   "${PKG_ROOT}/usr/share/icons/hicolor/512x512/apps/kitepdf.png"
 
 INSTALLED_SIZE_KB="$(du -sk "${PKG_ROOT}/usr" | awk '{print $1}')"

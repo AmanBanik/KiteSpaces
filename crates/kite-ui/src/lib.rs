@@ -100,9 +100,9 @@ use crate::split_pane::{
     resolve_open_target_pane, toggle_split as toggle_split_in_workspace, PaneLoadingState,
 };
 use crate::startup::{
-    handle_print_adapter_info, handle_register_default_viewer, handle_unregister_default_viewer,
-    register_sketch_fonts_with_slint, spawn_bootstrap_worker, BootstrapPayload, StartupDiagMode,
-    StartupTimer,
+    default_session_path, handle_print_adapter_info, handle_register_default_viewer,
+    handle_unregister_default_viewer, register_sketch_fonts_with_slint, spawn_bootstrap_worker,
+    BootstrapPayload, StartupDiagMode, StartupTimer,
 };
 use crate::stylus::{
     HardwareTouchTracker, PointerKind, PointerPhase, PointerSample, SketchTool, StylusAction,
@@ -1667,16 +1667,20 @@ impl AppController {
         window.set_current_search_hit(usize_to_i32_saturating(self.current_search_hit));
         window.set_search_hits(ModelRc::from(Rc::new(VecModel::from(ui_hits))));
 
+        self.sync_pins_ui(window);
+    }
+
+    fn sync_pins_ui(&self, window: &MainWindow) {
+        use slint::Model;
         let ui_pins: Vec<UiPinSnippet> = self
             .workspace
             .pins
             .iter()
             .filter_map(|p| {
-                let image = self.pin_images.get(&p.spec.id)?.clone();
                 Some(UiPinSnippet {
                     id: u64_to_i32_saturating(p.spec.id),
                     title: SharedString::from(p.title.as_str()),
-                    image,
+                    image: self.pin_images.get(&p.spec.id)?.clone(),
                     x: p.x_px,
                     y: p.y_px,
                     width: p.width_px,
@@ -1685,6 +1689,20 @@ impl AppController {
                 })
             })
             .collect();
+        let existing = window.get_pins();
+        if let Some(vec_model) = existing.as_any().downcast_ref::<VecModel<UiPinSnippet>>() {
+            let same_ids = vec_model.row_count() == ui_pins.len()
+                && ui_pins
+                    .iter()
+                    .enumerate()
+                    .all(|(i, p)| vec_model.row_data(i).is_some_and(|cur| cur.id == p.id));
+            if same_ids {
+                for (i, p) in ui_pins.into_iter().enumerate() {
+                    vec_model.set_row_data(i, p);
+                }
+                return;
+            }
+        }
         window.set_pins(ModelRc::from(Rc::new(VecModel::from(ui_pins))));
     }
 
@@ -1854,14 +1872,13 @@ pub fn run_app_with_start(cli: CliArgs, t0: Instant) -> Result<(), UiError> {
         return handle_headless_check(&cli);
     }
 
-    let diag_mode = if cli.diag_startup {
+    let diag_mode = if cli.diag_startup || cli.diag_log.is_some() {
         StartupDiagMode::Enabled
     } else {
         StartupDiagMode::Silent
     };
-    let timer = StartupTimer::new(t0, diag_mode);
+    let timer = StartupTimer::with_log_path(t0, diag_mode, cli.diag_log.as_deref());
     timer.mark("cli_parsed");
-
     let gpu_status = select_low_power_backend()?;
     timer.mark("wgpu_backend_selected");
     info!(
@@ -1870,19 +1887,15 @@ pub fn run_app_with_start(cli: CliArgs, t0: Instant) -> Result<(), UiError> {
         software_fallback = gpu_status.is_software_fallback,
         "KitePDF graphics backend initialized"
     );
-
     let controller = Rc::new(RefCell::new(AppController::new_deferred(cli.preset.into())));
     controller.borrow_mut().setup_dialog_open = cli.setup;
-
+    timer.mark("controller_created");
     let window = MainWindow::new()?;
     timer.mark("window_created");
     wire_window_callbacks(&window, &controller);
     install_hardware_touch_hook(&window, &controller);
-    {
-        let mut ctrl = controller.borrow_mut();
-        ctrl.sync_ui(&window);
-    }
-
+    controller.borrow_mut().sync_ui(&window);
+    timer.mark("initial_sync_done");
     window.show()?;
     timer.mark("window_shown");
 
@@ -1976,6 +1989,7 @@ fn apply_bootstrap_payload(
     timer: &StartupTimer,
 ) {
     register_sketch_fonts_with_slint();
+    timer.mark("bootstrap: fonts_registered");
     let (bg_img, icon_img) = payload.welcome_art.into_slint_images();
     let mut initialized_engine = false;
 
@@ -3305,11 +3319,12 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 let (bw, bh) = ctrl.full_canvas_bounds();
                 ctrl.workspace.move_pin(pin_id, dx, dy, bw, bh);
+                if let Some(win) = weak.upgrade() {
+                    ctrl.sync_pins_ui(&win);
+                }
             }
-            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
@@ -3318,22 +3333,23 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 let (bw, bh) = ctrl.full_canvas_bounds();
                 ctrl.workspace.resize_pin(pin_id, dw, dh, bw, bh);
+                if let Some(win) = weak.upgrade() {
+                    ctrl.sync_pins_ui(&win);
+                }
             }
-            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
         window.on_set_pin_opacity(move |id, opacity| {
             if let Ok(pin_id) = u64::try_from(id) {
-                ctrl_rc
-                    .borrow_mut()
-                    .workspace
-                    .set_pin_opacity(pin_id, opacity);
+                let mut ctrl = ctrl_rc.borrow_mut();
+                ctrl.workspace.set_pin_opacity(pin_id, opacity);
+                if let Some(win) = weak.upgrade() {
+                    ctrl.sync_pins_ui(&win);
+                }
             }
-            sync_weak_ui(&ctrl_rc, &weak);
         });
     }
 
@@ -5894,25 +5910,6 @@ fn path_display_label(path: &Path) -> SharedString {
         .and_then(|n| n.to_str())
         .map_or_else(|| path.display().to_string(), ToOwned::to_owned);
     SharedString::from(name)
-}
-
-fn default_session_path() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
-    if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(appdata).join("KitePDF").join("session.json"));
-    }
-
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(xdg).join("kitepdf").join("session.json"));
-    }
-    std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(|home| {
-            PathBuf::from(home)
-                .join(".config")
-                .join("kitepdf")
-                .join("session.json")
-        })
 }
 
 fn install_hardware_touch_hook(window: &MainWindow, controller: &Rc<RefCell<AppController>>) {

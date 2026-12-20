@@ -72,13 +72,13 @@ install -m 0644 "${REPO_ROOT}/packaging/common/kitepdf.desktop" \
 install -m 0644 "${REPO_ROOT}/packaging/common/io.github.amanbanik.KitePDF.metainfo.xml" \
   "${APPDIR}/usr/share/metainfo/io.github.amanbanik.KitePDF.metainfo.xml"
 
-install -m 0644 "${REPO_ROOT}/assets/icons/kitepdf-icon-256.png" \
+install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-256.png" \
   "${APPDIR}/kitepdf.png"
-install -m 0644 "${REPO_ROOT}/assets/icons/kitepdf-icon-256.png" \
+install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-256.png" \
   "${APPDIR}/.DirIcon"
-install -m 0644 "${REPO_ROOT}/assets/icons/kitepdf-icon-256.png" \
+install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-256.png" \
   "${APPDIR}/usr/share/icons/hicolor/256x256/apps/kitepdf.png"
-install -m 0644 "${REPO_ROOT}/assets/icons/kitepdf-icon-512.png" \
+install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-512.png" \
   "${APPDIR}/usr/share/icons/hicolor/512x512/apps/kitepdf.png"
 
 cat > "${APPDIR}/AppRun" <<'EOF'

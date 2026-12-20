@@ -764,9 +764,13 @@ fn callout_tail_anchors(bounds: PageRectPt, tip: Point2D) -> (Point2D, Point2D) 
     if dy.abs() >= dx.abs() {
         let y = if dy >= 0.0 { bounds.bottom } else { bounds.top };
         let half = (w * 0.12).clamp(4.0, 10.0);
-        let anchor_x = tip
-            .x
-            .clamp(bounds.left + half + 2.0, bounds.right - half - 2.0);
+        let lo_x = bounds.left + half + 2.0;
+        let hi_x = bounds.right - half - 2.0;
+        let anchor_x = if lo_x <= hi_x {
+            tip.x.clamp(lo_x, hi_x)
+        } else {
+            cx
+        };
         (
             Point2D {
                 x: anchor_x - half,
@@ -780,9 +784,13 @@ fn callout_tail_anchors(bounds: PageRectPt, tip: Point2D) -> (Point2D, Point2D) 
     } else {
         let x = if dx >= 0.0 { bounds.right } else { bounds.left };
         let half = (h * 0.12).clamp(4.0, 10.0);
-        let anchor_y = tip
-            .y
-            .clamp(bounds.top + half + 2.0, bounds.bottom - half - 2.0);
+        let lo_y = bounds.top + half + 2.0;
+        let hi_y = bounds.bottom - half - 2.0;
+        let anchor_y = if lo_y <= hi_y {
+            tip.y.clamp(lo_y, hi_y)
+        } else {
+            cy
+        };
         (
             Point2D {
                 x,
@@ -2282,6 +2290,69 @@ mod tests {
                 }
                 _ => {}
             }
+        }
+    }
+
+    #[test]
+    fn callout_degenerate_click_bounds_never_panic() {
+        let style = SketchStyle::default();
+        let cases = [
+            (
+                PageRectPt {
+                    left: 100.0,
+                    top: 100.0,
+                    right: 101.0,
+                    bottom: 101.0,
+                },
+                Some(Point2D { x: 82.0, y: 115.0 }),
+            ),
+            (
+                PageRectPt {
+                    left: 50.0,
+                    top: 50.0,
+                    right: 50.5,
+                    bottom: 50.5,
+                },
+                Some(Point2D { x: 50.25, y: 50.25 }),
+            ),
+            (
+                PageRectPt {
+                    left: 10.0,
+                    top: 10.0,
+                    right: 12.0,
+                    bottom: 90.0,
+                },
+                Some(Point2D { x: 40.0, y: 50.0 }),
+            ),
+            (
+                PageRectPt {
+                    left: 10.0,
+                    top: 10.0,
+                    right: 90.0,
+                    bottom: 12.0,
+                },
+                Some(Point2D { x: 50.0, y: 40.0 }),
+            ),
+        ];
+        for (idx, (bounds, tail)) in cases.into_iter().enumerate() {
+            let elem = SketchElement {
+                id: idx as u64 + 1,
+                page_index: 0,
+                seed: 7,
+                kind: SketchKind::Callout {
+                    bounds,
+                    tail,
+                    text: String::from("Callout"),
+                    font: crate::SketchFontFamily::HandLettered,
+                    font_size_pt: 14.0,
+                },
+                style: style.clone(),
+            };
+            let plan = build_render_plan(&elem);
+            assert!(
+                !plan.paths.is_empty(),
+                "degenerate callout case {idx} must render without panicking"
+            );
         }
     }
 }

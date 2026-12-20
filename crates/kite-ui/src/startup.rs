@@ -4,8 +4,10 @@
 //! welcome-artwork decoding by offloading both to a background `kite-bootstrap-worker` thread
 //! and marshaling the results back onto the Slint event loop.
 
+use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
@@ -19,7 +21,7 @@ use crate::gpu::{low_power_wgpu_settings, probe_low_power_adapters};
 use crate::UiError;
 
 const WELCOME_BG_BYTES: &[u8] = include_bytes!("../../../assets/branding/v1_00_identity_bg.jpg");
-const WELCOME_ICON_BYTES: &[u8] = include_bytes!("../../../assets/icons/kitepdf-icon-256.png");
+const WELCOME_ICON_BYTES: &[u8] = include_bytes!("../../../assets/icons/kitespaces-icon-256.png");
 
 /// Logging mode for [`StartupTimer`].
 #[non_exhaustive]
@@ -36,12 +38,44 @@ pub enum StartupDiagMode {
 pub struct StartupTimer {
     t0: Instant,
     diag_mode: StartupDiagMode,
+    log_file: Option<Arc<Mutex<File>>>,
 }
 
 impl StartupTimer {
     /// Creates a new [`StartupTimer`] anchored at `t0` with the chosen diagnostic mode.
     pub fn new(t0: Instant, diag_mode: StartupDiagMode) -> Self {
-        Self { t0, diag_mode }
+        Self::with_log_path(t0, diag_mode, None)
+    }
+
+    /// Creates a [`StartupTimer`] that additionally writes flushed milestones to `log_path`
+    /// when `diag_mode` is [`StartupDiagMode::Enabled`], falling back to the platform default
+    /// `%TEMP%\kitespaces_startup.log` on Windows if no explicit path is provided.
+    pub fn with_log_path(
+        t0: Instant,
+        diag_mode: StartupDiagMode,
+        explicit_log_path: Option<&Path>,
+    ) -> Self {
+        let resolved_path: Option<PathBuf> = if let Some(path) = explicit_log_path {
+            Some(path.to_path_buf())
+        } else if cfg!(target_os = "windows") && diag_mode == StartupDiagMode::Enabled {
+            Some(std::env::temp_dir().join("kitespaces_startup.log"))
+        } else {
+            None
+        };
+        let log_file = resolved_path.and_then(|path| {
+            OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&path)
+                .ok()
+                .map(|file| Arc::new(Mutex::new(file)))
+        });
+        Self {
+            t0,
+            diag_mode,
+            log_file,
+        }
     }
 
     /// Returns elapsed wall-clock time since `t0` in milliseconds.
@@ -49,14 +83,20 @@ impl StartupTimer {
         self.t0.elapsed().as_secs_f64() * 1000.0
     }
 
-    /// Records a named startup `milestone`, logging to `tracing` and writing to `stderr`
-    /// when `--diag-startup` diagnostics are enabled.
+    /// Records a named startup `milestone`, logging to `tracing`, `stderr`, and any configured
+    /// diagnostic log file when `--diag-startup` or `--diag-log` is enabled.
     pub fn mark(&self, milestone: &str) {
         let ms = self.elapsed_ms();
         if self.diag_mode == StartupDiagMode::Enabled {
             let line = format_milestone_line(ms, milestone);
             let mut stderr = std::io::stderr().lock();
             let _ = writeln!(stderr, "{line}");
+            if let Some(ref sink) = self.log_file {
+                if let Ok(mut file) = sink.lock() {
+                    let _ = writeln!(file, "{line}");
+                    let _ = file.flush();
+                }
+            }
         }
         info!(elapsed_ms = ms, milestone, "startup milestone");
     }
@@ -149,7 +189,7 @@ fn decode_rgba_bytes(bytes: &[u8], asset_label: &str) -> Option<DecodedRgbaImage
 pub fn decode_welcome_art_off_thread() -> DecodedWelcomeArt {
     DecodedWelcomeArt {
         bg: decode_rgba_bytes(WELCOME_BG_BYTES, "v1_00_identity_bg.jpg"),
-        icon: decode_rgba_bytes(WELCOME_ICON_BYTES, "kitepdf-icon-256.png"),
+        icon: decode_rgba_bytes(WELCOME_ICON_BYTES, "kitespaces-icon-256.png"),
     }
 }
 
@@ -230,6 +270,27 @@ pub fn register_sketch_fonts_with_slint() {
         let _ = collection.register_fonts(blob, None);
     }
     let _ = slint::fontique_012::set_shared_collection(collection);
+}
+
+/// Resolves the platform-default persisted session JSON path (preserving legacy `KitePDF`
+/// directory keys for backward compatibility across the brand rename).
+pub fn default_session_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(appdata).join("KitePDF").join("session.json"));
+    }
+
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("kitepdf").join("session.json"));
+    }
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".config")
+                .join("kitepdf")
+                .join("session.json")
+        })
 }
 
 /// Prints low-power WGPU adapter selection diagnostics to `stdout`.
@@ -329,6 +390,21 @@ mod tests {
         let timer = StartupTimer::new(Instant::now(), StartupDiagMode::Silent);
         assert!(timer.elapsed_ms() >= 0.0, "elapsed_ms must be non-negative");
         timer.mark("unit test milestone");
+
+        let log_path = std::env::temp_dir().join(format!(
+            "kitespaces_startup_timer_test_{}.log",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&log_path);
+        let file_timer =
+            StartupTimer::with_log_path(Instant::now(), StartupDiagMode::Enabled, Some(&log_path));
+        file_timer.mark("window_shown");
+        let content = std::fs::read_to_string(&log_path).expect("startup log file written");
+        let _ = std::fs::remove_file(&log_path);
+        assert!(
+            content.contains("window_shown"),
+            "startup log file must contain flushed milestone line"
+        );
     }
 
     #[test]
