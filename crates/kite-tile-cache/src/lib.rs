@@ -15,7 +15,7 @@ pub use governor::{
     LowResMipmapCache, MemoryGovernor, MipmapBitmap, MipmapKey, OutgoingTabVisibility,
     PageDarkMode, ViewportGeneration, GOVERNOR_DEFAULT_ACTIVE_BUDGET_BYTES,
     GOVERNOR_HIGH_RAM_ACTIVE_BUDGET_BYTES, GOVERNOR_LOW_RAM_ACTIVE_BUDGET_BYTES,
-    MIPMAP_CACHE_MAX_BYTES, MIPMAP_TARGET_WIDTH_PX,
+    GOVERNOR_SPLIT_PANE_MIN_BYTES, MIPMAP_CACHE_MAX_BYTES, MIPMAP_TARGET_WIDTH_PX,
 };
 pub use kite_core_types::{
     CacheConfig, DocId, PageIndex, RenderPreset, RenderRequest, TileBitmap, TileKey, TilePriority,

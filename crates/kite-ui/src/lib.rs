@@ -103,8 +103,8 @@ use crate::split_pane::{
 };
 use crate::startup::{
     default_session_path, handle_print_adapter_info, handle_register_default_viewer,
-    handle_unregister_default_viewer, spawn_bootstrap_worker, BootstrapPayload, StartupDiagMode,
-    StartupTimer,
+    handle_unregister_default_viewer, register_sketch_fonts_with_slint, spawn_bootstrap_worker,
+    BootstrapPayload, StartupDiagMode, StartupTimer,
 };
 use crate::stylus::{
     HardwareTouchTracker, PointerKind, PointerPhase, PointerSample, SketchTool, StylusAction,
@@ -1888,6 +1888,8 @@ pub fn run_app_with_start(cli: CliArgs, t0: Instant) -> Result<(), UiError> {
     };
     let timer = StartupTimer::with_log_path(t0, diag_mode, cli.diag_log.as_deref());
     timer.mark("cli_parsed");
+    register_sketch_fonts_with_slint();
+    timer.mark("fonts_pre_registered");
     let gpu_status = select_low_power_backend_with_timer(&timer)?;
     timer.mark("wgpu_backend_selected");
     info!(
@@ -2395,7 +2397,12 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
         window.on_toggle_split(move || {
-            toggle_split_in_workspace(&mut ctrl_rc.borrow_mut().workspace);
+            let mut ctrl = ctrl_rc.borrow_mut();
+            toggle_split_in_workspace(&mut ctrl.workspace);
+            if ctrl.workspace.split.enabled {
+                ctrl.tile_image_cache.evict_to_max(24);
+            }
+            drop(ctrl);
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }

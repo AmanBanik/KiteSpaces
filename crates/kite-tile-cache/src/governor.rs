@@ -9,17 +9,21 @@ use kite_core_types::{DocId, PageIndex, RenderPreset, TileKey, TilePriority};
 
 use crate::SlidingWindowTileCache;
 
-/// Default active-tab tile pool budget (`96 MiB`) for standard desktops.
-pub const GOVERNOR_DEFAULT_ACTIVE_BUDGET_BYTES: usize = 96 * 1024 * 1024;
+/// Default active-tab tile pool budget (`64 MiB`) — tightened in `M6.5-C` Task #0
+/// so 5 tabs + Split View + high zoom remain strictly `< 500 MB` total OS RSS.
+pub const GOVERNOR_DEFAULT_ACTIVE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
 
-/// High-RAM (`>= 16 GiB`) active-tab tile pool ceiling (`112 MiB`).
-pub const GOVERNOR_HIGH_RAM_ACTIVE_BUDGET_BYTES: usize = 112 * 1024 * 1024;
+/// High-RAM (`>= 16 GiB`) active-tab tile pool ceiling (`72 MiB`).
+pub const GOVERNOR_HIGH_RAM_ACTIVE_BUDGET_BYTES: usize = 72 * 1024 * 1024;
 
-/// Low-RAM (`<= 8 GiB` / mobile) active-tab tile pool cap (`48 MiB`).
-pub const GOVERNOR_LOW_RAM_ACTIVE_BUDGET_BYTES: usize = 48 * 1024 * 1024;
+/// Low-RAM (`<= 8 GiB` / mobile) active-tab tile pool cap (`40 MiB`).
+pub const GOVERNOR_LOW_RAM_ACTIVE_BUDGET_BYTES: usize = 40 * 1024 * 1024;
 
-/// Hard upper bound on the cross-tab low-resolution mipmap cache (`24 MiB`).
-pub const MIPMAP_CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
+/// Hard upper bound on the cross-tab low-resolution mipmap cache (`16 MiB`).
+pub const MIPMAP_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Minimum per-pane tile budget floor in Split View (`28 MiB`).
+pub const GOVERNOR_SPLIT_PANE_MIN_BYTES: usize = 28 * 1024 * 1024;
 
 /// Target width in pixels for lightweight page mipmaps (`~0.25 MiB/page`).
 pub const MIPMAP_TARGET_WIDTH_PX: u32 = 350;
@@ -354,6 +358,17 @@ impl MemoryGovernor {
     /// Returns the active-tab high-DPI tile pool budget in bytes.
     pub fn active_budget_bytes(&self) -> usize {
         self.active_budget_bytes
+    }
+
+    /// Returns the per-pane tile budget when Split View is active (halved, floored at `28 MiB`),
+    /// preventing dual high-zoom panes + 5 tabs from exceeding the `500 MB` OS RSS ceiling.
+    pub fn effective_pane_budget(&self, split_visibility: OutgoingTabVisibility) -> usize {
+        match split_visibility {
+            OutgoingTabVisibility::VisibleInSplit => {
+                (self.active_budget_bytes / 2).max(GOVERNOR_SPLIT_PANE_MIN_BYTES)
+            }
+            OutgoingTabVisibility::Hidden => self.active_budget_bytes,
+        }
     }
 
     /// Returns the shared [`ViewportGeneration`] handle.

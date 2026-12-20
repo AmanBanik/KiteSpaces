@@ -1,0 +1,149 @@
+import { KiteTheme } from "theme.slint";
+
+// Reusable animated frosted-glass dropdown menu item used by unified top bar & Annotate dock.
+export struct KiteMenuItem {
+    id: int,
+    label: string,
+    shortcut: string,
+    active: bool,
+    enabled: bool,
+    separator-before: bool,
+}
+
+// Reusable animated frosted-glass popover card (120ms unfold + click-outside scrim).
+export component KitePopover inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> anchor-x: 0px;
+    in property <length> anchor-y: 0px;
+    in property <length> card-width: 220px;
+    in property <bool> anchor-above: false;
+    callback dismiss();
+
+    visible: root.open;
+    background: transparent;
+
+    if (root.open): TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.dismiss(); }
+    }
+
+    card := Rectangle {
+        property <length> clamped-x: clamp(root.anchor-x, 8px, max(8px, root.width - root.card-width - 8px));
+        property <length> target-y: root.anchor-above
+            ? max(8px, root.anchor-y - self.height - 6px)
+            : clamp(root.anchor-y, 8px, max(8px, root.height - self.height - 8px));
+
+        x: self.clamped-x;
+        y: root.open ? self.target-y : (root.anchor-above ? self.target-y + 6px : self.target-y - 6px);
+        width: root.card-width;
+        opacity: root.open ? 1.0 : 0.0;
+        border-radius: KiteTheme.radius-md;
+        background: KiteTheme.elevated-bg;
+        border-width: 1px;
+        border-color: KiteTheme.hairline-strong;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: KiteTheme.paper-shadow;
+
+        animate opacity { duration: 120ms; easing: ease-out; }
+        animate y { duration: 120ms; easing: ease-out; }
+
+        // Absorb inner clicks so scrim does not dismiss on inner interaction
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+
+        VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+            @children
+        }
+    }
+}
+
+// Reusable animated frosted-glass dropdown menu with keyboard hints and separators.
+export component KiteDropdown inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> anchor-x: 0px;
+    in property <length> anchor-y: 0px;
+    in property <length> menu-width: 210px;
+    in property <bool> anchor-above: false;
+    in property <[KiteMenuItem]> items;
+    callback item-selected(int);
+    callback dismiss();
+
+    visible: root.open;
+    background: transparent;
+
+    if (root.open): KitePopover {
+        width: 100%;
+        height: 100%;
+        open: root.open;
+        anchor-x: root.anchor-x;
+        anchor-y: root.anchor-y;
+        card-width: root.menu-width;
+        anchor-above: root.anchor-above;
+        dismiss => { root.dismiss(); }
+
+        for item in root.items: VerticalLayout {
+            spacing: 2px;
+
+            if (item.separator-before): Rectangle {
+                height: 5px;
+                Rectangle {
+                    y: 2px;
+                    width: 100%;
+                    height: 1px;
+                    background: KiteTheme.hairline;
+                }
+            }
+
+            Rectangle {
+                height: 28px;
+                border-radius: KiteTheme.radius-sm;
+                background: item.active
+                    ? KiteTheme.accent-soft
+                    : (row-ta.has-hover && item.enabled ? KiteTheme.hover-bg : transparent);
+                opacity: item.enabled ? 1.0 : 0.42;
+
+                animate background { duration: 100ms; easing: ease-out; }
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: item.label;
+                        color: item.active ? KiteTheme.accent : KiteTheme.text-primary;
+                        font-family: KiteTheme.font-sans;
+                        font-size: 12px;
+                        font-weight: item.active ? 600 : 400;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    if (item.shortcut != ""): Text {
+                        text: item.shortcut;
+                        color: KiteTheme.text-muted;
+                        font-family: KiteTheme.font-mono;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                row-ta := TouchArea {
+                    mouse-cursor: item.enabled ? pointer : default;
+                    clicked => {
+                        if (item.enabled) {
+                            root.item-selected(item.id);
+                            root.dismiss();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

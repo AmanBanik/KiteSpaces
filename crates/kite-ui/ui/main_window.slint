@@ -23,6 +23,7 @@ import { ShortcutsDialog } from "shortcuts_dialog.slint";
 import { ConfirmDialog } from "confirm_dialog.slint";
 import { PrintDialog } from "print_dialog.slint";
 import { ToastPill } from "toast.slint";
+import { KiteDropdown, KiteMenuItem, KitePopover } from "popovers.slint";
 
 export {
     KiteTheme,
@@ -38,7 +39,7 @@ export {
 }
 
 export component MainWindow inherits Window {
-    title: "KiteSpaces";
+    title: root.active-doc-title != "" ? root.active-doc-title + " — KiteSpaces" : "KiteSpaces";
     icon: @image-url("../../../assets/icons/kitespaces-icon-256.png");
     forward-focus: key-handler;
     init => { key-handler.focus(); }
@@ -65,6 +66,9 @@ export component MainWindow inherits Window {
 
     in property <bool> zen-mode: false;
     in property <bool> zen-entry-pill-visible: false;
+    in-out property <bool> annotate-open: false;
+    in-out property <int> active-menu: -1;
+    in-out property <length> menu-anchor-x: 0px;
     in property <bool> split-active: false;
     in property <int> split-orientation: 0;
     in-out property <float> split-ratio: 0.5;
@@ -598,7 +602,27 @@ export component MainWindow inherits Window {
                 return accept;
             }
             if (event.text == Key.Escape) {
+                if (root.active-menu >= 0) {
+                    root.active-menu = -1;
+                    return accept;
+                }
                 root.escape-pressed();
+                return accept;
+            }
+            if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                && (event.text == "a" || event.text == "A")
+                && root.page-count > 0
+                && !root.text-editor-open
+                && !root.password-dialog-open
+                && !root.toolkit-dialog-open
+                && !root.setup-dialog-open
+                && !root.shortcuts-dialog-open
+                && !root.confirm-dialog-open
+                && !root.print-dialog-open
+                && !(root.sidebar-open && root.sidebar-section == 1 && sidebar.search-has-focus))
+            {
+                root.annotate-open = !root.annotate-open;
+                root.active-menu = -1;
                 return accept;
             }
             reject
@@ -608,11 +632,16 @@ export component MainWindow inherits Window {
             width: 100%;
             height: 100%;
 
-            // Top tab bar (hidden in Zen mode)
+            // Unified top bar (hidden in Zen mode; Tools ▾ stays visible on Welcome screen)
             if (!root.zen-mode): TabBar {
                 tabs: root.tabs;
                 split-active: root.split-active;
                 sidebar-open: root.sidebar-open;
+                annotate-open: root.annotate-open;
+                active-menu: root.active-menu;
+                current-page: root.current-page;
+                page-count: root.page-count;
+                zoom-label: root.zoom-label;
                 dark-mode: KiteTheme.dark-mode;
                 theme-mode: root.theme-mode;
                 accent-idx: root.accent-idx;
@@ -624,6 +653,19 @@ export component MainWindow inherits Window {
                 open-pdf => { root.open-pdf(); }
                 toggle-split => { root.toggle-split(); }
                 toggle-sidebar => { root.toggle-sidebar(); }
+                toggle-annotate => {
+                    root.annotate-open = !root.annotate-open;
+                    root.active-menu = -1;
+                }
+                jump-to-page(pg) => { root.jump-to-page(pg); }
+                open-top-menu(id, ax) => {
+                    if (root.active-menu == id) {
+                        root.active-menu = -1;
+                    } else {
+                        root.menu-anchor-x = ax;
+                        root.active-menu = id;
+                    }
+                }
                 toggle-theme => { root.toggle-theme(); }
                 cycle-accent => { root.cycle-accent(); }
                 open-setup-dialog => { root.open-setup-dialog(); }
@@ -965,12 +1007,22 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // Floating contextual toolbar (auto-hides in Zen mode)
+                    // Collapsible single-row Annotate Dock (hidden by default in Reader Mode; toggle with A)
                     toolbar-float := FloatingToolbar {
                         x: (parent.width - self.width) / 2;
-                        y: parent.height - self.height - 14px;
+                        y: root.annotate-open ? (parent.height - self.height - 14px) : (parent.height + 8px);
+                        animate y { duration: 150ms; easing: ease-out; }
                         max-bar-width: max(260px, parent.width - 24px);
-                        visible-bar: !root.zen-mode && root.page-count > 0;
+                        visible-bar: !root.zen-mode && root.page-count > 0 && root.annotate-open;
+                        active-menu: root.active-menu;
+                        open-dock-menu(id, ax) => {
+                            if (root.active-menu == id) {
+                                root.active-menu = -1;
+                            } else {
+                                root.menu-anchor-x = ax;
+                                root.active-menu = id;
+                            }
+                        }
                         current-page: root.current-page;
                         page-count: root.page-count;
                         zoom-label: root.zoom-label;
@@ -1147,6 +1199,248 @@ export component MainWindow inherits Window {
             discard-clicked => { root.confirm-discard(); }
             cancel-clicked => { root.confirm-cancel(); }
         }
+    }
+
+    // Animated frosted-glass top-bar & dock dropdown menus (OBS-120)
+    // 0 = Zoom ▾
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 0;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: 48px;
+        menu-width: 196px;
+        items: [
+            { id: 0, label: "Zoom In",   shortcut: "Ctrl++", active: false, enabled: true, separator-before: false },
+            { id: 1, label: "Zoom Out",  shortcut: "Ctrl+-", active: false, enabled: true, separator-before: false },
+            { id: 2, label: "Actual Size (100%)", shortcut: "Ctrl+0", active: false, enabled: true, separator-before: true },
+            { id: 3, label: "Fit Width", shortcut: "",       active: false, enabled: true, separator-before: false },
+            { id: 4, label: "Fit Page",  shortcut: "",       active: false, enabled: true, separator-before: false },
+        ];
+        item-selected(id) => {
+            if (id == 0) { root.zoom-in(); }
+            else if (id == 1) { root.zoom-out(); }
+            else if (id == 2) { root.zoom-reset(); }
+            else if (id == 3) { root.zoom-fit-width(); }
+            else if (id == 4) { root.zoom-fit-page(); }
+        }
+        dismiss => { root.active-menu = -1; }
+    }
+
+    // 1 = View ▾
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 1;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: 48px;
+        menu-width: 224px;
+        items: [
+            { id: 0, label: "Continuous Scroll", shortcut: "", active: root.reading-mode == 0, enabled: true, separator-before: false },
+            { id: 1, label: "Single Page",       shortcut: "", active: root.reading-mode == 1, enabled: true, separator-before: false },
+            { id: 2, label: "Dual Spread",       shortcut: "", active: root.reading-mode == 2, enabled: true, separator-before: false },
+            { id: 3, label: "Rotate 90° CW",     shortcut: "", active: false, enabled: true, separator-before: true },
+            { id: 4, label: "Profile: Typed Academic", shortcut: "", active: root.preset == 0, enabled: true, separator-before: true },
+            { id: 5, label: "Profile: Presentation",   shortcut: "", active: root.preset == 1, enabled: true, separator-before: false },
+            { id: 6, label: "Profile: Scanned Notes",  shortcut: "", active: root.preset == 2, enabled: true, separator-before: false },
+            { id: 7, label: "Page Dark Mode (PgDark)", shortcut: "", active: root.page-dark-mode, enabled: true, separator-before: true },
+            { id: 8, label: "Scan Cleanup (Clean)",    shortcut: "", active: root.scan-clean, enabled: true, separator-before: false },
+        ];
+        item-selected(id) => {
+            if (id == 0) { root.set-reading-mode(0); }
+            else if (id == 1) { root.set-reading-mode(1); }
+            else if (id == 2) { root.set-reading-mode(2); }
+            else if (id == 3) { root.rotate-cw(); }
+            else if (id == 4) { root.set-preset(0); }
+            else if (id == 5) { root.set-preset(1); }
+            else if (id == 6) { root.set-preset(2); }
+            else if (id == 7) { root.toggle-page-dark(); }
+            else if (id == 8) { root.toggle-scan-clean(); }
+        }
+        dismiss => { root.active-menu = -1; }
+    }
+
+    // 2 = Tools ▾ (ALWAYS accessible even on Welcome screen!)
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 2;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: 48px;
+        menu-width: 236px;
+        items: [
+            { id: 0, label: "Document Toolkit...",      shortcut: "Ctrl+Shift+T", active: false, enabled: true, separator-before: false },
+            { id: 1, label: "Protect / Lock PDF...",    shortcut: "Ctrl+Shift+L", active: false, enabled: root.page-count > 0, separator-before: false },
+            { id: 2, label: "Print PDF...",             shortcut: "Ctrl+P",       active: false, enabled: root.page-count > 0, separator-before: false },
+            { id: 3, label: "Themes & Appearance...",   shortcut: "",             active: false, enabled: true, separator-before: true },
+            { id: 4, label: "Cycle Accent Palette",     shortcut: "",             active: false, enabled: true, separator-before: false },
+            { id: 5, label: root.theme-mode == 0 ? "Theme: Auto (System)" : (root.theme-mode == 1 ? "Theme: Light" : "Theme: Dark"), shortcut: "", active: false, enabled: true, separator-before: false },
+            { id: 6, label: "Zen Mode",                 shortcut: "F11",          active: root.zen-mode, enabled: root.page-count > 0, separator-before: true },
+            { id: 7, label: "Keyboard Shortcuts...",    shortcut: "F1",           active: false, enabled: true, separator-before: false },
+        ];
+        item-selected(id) => {
+            if (id == 0) { root.open-toolkit-dialog(); }
+            else if (id == 1) { root.open-protect-dialog(); }
+            else if (id == 2) { root.print-doc(); }
+            else if (id == 3) { root.open-setup-dialog(); }
+            else if (id == 4) { root.cycle-accent(); }
+            else if (id == 5) { root.toggle-theme(); }
+            else if (id == 6) { root.toggle-zen(); }
+            else if (id == 7) { root.open-shortcuts-dialog(); }
+        }
+        dismiss => { root.active-menu = -1; }
+    }
+
+    // 3 = Shapes ▾ (above Annotate Dock)
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 3;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: root.height - 62px;
+        anchor-above: true;
+        menu-width: 176px;
+        items: [
+            { id: 2,  label: "Arrow",     shortcut: "->", active: root.active-tool == 2,  enabled: true, separator-before: false },
+            { id: 11, label: "Line",      shortcut: "/",  active: root.active-tool == 11, enabled: true, separator-before: false },
+            { id: 3,  label: "Rectangle", shortcut: "[]", active: root.active-tool == 3,  enabled: true, separator-before: false },
+            { id: 4,  label: "Diamond",   shortcut: "<>", active: root.active-tool == 4,  enabled: true, separator-before: false },
+            { id: 5,  label: "Ellipse",   shortcut: "()", active: root.active-tool == 5,  enabled: true, separator-before: false },
+        ];
+        item-selected(id) => { root.select-tool(id); }
+        dismiss => { root.active-menu = -1; }
+    }
+
+    // 4 = Text / Callout ▾ (above Annotate Dock)
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 4;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: root.height - 62px;
+        anchor-above: true;
+        menu-width: 184px;
+        items: [
+            { id: 6,  label: "Text Box", shortcut: "Aa", active: root.active-tool == 6,  enabled: true, separator-before: false },
+            { id: 10, label: "Callout",  shortcut: "Q",  active: root.active-tool == 10, enabled: true, separator-before: false },
+        ];
+        item-selected(id) => { root.select-tool(id); }
+        dismiss => { root.active-menu = -1; }
+    }
+
+    // 5 = Style ▾ popover (stroke/fill/pattern/width/opacity/seed hidden cleanly from main bar!)
+    KitePopover {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 5;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: root.height - 62px;
+        anchor-above: true;
+        card-width: 244px;
+        dismiss => { root.active-menu = -1; }
+
+        Text { text: "Stroke Color"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 6px;
+            for c[ci] in [#111827, #dc2626, #2563eb, #16a34a, #d97706, #9333ea]: Rectangle {
+                width: 22px; height: 22px; border-radius: 11px;
+                background: c;
+                border-width: root.stroke-color-idx == ci ? 2px : 1px;
+                border-color: root.stroke-color-idx == ci ? KiteTheme.accent : KiteTheme.hairline-strong;
+                TouchArea { mouse-cursor: pointer; clicked => { root.select-color(ci); } }
+            }
+        }
+        Text { text: "Fill Color (0 = None)"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 6px;
+            for fc[fi] in [#00000000, #fef08a, #bae6fd, #bbf7d0, #fecdd3, #e9d5ff]: Rectangle {
+                width: 22px; height: 22px; border-radius: 11px;
+                background: fc;
+                border-width: root.fill-color-idx == fi ? 2px : 1px;
+                border-color: root.fill-color-idx == fi ? KiteTheme.accent : KiteTheme.hairline-strong;
+                if (fi == 0): Text { text: "Ø"; font-size: 10px; color: KiteTheme.text-muted; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.select-fill-color(fi); } }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            for act[ai] in ["Fill Style", "Pattern", "Width", "Opacity"]: Rectangle {
+                horizontal-stretch: 1;
+                height: 26px;
+                border-radius: KiteTheme.radius-sm;
+                background: KiteTheme.sidebar-bg;
+                border-width: 1px;
+                border-color: KiteTheme.hairline;
+                Text { text: act; font-size: 10px; color: KiteTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (ai == 0) { root.cycle-fill-style(); }
+                        else if (ai == 1) { root.cycle-stroke-pattern(); }
+                        else if (ai == 2) { root.cycle-stroke-width(); }
+                        else if (ai == 3) { root.cycle-stroke-opacity(); }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 26px;
+            border-radius: KiteTheme.radius-sm;
+            background: KiteTheme.accent-soft;
+            border-width: 1px;
+            border-color: KiteTheme.hairline-strong;
+            Text {
+                text: "Reroll Roughness Seed (#" + root.sketch-seed + ")";
+                color: KiteTheme.accent;
+                font-size: 10.5px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { root.reroll-seed(); } }
+        }
+    }
+
+    // 6 = Snappy ▾
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 6;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: root.height - 62px;
+        anchor-above: true;
+        menu-width: 224px;
+        items: [
+            { id: 0, label: "Convert Selected", shortcut: "Ctrl+M", active: false, enabled: root.can-math-snap, separator-before: false },
+            { id: 1, label: "S-Box Lasso",      shortcut: "",       active: root.beautify-lasso-active, enabled: true, separator-before: false },
+            { id: 2, label: "Auto-Suggest (Off by default)", shortcut: "", active: root.auto-beautify, enabled: true, separator-before: true },
+        ];
+        item-selected(id) => {
+            if (id == 0) { root.math-snap-stroke(); }
+            else if (id == 1) { root.toggle-beautify-lasso(); }
+            else if (id == 2) { root.toggle-auto-beautify(); }
+        }
+        dismiss => { root.active-menu = -1; }
+    }
+
+    // 7 = Pin / OCR ▾
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 7;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: root.height - 62px;
+        anchor-above: true;
+        menu-width: 220px;
+        items: [
+            { id: 0, label: "Pin Snippet Lasso", shortcut: "",             active: root.lasso-active,     enabled: true, separator-before: false },
+            { id: 1, label: "Selection OCR",     shortcut: "Ctrl+Shift+O", active: root.ocr-lasso-active, enabled: true, separator-before: false },
+        ];
+        item-selected(id) => {
+            if (id == 0) { root.toggle-lasso(); }
+            else if (id == 1) { root.toggle-ocr-lasso(); }
+        }
+        dismiss => { root.active-menu = -1; }
     }
 
     // Constrained non-blocking status toast pill anchored at top-right of Window

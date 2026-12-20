@@ -256,22 +256,42 @@ where
     }
 }
 
-/// Registers bundled `Roboto` and `HandLettered` sketch fonts when called prior to
-/// Slint context initialization; otherwise Slint already embeds them via `theme.slint`
-/// `import` statements, avoiding a `4.5 s` redundant `C:\Windows\Fonts` scan.
+/// Registers bundled fonts into Slint's shared `fontique` collection with `system_fonts: false`.
+///
+/// MUST be called **before** `BackendSelector::select()` (`select_low_power_backend_with_timer`):
+/// `i-slint-core/font_collection.rs:33` skips spawning its `~3.3–4.5 s` `C:\Windows\Fonts`
+/// background scan (which otherwise blocks first frame paint on `worker.join()`) whenever
+/// `PENDING` is already populated prior to `SlintContext` creation.
 pub fn register_sketch_fonts_with_slint() {
-    use slint::fontique_012::fontique;
+    use slint::fontique_012::fontique::{self, GenericFamily};
 
-    // `set_shared_collection` returns `AlreadySet` after `BackendSelector::select()`, so
-    // building a full `system_fonts: true` collection post-init wastes seconds and is discarded.
     let mut collection = fontique::Collection::new(fontique::CollectionOptions {
         shared: true,
         system_fonts: false,
     });
+    let mut sans_family = None;
+    let mut sketch_family = None;
     for family in [SketchFontFamily::Roboto, SketchFontFamily::HandLettered] {
         let bytes = kite_sketch::fonts::font_bytes(family);
         let blob = fontique::Blob::new(Arc::new(bytes));
-        let _ = collection.register_fonts(blob, None);
+        let registered = collection.register_fonts(blob, None);
+        if let Some((fid, _)) = registered.first() {
+            match family {
+                SketchFontFamily::Roboto => sans_family = Some(*fid),
+                SketchFontFamily::HandLettered => sketch_family = Some(*fid),
+                _ => {}
+            }
+        }
+    }
+    if let Some(fid) = sans_family {
+        collection.set_generic_families(GenericFamily::SansSerif, std::iter::once(fid));
+        collection.set_generic_families(GenericFamily::SystemUi, std::iter::once(fid));
+        collection.set_generic_families(GenericFamily::UiSansSerif, std::iter::once(fid));
+        collection.set_generic_families(GenericFamily::Monospace, std::iter::once(fid));
+        collection.set_generic_families(GenericFamily::UiMonospace, std::iter::once(fid));
+    }
+    if let Some(fid) = sketch_family {
+        collection.set_generic_families(GenericFamily::Cursive, std::iter::once(fid));
     }
     let _ = slint::fontique_012::set_shared_collection(collection);
 }

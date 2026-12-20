@@ -273,7 +273,8 @@ pub fn compose_visible_tiles(
 }
 
 /// Default maximum number of rotated and CV-filtered Slint [`Image`] handles cached in memory.
-pub const DEFAULT_TILE_IMAGE_CACHE_ENTRIES: usize = 64;
+/// Tightened (`64 -> 36`) in `M6.5-C` Task #0 to keep 5-tab + Split View RSS strictly `< 500 MB`.
+pub const DEFAULT_TILE_IMAGE_CACHE_ENTRIES: usize = 36;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ProcessedTileKey {
@@ -370,6 +371,44 @@ impl TileImageCache {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.fifo.clear();
+    }
+
+    /// Trims cached Slint images down to `max_entries` using FIFO eviction (used on Split View).
+    pub fn evict_to_max(&mut self, max_entries: usize) {
+        let cap = max_entries.max(1);
+        while self.fifo.len() > cap {
+            let Some(oldest) = self.fifo.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+    }
+
+    /// Finds any cached processed image for `(doc_id, page_index, tile_x, tile_y, rot, filters)`
+    /// regardless of zoom bucket — used during `PrefetchMode::Deferred` zoom ticks so `PgDark`
+    /// zooms smoothly without running CPU inversion on the UI thread.
+    fn find_any_zoom_variant(
+        &self,
+        tile: TileKey,
+        rot: u8,
+        filters: TileFilterOptions,
+    ) -> Option<Image> {
+        let clean_level = u8::from(filters.scan_clean);
+        let pg_dark = filters.page_dark_mode;
+        let rot_norm = rot % 4;
+        self.entries
+            .iter()
+            .find(|(k, _)| {
+                k.filtered.doc_id == tile.doc_id
+                    && k.filtered.page_index == tile.page_index
+                    && k.filtered.tile_x == tile.tile_x
+                    && k.filtered.tile_y == tile.tile_y
+                    && k.filtered.preset == tile.preset
+                    && k.filtered.clean_level == clean_level
+                    && k.filtered.pg_dark == pg_dark
+                    && k.rotation_steps_cw == rot_norm
+            })
+            .map(|(_, img)| img.clone())
     }
 
     fn get_or_insert_with(
@@ -485,13 +524,27 @@ fn image_for_tile(
     key: TileKey,
     rot: u8,
     filters: TileFilterOptions,
+    prefetch: PrefetchMode,
     mut image_cache: Option<&mut TileImageCache>,
 ) -> Image {
+    let processed_key = ProcessedTileKey::from_tile(key, rot, filters);
     if let Some(ref mut cache) = image_cache {
-        let processed_key = ProcessedTileKey::from_tile(key, rot, filters);
+        if let Some(hit) = cache.entries.get(&processed_key) {
+            return hit.clone();
+        }
+        // During active zoom debounce ticks, avoid running CPU CV filters (`PgDark`/`Clean`)
+        // synchronously on the UI thread; reuse any cached inverted tile for this slot instead.
+        if prefetch == PrefetchMode::Deferred && (filters.page_dark_mode || filters.scan_clean) {
+            if let Some(prev) = cache.find_any_zoom_variant(key, rot, filters) {
+                return prev;
+            }
+            return bitmap_to_rotated_slint_image(bitmap, rot);
+        }
         cache.get_or_insert_with(processed_key, || {
             bitmap_to_filtered_rotated_slint_image(bitmap, rot, filters)
         })
+    } else if prefetch == PrefetchMode::Deferred && (filters.page_dark_mode || filters.scan_clean) {
+        bitmap_to_rotated_slint_image(bitmap, rot)
     } else {
         bitmap_to_filtered_rotated_slint_image(bitmap, rot, filters)
     }
@@ -503,6 +556,7 @@ struct PageComposeCtx<'a> {
     layout: &'a PageLayoutRect,
     cull: TileCullRect,
     config: TileComposeConfig,
+    prefetch: PrefetchMode,
 }
 
 struct MissedTileSpec {
@@ -581,6 +635,7 @@ fn push_stale_fallback_tiles(
             stale_key,
             rot,
             ctx.config.filters,
+            ctx.prefetch,
             image_cache.as_deref_mut(),
         );
         tiles.push(ComposedTile {
@@ -615,6 +670,7 @@ fn render_missed_tiles_sync(
             spec.key,
             rot,
             ctx.config.filters,
+            ctx.prefetch,
             image_cache.as_deref_mut(),
         );
         tiles.push(ComposedTile {
@@ -691,6 +747,7 @@ fn compose_layout_tiles(
                     key,
                     rot,
                     ctx.config.filters,
+                    ctx.prefetch,
                     image_cache.as_deref_mut(),
                 );
                 cached_hits.push(ComposedTile {
@@ -882,6 +939,7 @@ fn compose_visible_tiles_inner(
                 layout,
                 cull,
                 config,
+                prefetch,
             },
             image_cache.as_deref_mut(),
             &mut tiles,
