@@ -124,9 +124,12 @@ export component SetupPreviewDialog inherits Rectangle {
     in property <int> theme-mode: 0;
     in property <int> accent-idx: 0;
     in property <string> status-message: "";
+    in-out property <bool> dev-ui-font: false;
 
     callback set-theme-mode(int);
     callback select-accent(int);
+    callback choose-custom-bg();
+    callback reset-custom-bg();
     callback register-default-viewer();
     callback dismiss();
 
@@ -476,6 +479,50 @@ export component SetupPreviewDialog inherits Rectangle {
                         }
                     }
 
+                    // OBS-125 Welcome Background & OBS-126 App UI Font controls
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+
+                            ModeChip {
+                                label: "Custom BG...";
+                                active: false;
+                                clicked => { root.choose-custom-bg(); }
+                            }
+                            ModeChip {
+                                label: "Reset BG";
+                                active: false;
+                                clicked => { root.reset-custom-bg(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+
+                            ModeChip {
+                                label: "Sans UI";
+                                active: !root.dev-ui-font;
+                                clicked => {
+                                    root.dev-ui-font = false;
+                                    KiteTheme.dev-ui-font = false;
+                                }
+                            }
+                            ModeChip {
+                                label: "Fira Dev UI";
+                                active: root.dev-ui-font;
+                                clicked => {
+                                    root.dev-ui-font = true;
+                                    KiteTheme.dev-ui-font = true;
+                                }
+                            }
+                        }
+                    }
+
                     // OS default viewer registration + attribution footer
                     HorizontalLayout {
                         alignment: space-between;
@@ -488,14 +535,14 @@ export component SetupPreviewDialog inherits Rectangle {
                             Text {
                                 text: root.status-message != ""
                                     ? root.status-message
-                                    : "Tip: launch with `--setup` anytime or click the accent dot / Themes pill.";
+                                    : "Tip: launch with `--setup` anytime or click Tools ▾ -> Themes.";
                                 color: root.status-message != "" ? KiteTheme.accent : KiteTheme.text-secondary;
                                 font-family: KiteTheme.font-sans;
                                 font-size: 11px;
                             }
 
                             Text {
-                                text: "Credits · Palettes: @yahyavision (X)  ·  v1.00 Halftone Art: @imsethidev (X)";
+                                text: "Credits · Palettes: @yahyavision · Art: @imsethidev · Virgil & Fira Code (SIL OFL 1.1)";
                                 color: KiteTheme.text-muted;
                                 font-family: KiteTheme.font-mono;
                                 font-size: 9px;

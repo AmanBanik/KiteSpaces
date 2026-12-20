@@ -14,12 +14,16 @@ use crate::{PositionedGlyph, SketchError, SketchFontFamily, TextLayoutPlan};
 
 const PATRICK_HAND_TTF: &[u8] = include_bytes!("../../../assets/fonts/PatrickHand-Regular.ttf");
 const ROBOTO_TTF: &[u8] = include_bytes!("../../../assets/fonts/Roboto-Regular.ttf");
+const VIRGIL_OTF: &[u8] = include_bytes!("../../../assets/fonts/Virgil-Regular.otf");
+const FIRACODE_TTF: &[u8] = include_bytes!("../../../assets/fonts/FiraCode-Regular.ttf");
 
 /// Returns the embedded raw OpenType/TrueType bytes for `family`.
 pub fn font_bytes(family: SketchFontFamily) -> &'static [u8] {
     match family {
         SketchFontFamily::HandLettered => PATRICK_HAND_TTF,
         SketchFontFamily::Roboto => ROBOTO_TTF,
+        SketchFontFamily::Virgil => VIRGIL_OTF,
+        SketchFontFamily::FiraCode => FIRACODE_TTF,
     }
 }
 
@@ -306,7 +310,12 @@ mod tests {
         };
         let color = Rgba8::new(15, 23, 42, 255);
 
-        for family in [SketchFontFamily::HandLettered, SketchFontFamily::Roboto] {
+        for family in [
+            SketchFontFamily::HandLettered,
+            SketchFontFamily::Roboto,
+            SketchFontFamily::Virgil,
+            SketchFontFamily::FiraCode,
+        ] {
             let plan = layout_text(
                 "Hello KitePDF Sketch Vector Engine",
                 family,

@@ -4,6 +4,8 @@
 import { Palette } from "std-widgets.slint";
 import "../../../assets/fonts/Roboto-Regular.ttf";
 import "../../../assets/fonts/PatrickHand-Regular.ttf";
+import "../../../assets/fonts/Virgil-Regular.otf";
+import "../../../assets/fonts/FiraCode-Regular.ttf";
 
 export struct UiTab {
     tab-id: int,
@@ -86,6 +88,11 @@ export global KiteTheme {
     in-out property <int> theme-mode: 0;
     // 0 = Deep Ocean (Default), 1 = Aurora Night, 2 = Matcha Latte, 3 = Coral Reef, 4 = Grape Soda, 5 = Neon Citrus
     in-out property <int> accent-idx: 0;
+    // OBS-126: false = System Sans (Roboto), true = Fira Code Dev UI
+    in-out property <bool> dev-ui-font: false;
+    // OBS-126: 0 = Patrick Hand, 1 = Virgil, 2 = Fira Code, 3 = Clean Sans (Roboto)
+    in-out property <int> annotation-font-idx: 0;
+    in-out property <float> annotation-font-size: 14.0;
 
     out property <bool> system-dark: Palette.color-scheme == ColorScheme.dark;
     out property <bool> dark-mode: theme-mode == 0 ? system-dark : (theme-mode == 2);
@@ -153,9 +160,12 @@ export global KiteTheme {
     out property <color> text-primary: dark-mode ? #f2f4f8 : #182635;
     out property <color> text-secondary: dark-mode ? #b0bbd0 : #4f5968;
     out property <color> text-muted: dark-mode ? #8f9bb3 : #5d687a;
-    out property <string> font-sans: "Roboto";
-    out property <string> font-sketch: "Patrick Hand";
-    out property <string> font-mono: "monospace";
+    out property <string> font-sans: dev-ui-font ? "Fira Code" : "Roboto";
+    out property <string> font-sketch:
+        annotation-font-idx == 1 ? "Virgil" :
+        annotation-font-idx == 2 ? "Fira Code" :
+        annotation-font-idx == 3 ? "Roboto" : "Patrick Hand";
+    out property <string> font-mono: "Fira Code";
 
     // Adaptive 5-stop accent tokens
     out property <color> accent:

@@ -270,8 +270,14 @@ pub fn register_sketch_fonts_with_slint() {
         system_fonts: false,
     });
     let mut sans_family = None;
+    let mut mono_family = None;
     let mut sketch_family = None;
-    for family in [SketchFontFamily::Roboto, SketchFontFamily::HandLettered] {
+    for family in [
+        SketchFontFamily::Roboto,
+        SketchFontFamily::HandLettered,
+        SketchFontFamily::Virgil,
+        SketchFontFamily::FiraCode,
+    ] {
         let bytes = kite_sketch::fonts::font_bytes(family);
         let blob = fontique::Blob::new(Arc::new(bytes));
         let registered = collection.register_fonts(blob, None);
@@ -279,6 +285,7 @@ pub fn register_sketch_fonts_with_slint() {
             match family {
                 SketchFontFamily::Roboto => sans_family = Some(*fid),
                 SketchFontFamily::HandLettered => sketch_family = Some(*fid),
+                SketchFontFamily::FiraCode => mono_family = Some(*fid),
                 _ => {}
             }
         }
@@ -287,6 +294,8 @@ pub fn register_sketch_fonts_with_slint() {
         collection.set_generic_families(GenericFamily::SansSerif, std::iter::once(fid));
         collection.set_generic_families(GenericFamily::SystemUi, std::iter::once(fid));
         collection.set_generic_families(GenericFamily::UiSansSerif, std::iter::once(fid));
+    }
+    if let Some(fid) = mono_family.or(sans_family) {
         collection.set_generic_families(GenericFamily::Monospace, std::iter::once(fid));
         collection.set_generic_families(GenericFamily::UiMonospace, std::iter::once(fid));
     }

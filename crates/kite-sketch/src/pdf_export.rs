@@ -826,6 +826,8 @@ fn embed_subset_type0_font(
     let base_family_name = match family {
         SketchFontFamily::HandLettered => "PatrickHand-Regular",
         SketchFontFamily::Roboto => "Roboto-Regular",
+        SketchFontFamily::Virgil => "Virgil-Regular",
+        SketchFontFamily::FiraCode => "FiraCode-Regular",
     };
     let tag = subset_tag(seed);
     let ps_name = format!("{tag}+{base_family_name}");

@@ -32,6 +32,10 @@ pub enum SketchFontFamily {
     HandLettered,
     /// Clean geometric sans-serif `Roboto-Regular` typography.
     Roboto,
+    /// Sketch-drafting `Virgil-Regular` typography (Ellinor Rapp, SIL OFL 1.1).
+    Virgil,
+    /// Monospace `FiraCode-Regular` typography (SIL OFL 1.1, ligatures disabled in `/AP`).
+    FiraCode,
 }
 
 /// Interior fill pattern for closed Sketch-Vector primitives.

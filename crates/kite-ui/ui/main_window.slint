@@ -114,6 +114,9 @@ export component MainWindow inherits Window {
     // Setup & Appearance customizer preview modal state
     in-out property <bool> setup-dialog-open: false;
     in property <string> setup-status-message: "";
+    in-out property <bool> dev-ui-font: false;
+    in-out property <int> annotation-font-idx: 0;
+    in-out property <float> annotation-font-size: 14.0;
     // Keyboard shortcuts & gestures modal state
     in-out property <bool> shortcuts-dialog-open: false;
     // Dirty-tab, exit, external-link, and crash-recovery confirmation prompt state
@@ -224,6 +227,8 @@ export component MainWindow inherits Window {
     callback cycle-accent();
     callback open-setup-dialog();
     callback dismiss-setup-dialog();
+    callback choose-custom-bg();
+    callback reset-custom-bg();
     callback open-shortcuts-dialog();
     callback dismiss-shortcuts-dialog();
     callback select-accent(int);
@@ -1189,10 +1194,13 @@ export component MainWindow inherits Window {
             open: root.setup-dialog-open;
             theme-mode: root.theme-mode;
             accent-idx: root.accent-idx;
+            dev-ui-font <=> root.dev-ui-font;
             status-message: root.setup-status-message;
 
             set-theme-mode(m) => { root.set-theme-mode(m); }
             select-accent(idx) => { root.select-accent(idx); }
+            choose-custom-bg => { root.choose-custom-bg(); }
+            reset-custom-bg => { root.reset-custom-bg(); }
             register-default-viewer => { root.register-default-viewer(); }
             dismiss => { root.dismiss-setup-dialog(); }
         }
@@ -1341,21 +1349,116 @@ export component MainWindow inherits Window {
         dismiss => { root.active-menu = -1; }
     }
 
-    // 4 = Text / Callout ▾ (above Annotate Dock)
-    KiteDropdown {
+    // 4 = Text / Callout ▾ popover (OBS-126: Multi-Font + explicit font-size stepper!)
+    KitePopover {
         width: 100%;
         height: 100%;
         open: root.active-menu == 4;
         anchor-x: root.menu-anchor-x;
         anchor-y: root.height - 62px;
         anchor-above: true;
-        menu-width: 184px;
-        items: [
-            { id: 6,  label: "Text Box", shortcut: "Aa", active: root.active-tool == 6,  enabled: true, separator-before: false },
-            { id: 10, label: "Callout",  shortcut: "Q",  active: root.active-tool == 10, enabled: true, separator-before: false },
-        ];
-        item-selected(id) => { root.select-tool(id); }
+        card-width: 232px;
         dismiss => { root.active-menu = -1; }
+
+        HorizontalLayout {
+            spacing: 4px;
+            for ti in [
+                { id: 6, label: "Text Box (Aa)" },
+                { id: 10, label: "Callout (Q)" },
+            ]: Rectangle {
+                horizontal-stretch: 1;
+                height: 28px;
+                border-radius: KiteTheme.radius-sm;
+                background: root.active-tool == ti.id ? KiteTheme.accent-soft : KiteTheme.sidebar-bg;
+                border-width: 1px;
+                border-color: root.active-tool == ti.id ? KiteTheme.accent : KiteTheme.hairline;
+                Text {
+                    text: ti.label;
+                    font-size: 11px;
+                    font-weight: root.active-tool == ti.id ? 600 : 500;
+                    color: root.active-tool == ti.id ? KiteTheme.accent : KiteTheme.text-primary;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.select-tool(ti.id);
+                        root.active-menu = -1;
+                    }
+                }
+            }
+        }
+
+        Text { text: "Annotation Font"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
+        for fitem in [
+            { id: 0, label: "Patrick Hand" },
+            { id: 1, label: "Virgil" },
+            { id: 2, label: "Fira Code" },
+            { id: 3, label: "Clean Sans" },
+        ]: Rectangle {
+            height: 26px;
+            border-radius: KiteTheme.radius-sm;
+            background: root.annotation-font-idx == fitem.id ? KiteTheme.accent-soft : transparent;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text {
+                    text: fitem.label;
+                    font-size: 11.5px;
+                    color: root.annotation-font-idx == fitem.id ? KiteTheme.accent : KiteTheme.text-primary;
+                    font-weight: root.annotation-font-idx == fitem.id ? 600 : 400;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.annotation-font-idx = fitem.id;
+                    KiteTheme.annotation-font-idx = fitem.id;
+                }
+            }
+        }
+
+        Text { text: "Font Size"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: center;
+            Rectangle {
+                width: 34px; height: 26px; border-radius: KiteTheme.radius-sm;
+                background: KiteTheme.sidebar-bg; border-width: 1px; border-color: KiteTheme.hairline-strong;
+                Text { text: "−"; font-size: 14px; color: KiteTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.annotation-font-size = max(10.0, root.annotation-font-size - 2.0);
+                        KiteTheme.annotation-font-size = root.annotation-font-size;
+                    }
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: round(root.annotation-font-size) + " pt";
+                font-family: KiteTheme.font-mono;
+                font-size: 12px;
+                font-weight: 600;
+                color: KiteTheme.text-primary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 34px; height: 26px; border-radius: KiteTheme.radius-sm;
+                background: KiteTheme.sidebar-bg; border-width: 1px; border-color: KiteTheme.hairline-strong;
+                Text { text: "+"; font-size: 14px; color: KiteTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.annotation-font-size = min(48.0, root.annotation-font-size + 2.0);
+                        KiteTheme.annotation-font-size = root.annotation-font-size;
+                    }
+                }
+            }
+        }
     }
 
     // 5 = Style ▾ popover (stroke/fill/pattern/width/opacity/seed hidden cleanly from main bar!)

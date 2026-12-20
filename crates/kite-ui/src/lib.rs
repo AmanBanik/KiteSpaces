@@ -28,6 +28,7 @@ use thiserror::Error;
 use tracing::{info, warn};
 use zeroize::{Zeroize as _, Zeroizing};
 
+pub mod appearance;
 pub mod compositor;
 pub mod dialogs;
 pub mod file_dialog;
@@ -1905,6 +1906,7 @@ pub fn run_app_with_start(cli: CliArgs, t0: Instant) -> Result<(), UiError> {
     let window = MainWindow::new()?;
     timer.mark("window_created");
     wire_window_callbacks(&window, &controller);
+    appearance::wire_custom_bg_callbacks(&window);
     install_hardware_touch_hook(&window, &controller);
     controller.borrow_mut().sync_ui(&window);
     timer.mark("initial_sync_done");
@@ -2157,29 +2159,24 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     let weak_win = window.as_weak();
 
     {
-        let rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_tile_cache_damaged(move || {
             if let Some(win) = weak.upgrade() {
                 rc.borrow_mut().sync_ui(&win);
             }
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.window().on_close_requested(move || {
             let allow_close = ctrl_rc.borrow_mut().request_close_window();
             let win_opt = weak.upgrade();
+            let mut ctrl = ctrl_rc.borrow_mut();
+            ctrl.clear_password_dialog(win_opt.as_ref());
             if allow_close {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.clear_password_dialog(win_opt.as_ref());
                 ctrl.persist_session();
                 slint::CloseRequestResponse::HideWindow
             } else {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.clear_password_dialog(win_opt.as_ref());
                 if let Some(win) = win_opt.as_ref() {
                     ctrl.sync_ui(win);
                 }
@@ -2187,10 +2184,8 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             }
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_drain_async_loads(move || {
             let events: Vec<PendingAsyncEvent> = {
                 let ctrl = ctrl_rc.borrow();
@@ -2273,28 +2268,22 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             }
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_open_shortcuts_dialog(move || {
             ctrl_rc.borrow_mut().shortcuts_dialog_open = true;
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_dismiss_shortcuts_dialog(move || {
             ctrl_rc.borrow_mut().shortcuts_dialog_open = false;
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_select_tab(move |tab_id| {
             if let Ok(id) = u64::try_from(tab_id) {
                 let mut ctrl = ctrl_rc.borrow_mut();
@@ -2316,9 +2305,9 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                                 .is_some_and(|t| t.doc_id == old_doc_id));
                     if !still_shown {
                         ctrl.tile_image_cache.remove_doc(old_doc_id);
-                        if let Some(ref engine) = ctrl.engine {
-                            let _ = engine.bump_viewport_gen();
-                            let _ = engine.shed_inactive_doc(old_doc_id, Some(keep_pg));
+                        if let Some(ref e) = ctrl.engine {
+                            let _ = e.bump_viewport_gen();
+                            let _ = e.shed_inactive_doc(old_doc_id, Some(keep_pg));
                         }
                     }
                 }
@@ -2326,10 +2315,8 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_close_tab(move |tab_id| {
             if let Ok(id) = u64::try_from(tab_id) {
                 ctrl_rc.borrow_mut().request_close_tab(id);
@@ -2339,36 +2326,33 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     }
 
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_confirm_save(move || {
             let should_quit = ctrl_rc.borrow_mut().confirm_accept_with(pick_save_pdf);
             if let Some(win) = weak.upgrade() {
+                let mut ctrl = ctrl_rc.borrow_mut();
                 if should_quit {
-                    let mut ctrl = ctrl_rc.borrow_mut();
                     ctrl.clear_password_dialog(Some(&win));
                     ctrl.persist_session();
                     let _ = win.window().hide();
                 } else {
-                    ctrl_rc.borrow_mut().sync_ui(&win);
+                    ctrl.sync_ui(&win);
                 }
             }
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_confirm_discard(move || {
             let should_quit = ctrl_rc.borrow_mut().confirm_discard();
             if let Some(win) = weak.upgrade() {
+                let mut ctrl = ctrl_rc.borrow_mut();
                 if should_quit {
-                    let mut ctrl = ctrl_rc.borrow_mut();
                     ctrl.clear_password_dialog(Some(&win));
                     ctrl.persist_session();
                     let _ = win.window().hide();
                 } else {
-                    ctrl_rc.borrow_mut().sync_ui(&win);
+                    ctrl.sync_ui(&win);
                 }
             }
         });
@@ -2500,13 +2484,9 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     }
 
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_dismiss_setup_dialog(move || {
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.setup_dialog_open = false;
-            }
+            ctrl_rc.borrow_mut().setup_dialog_open = false;
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
@@ -3302,17 +3282,15 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     }
 
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_commit_text_annotation(move |pane_id, text| {
-            commit_pending_text(&ctrl_rc, index_to_pane(pane_id), text.as_str());
+            let (font, size) = appearance::read_window_annotation_font(weak.upgrade().as_ref());
+            commit_pending_text_styled(&ctrl_rc, index_to_pane(pane_id), text.as_str(), font, size);
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_cancel_text_annotation(move || {
             ctrl_rc.borrow_mut().pending_text = None;
             sync_weak_ui(&ctrl_rc, &weak);
@@ -4680,7 +4658,13 @@ fn open_callout_text_prompt(
     ctrl.pending_text_needs_prefill = true;
 }
 
-fn commit_pending_text(ctrl_rc: &Rc<RefCell<AppController>>, pane: PaneId, raw_text: &str) {
+fn commit_pending_text_styled(
+    ctrl_rc: &Rc<RefCell<AppController>>,
+    pane: PaneId,
+    raw_text: &str,
+    font: SketchFontFamily,
+    font_size_pt: f32,
+) {
     let mut ctrl = ctrl_rc.borrow_mut();
     let Some(pending) = ctrl.pending_text.take() else {
         return;
@@ -4740,8 +4724,16 @@ fn commit_pending_text(ctrl_rc: &Rc<RefCell<AppController>>, pane: PaneId, raw_t
             end_pt,
             &style,
         ) {
-            if let SketchKind::Callout { text, .. } = &mut element.kind {
+            if let SketchKind::Callout {
+                text,
+                font: cf,
+                font_size_pt: cs,
+                ..
+            } = &mut element.kind
+            {
                 trimmed.clone_into(text);
+                *cf = font;
+                *cs = font_size_pt;
             }
             commit_sketch_element(&mut ctrl, target_pane, element);
         }
@@ -4766,8 +4758,8 @@ fn commit_pending_text(ctrl_rc: &Rc<RefCell<AppController>>, pane: PaneId, raw_t
             kind: SketchKind::FreeText {
                 bounds,
                 text: trimmed.to_owned(),
-                font: SketchFontFamily::HandLettered,
-                font_size_pt: 14.0,
+                font,
+                font_size_pt,
             },
             style,
         });
@@ -6442,7 +6434,13 @@ mod tests {
                 initial_text: String::from("Original"),
             });
         }
-        commit_pending_text(&rc, PaneId::Primary, "Updated Note");
+        commit_pending_text_styled(
+            &rc,
+            PaneId::Primary,
+            "Updated Note",
+            SketchFontFamily::HandLettered,
+            14.0,
+        );
         let tab = rc
             .borrow()
             .workspace
