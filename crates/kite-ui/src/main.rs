@@ -3,7 +3,7 @@
     windows_subsystem = "windows"
 )]
 
-//! `KitePDF` desktop binary entrypoint.
+//! `KiteSpaces` desktop binary entrypoint.
 
 use std::io::Write;
 use std::time::Instant;
@@ -16,7 +16,7 @@ fn main() {
     let cli = CliArgs::parse();
     if let Err(err) = kite_ui::run_app_with_start(cli, t0) {
         let mut stderr = std::io::stderr().lock();
-        let _ = writeln!(stderr, "kitepdf error: {err}");
+        let _ = writeln!(stderr, "kitespaces error: {err}");
         std::process::exit(1);
     }
 }

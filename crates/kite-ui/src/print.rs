@@ -120,19 +120,19 @@ pub fn build_linux_lp_args(
 pub fn print_document(req: &PrintRequest) -> Result<(), PrintError> {
     validate_print_request(req)?;
 
-    let mut _temp_guard: Option<TempPrintFile> = None;
+    let mut temp_guard: Option<TempPrintFile> = None;
     let target_path: PathBuf = if let Some(ref path) = req.path {
         path.clone()
     } else if let Some(ref bytes) = req.bytes {
         let temp = TempPrintFile::create(bytes)?;
         let path = temp.path().to_path_buf();
-        _temp_guard = Some(temp);
+        temp_guard = Some(temp);
         path
     } else {
         return Err(PrintError::NoDocumentSource);
     };
 
-    spool_to_os(req, &target_path)
+    spool_to_os(req, &target_path, temp_guard)
 }
 
 struct TempPrintFile(PathBuf);
@@ -192,7 +192,11 @@ impl Drop for TempPrintFile {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn spool_to_os(req: &PrintRequest, target_path: &Path) -> Result<(), PrintError> {
+fn spool_to_os(
+    req: &PrintRequest,
+    target_path: &Path,
+    _temp_guard: Option<TempPrintFile>,
+) -> Result<(), PrintError> {
     use std::process::Command;
 
     let lp_args = build_linux_lp_args(req, target_path)?;
@@ -253,36 +257,61 @@ fn windows_powershell_path() -> PathBuf {
         .join("powershell.exe")
 }
 
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy)]
+enum PrintWaitMode {
+    FireAndForget,
+    WaitForTempCleanup,
+}
+
+/// Returns the PowerShell `Start-Process` command used on Windows.
+///
+/// Only waits off-thread when a temporary PDF must stay on disk until the viewer exits.
+#[cfg(any(target_os = "windows", test))]
+fn windows_print_ps_command(mode: PrintWaitMode) -> &'static str {
+    match mode {
+        PrintWaitMode::WaitForTempCleanup => {
+            "Start-Process -FilePath $env:KITEPDF_PRINT_PATH -Verb Print -Wait"
+        }
+        PrintWaitMode::FireAndForget => {
+            "Start-Process -FilePath $env:KITEPDF_PRINT_PATH -Verb Print"
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
-fn spool_to_os(_req: &PrintRequest, target_path: &Path) -> Result<(), PrintError> {
+fn spool_to_os(
+    _req: &PrintRequest,
+    target_path: &Path,
+    temp_guard: Option<TempPrintFile>,
+) -> Result<(), PrintError> {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
 
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let powershell = windows_powershell_path();
-    match Command::new(&powershell)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Start-Process -FilePath $env:KITEPDF_PRINT_PATH -Verb Print -Wait",
-        ])
-        .env("KITEPDF_PRINT_PATH", target_path)
-        .output()
-    {
-        Ok(output) if output.status.success() => Ok(()),
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            Err(PrintError::SpoolFailed(format!(
-                "Windows print verb failed: {stderr}"
-            )))
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Err(PrintError::SpoolFailed(format!(
-            "Windows PowerShell not found at {}",
-            powershell.display()
-        ))),
-        Err(err) => Err(PrintError::SpoolFailed(format!(
-            "Windows PowerShell invocation failed: {err}"
-        ))),
-    }
+    let mode = if temp_guard.is_some() {
+        PrintWaitMode::WaitForTempCleanup
+    } else {
+        PrintWaitMode::FireAndForget
+    };
+    let ps_cmd = windows_print_ps_command(mode);
+    let owned_path = target_path.to_path_buf();
+    std::thread::Builder::new()
+        .name("kite-win-print".to_owned())
+        .spawn(move || {
+            let _keep_temp = temp_guard;
+            let _ = Command::new(&powershell)
+                .creation_flags(CREATE_NO_WINDOW)
+                .args(["-NoProfile", "-NonInteractive", "-Command", ps_cmd])
+                .env("KITEPDF_PRINT_PATH", owned_path)
+                .status();
+        })
+        .map_err(|err| {
+            PrintError::SpoolFailed(format!("failed to spawn Windows print worker: {err}"))
+        })?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -407,5 +436,17 @@ mod tests {
         };
 
         assert!(!temp_path.exists());
+    }
+
+    #[test]
+    fn windows_print_command_uses_filepath_and_only_waits_for_temp_files() {
+        assert_eq!(
+            windows_print_ps_command(PrintWaitMode::FireAndForget),
+            "Start-Process -FilePath $env:KITEPDF_PRINT_PATH -Verb Print"
+        );
+        assert_eq!(
+            windows_print_ps_command(PrintWaitMode::WaitForTempCleanup),
+            "Start-Process -FilePath $env:KITEPDF_PRINT_PATH -Verb Print -Wait"
+        );
     }
 }

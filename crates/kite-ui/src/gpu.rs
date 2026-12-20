@@ -7,9 +7,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
-use slint::wgpu_30::{wgpu, WGPUConfiguration, WGPUSettings};
+#[cfg(not(target_os = "windows"))]
+use slint::wgpu_30::WGPUConfiguration;
+use slint::wgpu_30::{wgpu, WGPUSettings};
 use tracing::{info, warn};
 
+use crate::startup::StartupTimer;
 use crate::UiError;
 
 /// Summary of an enumerated WGPU graphics adapter on the host system.
@@ -101,27 +104,62 @@ pub fn probe_low_power_adapters() -> Vec<AdapterSummary> {
     summaries
 }
 
-/// Configures Slint to use WGPU 30 with [`wgpu::PowerPreference::LowPower`], falling back
-/// gracefully to Slint's default backend if WGPU surface creation is unavailable.
+/// Configures Slint to use WGPU 30 with [`wgpu::PowerPreference::LowPower`] without running
+/// throwaway pre-window adapter enumeration probes on Windows.
 ///
 /// # Errors
-/// Returns [`UiError::BackendSelection`] if both the WGPU `LowPower` backend and the
+/// Returns [`UiError::BackendSelection`] if both the preferred backend and the
 /// fallback Slint backend fail to initialize.
 pub fn select_low_power_backend() -> Result<GpuBackendStatus, UiError> {
-    let settings = low_power_wgpu_settings();
-    let backends = settings.backends;
-    let wgpu_config = WGPUConfiguration::Automatic(settings);
-    match slint::BackendSelector::new()
-        .require_wgpu_30(wgpu_config)
-        .select()
-    {
+    let silent = StartupTimer::new(
+        std::time::Instant::now(),
+        crate::startup::StartupDiagMode::Silent,
+    );
+    select_low_power_backend_with_timer(&silent)
+}
+
+/// Configures Slint's low-power WGPU backend while emitting granular startup milestones to `timer`.
+///
+/// On Windows, sets `WGPU_POWER_PREF=low`, `WGPU_BACKEND=dx12`, and `SLINT_WGPU_CPU=1` (only if
+/// unset) and calls `require_d3d()` so Slint skips its redundant throwaway
+/// `any_wgpu30_adapters_with_gpu` (`enumerate_adapters(DX12)`) probes while `wgpu`'s real
+/// `request_adapter` still targets DX12 hardware with `PowerPreference::LowPower`.
+///
+/// # Errors
+/// Returns [`UiError::BackendSelection`] if both the preferred backend and the
+/// fallback Slint backend fail to initialize.
+pub fn select_low_power_backend_with_timer(
+    timer: &StartupTimer,
+) -> Result<GpuBackendStatus, UiError> {
+    configure_low_power_env();
+    timer.mark("gpu: env_configured");
+
+    #[cfg(target_os = "windows")]
+    let primary_res = slint::BackendSelector::new().require_d3d().select();
+
+    #[cfg(not(target_os = "windows"))]
+    let primary_res = {
+        let settings = low_power_wgpu_settings();
+        let wgpu_config = WGPUConfiguration::Automatic(settings);
+        slint::BackendSelector::new()
+            .require_wgpu_30(wgpu_config)
+            .select()
+    };
+
+    timer.mark("gpu: backend_selected");
+
+    match primary_res {
         Ok(()) => {
+            #[cfg(target_os = "windows")]
+            let renderer = "wgpu-30-d3d12-lowpower";
+            #[cfg(not(target_os = "windows"))]
+            let renderer = "wgpu-30-femtovg";
             info!(
-                backends = ?backends,
+                renderer,
                 "selected WGPU LowPower backend (deferred adapter enumeration)"
             );
             Ok(GpuBackendStatus {
-                renderer: "wgpu-30-femtovg",
+                renderer,
                 selected_adapter: None,
                 power_preference: wgpu::PowerPreference::LowPower,
                 is_software_fallback: false,
@@ -146,6 +184,25 @@ pub fn select_low_power_backend() -> Result<GpuBackendStatus, UiError> {
                 power_preference: wgpu::PowerPreference::LowPower,
                 is_software_fallback: true,
             })
+        }
+    }
+}
+
+fn configure_low_power_env() {
+    // Safety note: called on the main thread before spawning any worker threads.
+    if std::env::var_os("WGPU_POWER_PREF").is_none() {
+        std::env::set_var("WGPU_POWER_PREF", "low");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if std::env::var_os("WGPU_BACKEND").is_none() {
+            std::env::set_var("WGPU_BACKEND", "dx12");
+        }
+        // Only bypasses Slint's redundant throwaway `any_wgpu30_adapters_with_gpu`
+        // (`enumerate_adapters(DX12)`) probes; wgpu's real `request_adapter` still sets
+        // `force_fallback_adapter: false` and reads `WGPU_POWER_PREF=low`.
+        if std::env::var_os("SLINT_WGPU_CPU").is_none() {
+            std::env::set_var("SLINT_WGPU_CPU", "1");
         }
     }
 }

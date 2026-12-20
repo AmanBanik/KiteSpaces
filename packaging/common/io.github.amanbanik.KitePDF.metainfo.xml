@@ -19,7 +19,7 @@
   <launchable type="desktop-id">kitepdf.desktop</launchable>
   <url type="homepage">https://github.com/AmanBanik/KiteSpaces</url>
   <provides>
-    <binary>kitepdf</binary>
+    <binary>kitespaces</binary>
     <mediatype>application/pdf</mediatype>
   </provides>
 </component>

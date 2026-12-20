@@ -45,7 +45,7 @@ jobs:
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build release binary
-        run: cargo build --release -p kite-ui --bin kitepdf
+        run: cargo build --release -p kite-ui --bin kitespaces
 
       - name: Build Debian (.deb) package with pre-bundled PDFium, ORT & PP-OCRv4
         run: bash packaging/linux/build_deb.sh --version "${{ steps.meta.outputs.version }}" --skip-build
@@ -61,7 +61,7 @@ jobs:
           test -f /tmp/kitepdf-deb-verify/usr/lib/kitepdf/libonnxruntime.so
           test -f /tmp/kitepdf-deb-verify/usr/share/kitepdf/assets/models/en_PP-OCRv4_rec_infer.onnx
           test -f /tmp/kitepdf-deb-verify/usr/share/kitepdf/assets/models/ppocr_en_dict.txt
-          /tmp/kitepdf-deb-verify/usr/bin/kitepdf --headless-check
+          /tmp/kitepdf-deb-verify/usr/bin/kitespaces --headless-check
 
       - name: Upload Linux installer artifacts
         uses: actions/upload-artifact@v4
@@ -124,10 +124,10 @@ jobs:
           if (-not (Test-Path "$stage\assets\models\ppocr_en_dict.txt")) { throw "Missing PP-OCRv4 dict" }
           $stdoutLog = Join-Path $env:TEMP "kitepdf-headless-stdout.txt"
           $stderrLog = Join-Path $env:TEMP "kitepdf-headless-stderr.txt"
-          $proc = Start-Process -FilePath "$stage\kitepdf.exe" -ArgumentList "--headless-check" -Wait -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+          $proc = Start-Process -FilePath "$stage\kitespaces.exe" -ArgumentList "--headless-check" -Wait -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
           if (Test-Path $stdoutLog) { Get-Content $stdoutLog; Remove-Item $stdoutLog -Force }
           if (Test-Path $stderrLog) { Get-Content $stderrLog; Remove-Item $stderrLog -Force }
-          if ($proc.ExitCode -ne 0) { throw "kitepdf.exe --headless-check failed with exit code $($proc.ExitCode)" }
+          if ($proc.ExitCode -ne 0) { throw "kitespaces.exe --headless-check failed with exit code $($proc.ExitCode)" }
 
       - name: Upload Windows installer artifacts
         uses: actions/upload-artifact@v4

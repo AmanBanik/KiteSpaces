@@ -15,11 +15,11 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) {
 
 $BundleName = "KiteSpaces-$Version-windows-x64"
 $StageDir = Join-Path $RepoRoot "target\pkg-windows\$BundleName"
-$ExePath = Join-Path $RepoRoot "target\release\kitepdf.exe"
+$ExePath = Join-Path $RepoRoot "target\release\kitespaces.exe"
 
 if (-not $SkipBuild) {
-    Write-Host "==> Building release binary (kitepdf.exe)..."
-    cargo build --manifest-path (Join-Path $RepoRoot "Cargo.toml") --release -p kite-ui --bin kitepdf
+    Write-Host "==> Building release binary (kitespaces.exe)..."
+    cargo build --manifest-path (Join-Path $RepoRoot "Cargo.toml") --release -p kite-ui --bin kitespaces
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
 }
 
@@ -33,7 +33,7 @@ if (Test-Path $StageDir) {
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-Copy-Item -Force $ExePath (Join-Path $StageDir "kitepdf.exe")
+Copy-Item -Force $ExePath (Join-Path $StageDir "kitespaces.exe")
 
 Write-Host "==> Staging PDFium, ONNX Runtime, PP-OCRv4 weights, and branding assets..."
 $StageArgs = @(

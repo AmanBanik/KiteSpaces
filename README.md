@@ -60,7 +60,7 @@ Desktop PDF software has been stuck between two frustrating extremes:
 
 ## Workspace Crates
 
-> **Note:** Internal `kite-*` crate names and the `kitepdf` binary entrypoint remain modular engine components for `v1.00` stability while the public project and desktop application brand is **KiteSpaces**.
+> **Note:** Internal `kite-*` crate names remain modular engine components for `v1.00` stability, while the public project, desktop application brand, and executable binary are **KiteSpaces** (`kitespaces` / `kitespaces.exe`).
 
 | Crate | Role | Safety Policy |
 | :--- | :--- | :--- |
@@ -82,15 +82,15 @@ Desktop PDF software has been stuck between two frustrating extremes:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo build --release --bin kitepdf
+cargo build --release --bin kitespaces
 
 # Useful CLI flags
-cargo run --release --bin kitepdf -- document.pdf
-cargo run --release --bin kitepdf -- --preset typed document.pdf
-cargo run --release --bin kitepdf -- --setup
-cargo run --release --bin kitepdf -- --headless-check
-cargo run --release --bin kitepdf -- --print-adapter-info
-cargo run --release --bin kitepdf -- --register-default-viewer
+cargo run --release --bin kitespaces -- document.pdf
+cargo run --release --bin kitespaces -- --preset typed document.pdf
+cargo run --release --bin kitespaces -- --setup
+cargo run --release --bin kitespaces -- --headless-check
+cargo run --release --bin kitespaces -- --print-adapter-info
+cargo run --release --bin kitespaces -- --register-default-viewer
 ```
 
 ---

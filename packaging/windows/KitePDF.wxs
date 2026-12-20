@@ -32,7 +32,7 @@
 
     <ComponentGroup Id="AppBinaries" Directory="INSTALLFOLDER">
       <Component Id="MainExecutable" Guid="*">
-        <File Id="KitePdfExe" Source="$(var.StageDir)\kitepdf.exe" KeyPath="yes" />
+        <File Id="KitePdfExe" Source="$(var.StageDir)\kitespaces.exe" KeyPath="yes" />
       </Component>
       <Component Id="PdfiumDllComp" Guid="*">
         <File Id="PdfiumDll" Source="$(var.StageDir)\pdfium.dll" KeyPath="yes" />
@@ -57,7 +57,7 @@
       <Component Id="PdfOpenWithReg" Guid="*">
         <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF" Value="KiteSpaces Document" Type="string" KeyPath="yes" />
         <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF\DefaultIcon" Value="[IconsDir]kitespaces.ico,0" Type="string" />
-        <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF\shell\open\command" Value="&quot;[INSTALLFOLDER]kitepdf.exe&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF\shell\open\command" Value="&quot;[INSTALLFOLDER]kitespaces.exe&quot; &quot;%1&quot;" Type="string" />
         <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="KitePDF.PDF" Value="" Type="string" />
       </Component>
     </ComponentGroup>
@@ -110,7 +110,7 @@
           Id="ApplicationStartMenuShortcut"
           Name="KiteSpaces"
           Description="KiteSpaces — Lightweight iGPU PDF Reader &amp; Sketch Studio"
-          Target="[INSTALLFOLDER]kitepdf.exe"
+          Target="[INSTALLFOLDER]kitespaces.exe"
           Icon="KitePdfAppIcon"
           WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
@@ -124,7 +124,7 @@
           Id="ApplicationDesktopShortcut"
           Name="KiteSpaces"
           Description="Launch KiteSpaces"
-          Target="[INSTALLFOLDER]kitepdf.exe"
+          Target="[INSTALLFOLDER]kitespaces.exe"
           Icon="KitePdfAppIcon"
           WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\KiteSpaces" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />

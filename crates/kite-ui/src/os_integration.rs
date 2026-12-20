@@ -10,10 +10,10 @@ use clap::{Parser, ValueEnum};
 use kite_core_types::RenderPreset;
 use thiserror::Error;
 
-/// Command-line options accepted by the `kitepdf` desktop binary.
+/// Command-line options accepted by the `kitespaces` desktop binary.
 #[derive(Debug, Clone, Parser)]
 #[command(
-    name = "kitepdf",
+    name = "kitespaces",
     about = "KiteSpaces — Lightweight iGPU PDF Reader & Sketch Studio"
 )]
 #[expect(
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn parses_cli_args_and_maps_presets() {
         let args = CliArgs::try_parse_from([
-            "kitepdf",
+            "kitespaces",
             "--preset",
             "scanned",
             "--headless-check",
@@ -587,14 +587,14 @@ mod tests {
     #[test]
     fn cli_parses_diag_startup_flag() {
         let default_args =
-            CliArgs::try_parse_from(["kitepdf"]).expect("default CLI args parse cleanly");
+            CliArgs::try_parse_from(["kitespaces"]).expect("default CLI args parse cleanly");
         assert!(
             !default_args.diag_startup,
             "diag_startup defaults to false when omitted"
         );
 
         let diag_args =
-            CliArgs::try_parse_from(["kitepdf", "--diag-startup", "--diag-log", "startup.log"])
+            CliArgs::try_parse_from(["kitespaces", "--diag-startup", "--diag-log", "startup.log"])
                 .expect("--diag-startup and --diag-log parse cleanly");
         assert!(
             diag_args.diag_startup,

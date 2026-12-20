@@ -76,7 +76,8 @@ use crate::file_dialog::{
     validate_external_uri, FileDialogGuard, LoadedPdfFile,
 };
 use crate::gpu::{
-    low_power_wgpu_settings, probe_low_power_adapters, select_low_power_backend, DamageScheduler,
+    low_power_wgpu_settings, probe_low_power_adapters, select_low_power_backend_with_timer,
+    DamageScheduler,
 };
 use crate::input_state::{
     active_tab_id_for_close, clamp_page_step, resolve_escape_action, step_search_hit_index,
@@ -1879,7 +1880,7 @@ pub fn run_app_with_start(cli: CliArgs, t0: Instant) -> Result<(), UiError> {
     };
     let timer = StartupTimer::with_log_path(t0, diag_mode, cli.diag_log.as_deref());
     timer.mark("cli_parsed");
-    let gpu_status = select_low_power_backend()?;
+    let gpu_status = select_low_power_backend_with_timer(&timer)?;
     timer.mark("wgpu_backend_selected");
     info!(
         renderer = gpu_status.renderer,

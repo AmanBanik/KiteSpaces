@@ -605,7 +605,7 @@ fn os_integration_desktop_progid_cli_and_low_power_gpu_preference() {
     );
 
     let cli = CliArgs::try_parse_from([
-        "kitepdf",
+        "kitespaces",
         "--preset",
         "presentation",
         "--print-adapter-info",

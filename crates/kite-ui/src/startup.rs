@@ -29,7 +29,7 @@ const WELCOME_ICON_BYTES: &[u8] = include_bytes!("../../../assets/icons/kitespac
 pub enum StartupDiagMode {
     /// Record structured tracing milestones quietly.
     Silent,
-    /// Print human-readable `[kitepdf startup +<ms> ms]` milestones to `stderr`.
+    /// Print human-readable `[kitespaces startup +<ms> ms]` milestones to `stderr`.
     Enabled,
 }
 
@@ -103,7 +103,7 @@ impl StartupTimer {
 }
 
 fn format_milestone_line(elapsed_ms: f64, milestone: &str) -> String {
-    format!("[kitepdf startup +{elapsed_ms:.1} ms] {milestone}")
+    format!("[kitespaces startup +{elapsed_ms:.1} ms] {milestone}")
 }
 
 /// Raw tightly-packed RGBA8 pixel buffer decoded off the UI thread.
@@ -383,8 +383,8 @@ mod tests {
     fn startup_timer_formats_milestones_and_measures_elapsed() {
         let formatted = format_milestone_line(12.34, "window shown");
         assert_eq!(
-            formatted, "[kitepdf startup +12.3 ms] window shown",
-            "milestone line must follow [kitepdf startup +<ms> ms] <milestone> format"
+            formatted, "[kitespaces startup +12.3 ms] window shown",
+            "milestone line must follow [kitespaces startup +<ms> ms] <milestone> format"
         );
 
         let timer = StartupTimer::new(Instant::now(), StartupDiagMode::Silent);

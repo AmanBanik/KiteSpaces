@@ -8,7 +8,7 @@ repository.workspace = true
 description = "macOS-inspired minimalist Slint shell, LowPower WGPU surface, and OS integrations for KitePDF"
 
 [[bin]]
-name = "kitepdf"
+name = "kitespaces"
 path = "src/main.rs"
 
 [lints]

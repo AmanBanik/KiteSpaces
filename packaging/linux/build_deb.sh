@@ -29,11 +29,11 @@ PKG_NAME="kitepdf_${VERSION}_${ARCH}"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kitepdf-deb.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 PKG_ROOT="${WORK_DIR}/${PKG_NAME}"
-BIN_PATH="${REPO_ROOT}/target/release/kitepdf"
+BIN_PATH="${REPO_ROOT}/target/release/kitespaces"
 
 if [ "${SKIP_BUILD}" -eq 0 ]; then
-  echo "==> Building release binary (kitepdf)..."
-  cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release -p kite-ui --bin kitepdf
+  echo "==> Building release binary (kitespaces)..."
+  cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release -p kite-ui --bin kitespaces
 fi
 
 if [ ! -f "${BIN_PATH}" ]; then
@@ -54,7 +54,7 @@ mkdir -p \
   "${PKG_ROOT}/usr/share/icons/hicolor/512x512/apps" \
   "${OUT_DIR}"
 
-install -m 0755 "${BIN_PATH}" "${PKG_ROOT}/usr/bin/kitepdf"
+install -m 0755 "${BIN_PATH}" "${PKG_ROOT}/usr/bin/kitespaces"
 
 echo "==> Staging runtime libraries, OCR models, and branding assets..."
 python3 "${REPO_ROOT}/packaging/scripts/stage_assets.py" \

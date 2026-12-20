@@ -30,12 +30,12 @@ done
 
 VERSION="${VERSION#v}"
 APPDIR="${REPO_ROOT}/target/pkg-appimage/KiteSpaces.AppDir"
-BIN_PATH="${REPO_ROOT}/target/release/kitepdf"
+BIN_PATH="${REPO_ROOT}/target/release/kitespaces"
 OUT_NAME="KiteSpaces-${VERSION}-${ARCH}.AppImage"
 
 if [ "${SKIP_BUILD}" -eq 0 ]; then
-  echo "==> Building release binary (kitepdf)..."
-  cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release -p kite-ui --bin kitepdf
+  echo "==> Building release binary (kitespaces)..."
+  cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release -p kite-ui --bin kitespaces
 fi
 
 if [ ! -f "${BIN_PATH}" ]; then
@@ -54,7 +54,7 @@ mkdir -p \
   "${APPDIR}/usr/share/icons/hicolor/512x512/apps" \
   "${OUT_DIR}"
 
-install -m 0755 "${BIN_PATH}" "${APPDIR}/usr/bin/kitepdf"
+install -m 0755 "${BIN_PATH}" "${APPDIR}/usr/bin/kitespaces"
 
 echo "==> Staging runtime libraries, OCR models, and branding assets into AppDir..."
 python3 "${REPO_ROOT}/packaging/scripts/stage_assets.py" \
@@ -85,7 +85,7 @@ cat > "${APPDIR}/AppRun" <<'EOF'
 #!/bin/sh
 HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
-exec "${HERE}/usr/bin/kitepdf" "$@"
+exec "${HERE}/usr/bin/kitespaces" "$@"
 EOF
 chmod 0755 "${APPDIR}/AppRun"
 
