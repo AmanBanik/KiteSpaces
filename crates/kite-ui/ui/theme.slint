@@ -123,12 +123,24 @@ export global KiteTheme {
         (dark-mode ? #0e172ee6 : #f1f7fce8);
 
     out property <color> elevated-bg:
-        accent-idx == 1 ? (dark-mode ? #192059f5 : #fffffffa) :
-        accent-idx == 2 ? (dark-mode ? #24452cf5 : #fffdf7fa) :
-        accent-idx == 3 ? (dark-mode ? #381b2df5 : #fffffffa) :
-        accent-idx == 4 ? (dark-mode ? #2e1065f5 : #fffffffa) :
-        accent-idx == 5 ? (dark-mode ? #103747f5 : #fffffffa) :
-        (dark-mode ? #162447f5 : #fffffffa);
+        accent-idx == 1 ? (dark-mode ? #192059eb : #ffffffeb) :
+        accent-idx == 2 ? (dark-mode ? #24452ceb : #fffdf7eb) :
+        accent-idx == 3 ? (dark-mode ? #381b2deb : #ffffffeb) :
+        accent-idx == 4 ? (dark-mode ? #2e1065eb : #ffffffeb) :
+        accent-idx == 5 ? (dark-mode ? #103747eb : #ffffffeb) :
+        (dark-mode ? #162447eb : #ffffffeb);
+
+    // Translucent frosted acrylic glass fill for small floating overlays (popovers, dock, radial, toasts)
+    out property <color> glass-bg:
+        accent-idx == 1 ? (dark-mode ? #141a4ed6 : #f7fdfae0) :
+        accent-idx == 2 ? (dark-mode ? #1d3626d6 : #fcfaf2e0) :
+        accent-idx == 3 ? (dark-mode ? #2f1626d6 : #fffaf7e0) :
+        accent-idx == 4 ? (dark-mode ? #220e4ad6 : #fcf9ffe0) :
+        accent-idx == 5 ? (dark-mode ? #0c2c3ad6 : #f6fbf5e0) :
+        (dark-mode ? #111d3ad6 : #f8fcffe0);
+
+    out property <color> specular-top: dark-mode ? #ffffff26 : #ffffffbb;
+    out property <length> glass-blur: 10px;
 
     out property <color> hover-bg: dark-mode ? #ffffff14 : #0000000b;
 

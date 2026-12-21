@@ -125,6 +125,8 @@ export component SetupPreviewDialog inherits Rectangle {
     in property <int> accent-idx: 0;
     in property <string> status-message: "";
     in-out property <bool> dev-ui-font: false;
+    in property <image> preview-bg-image;
+    in property <bool> preview-bg-ready: false;
 
     callback set-theme-mode(int);
     callback select-accent(int);
@@ -148,11 +150,11 @@ export component SetupPreviewDialog inherits Rectangle {
     height: 100%;
     background: KiteTheme.scrim-bg;
 
-    // v1.00 Identity halftone artwork behind the frosted setup studio card
+    // Active Welcome halftone/custom artwork behind the frosted setup studio card
     Image {
         width: 100%;
         height: 100%;
-        source: @image-url("../../../assets/branding/v1_00_identity_bg.jpg");
+        source: root.preview-bg-ready ? root.preview-bg-image : @image-url("../../../assets/branding/v1_00_identity_bg.jpg");
         image-fit: cover;
         opacity: KiteTheme.dark-mode ? 0.42 : 0.34;
     }
@@ -185,12 +187,16 @@ export component SetupPreviewDialog inherits Rectangle {
         }
 
     HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
         alignment: center;
         VerticalLayout {
             alignment: center;
 
             card := Rectangle {
-                width: 660px;
+                width: min(660px, max(320px, root.width - 24px));
                 border-radius: KiteTheme.radius-lg;
                 background: KiteTheme.elevated-bg;
                 border-width: 1px;
@@ -529,16 +535,19 @@ export component SetupPreviewDialog inherits Rectangle {
                         spacing: 10px;
 
                         VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
                             spacing: 2px;
                             alignment: center;
 
                             Text {
                                 text: root.status-message != ""
                                     ? root.status-message
-                                    : "Tip: launch with `--setup` anytime or click Tools ▾ -> Themes.";
+                                    : "Tip: launch with --setup anytime or click Tools -> Themes.";
                                 color: root.status-message != "" ? KiteTheme.accent : KiteTheme.text-secondary;
                                 font-family: KiteTheme.font-sans;
                                 font-size: 11px;
+                                overflow: elide;
                             }
 
                             Text {
@@ -546,6 +555,7 @@ export component SetupPreviewDialog inherits Rectangle {
                                 color: KiteTheme.text-muted;
                                 font-family: KiteTheme.font-mono;
                                 font-size: 9px;
+                                overflow: elide;
                             }
                         }
 

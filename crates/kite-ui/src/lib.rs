@@ -368,7 +368,6 @@ struct AppController {
     toolkit_image_paths: Vec<PathBuf>,
     toolkit_status: ToolkitStatus,
     setup_dialog_open: bool,
-    setup_status_message: String,
     shortcuts_dialog_open: bool,
     pending_confirm: Option<PendingConfirmAction>,
     last_session_checkpoint_at: Instant,
@@ -469,7 +468,6 @@ impl AppController {
             toolkit_image_paths: Vec::new(),
             toolkit_status: ToolkitStatus::None,
             setup_dialog_open: false,
-            setup_status_message: String::new(),
             shortcuts_dialog_open: false,
             pending_confirm: None,
             last_session_checkpoint_at: Instant::now(),
@@ -1747,9 +1745,6 @@ impl AppController {
         window.set_toolkit_status_is_error(tk_err);
 
         window.set_setup_dialog_open(self.setup_dialog_open);
-        if !self.setup_status_message.is_empty() {
-            window.set_setup_status_message(SharedString::from(self.setup_status_message.as_str()));
-        }
         window.set_shortcuts_dialog_open(self.shortcuts_dialog_open);
 
         window.set_print_dialog_open(self.print_dialog_open);
@@ -2396,6 +2391,9 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     .tab_for_pane(closing_pane)
                     .map(|t| (t.doc_id, t.current_page));
                 if close_split_pane_in_workspace(&mut ctrl.workspace, pane_id) {
+                    perf_state::reset_compositor_prefetch_dedup();
+                    let cap = if ctrl.workspace.split.enabled { 14 } else { 20 };
+                    ctrl.tile_image_cache.set_max_entries(cap);
                     ctrl.stylus.clear_selection();
                     ctrl.pane_loading.finish_loading(closing_pane);
                     if let Some((old_doc_id, keep_pg)) = prev_doc {
@@ -2466,10 +2464,9 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
         window.on_open_setup_dialog(move || {
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.setup_dialog_open = true;
-                ctrl.setup_status_message.clear();
+            ctrl_rc.borrow_mut().setup_dialog_open = true;
+            if let Some(win) = weak.upgrade() {
+                win.set_setup_status_message(SharedString::new());
             }
             sync_weak_ui(&ctrl_rc, &weak);
         });
@@ -2488,10 +2485,12 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_select_accent(move |idx| {
             if let Some(preset) = crate::workspace::AccentPreset::from_index(idx) {
-                {
-                    let mut ctrl = ctrl_rc.borrow_mut();
-                    ctrl.workspace.accent_preset = preset;
-                    ctrl.setup_status_message = format!("Selected {} palette", preset.label());
+                ctrl_rc.borrow_mut().workspace.accent_preset = preset;
+                if let Some(win) = weak.upgrade() {
+                    win.set_setup_status_message(SharedString::from(format!(
+                        "Selected {} palette",
+                        preset.label()
+                    )));
                 }
                 sync_weak_ui(&ctrl_rc, &weak);
             }
@@ -2526,9 +2525,8 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 Ok(()) => String::from("Registered KiteSpaces as system PDF viewer."),
                 Err(err) => format!("Registration note: {err}"),
             };
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.setup_status_message = msg;
+            if let Some(win) = weak.upgrade() {
+                win.set_setup_status_message(SharedString::from(msg));
             }
             sync_weak_ui(&ctrl_rc, &weak);
         });

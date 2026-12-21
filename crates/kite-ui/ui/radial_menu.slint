@@ -1,12 +1,15 @@
 import { KiteTheme } from "theme.slint";
+import { KiteIcon, KiteIcons } from "icons.slint";
 
 struct RadialSliceItem {
     tool-id: int,
-    short-code: string,
+    icon-path: string,
     label: string,
     angle: angle,
 }
 
+// Translucent frosted-glass icon-driven Radial Wheel with 140ms spring rollout,
+// hover sector bloom, and center hub readout.
 export component RadialPieMenu inherits Rectangle {
     in property <bool> open: false;
     in property <length> center-x: 0px;
@@ -28,49 +31,58 @@ export component RadialPieMenu inherits Rectangle {
     property <length> ring-radius: 56px + 30px * root.rollout-progress;
     property <string> hovered-label: "";
     animate rollout-progress { duration: 140ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
     property <[RadialSliceItem]> slices: [
-        { tool-id: 1,  short-code: "~",   label: "Ink",     angle: -90deg },
-        { tool-id: 2,  short-code: "->",  label: "Arrow",   angle: -54deg },
-        { tool-id: 3,  short-code: "[]",  label: "Box",     angle: -18deg },
-        { tool-id: 4,  short-code: "<>",  label: "Diamond", angle: 18deg },
-        { tool-id: 5,  short-code: "()",  label: "Ellipse", angle: 54deg },
-        { tool-id: 10, short-code: "Q",   label: "Callout", angle: 90deg },
-        { tool-id: 6,  short-code: "Aa",  label: "Text",    angle: 126deg },
-        { tool-id: 7,  short-code: "[]+", label: "Lasso",   angle: 162deg },
-        { tool-id: 9,  short-code: "Sel", label: "Select",  angle: 198deg },
-        { tool-id: 8,  short-code: "Del", label: "Eraser",  angle: 234deg },
+        { tool-id: 1,  icon-path: KiteIcons.pencil,  label: "Ink",     angle: -90deg },
+        { tool-id: 2,  icon-path: KiteIcons.arrow,   label: "Arrow",   angle: -54deg },
+        { tool-id: 3,  icon-path: KiteIcons.box,     label: "Box",     angle: -18deg },
+        { tool-id: 4,  icon-path: KiteIcons.diamond, label: "Diamond", angle: 18deg },
+        { tool-id: 5,  icon-path: KiteIcons.ellipse, label: "Ellipse", angle: 54deg },
+        { tool-id: 10, icon-path: KiteIcons.callout, label: "Callout", angle: 90deg },
+        { tool-id: 6,  icon-path: KiteIcons.text,    label: "Text",    angle: 126deg },
+        { tool-id: 7,  icon-path: KiteIcons.lasso,   label: "Lasso",   angle: 162deg },
+        { tool-id: 9,  icon-path: KiteIcons.cursor,  label: "Select",  angle: 198deg },
+        { tool-id: 8,  icon-path: KiteIcons.eraser,  label: "Eraser",  angle: 234deg },
     ];
 
-    visible: root.open;
+    visible: root.open || self.rollout-progress > 0.01;
     background: transparent;
 
-    // Click-outside scrim to dismiss the radial menu cleanly
     if (root.open): TouchArea {
         width: 100%;
         height: 100%;
         clicked => { root.dismiss(); }
     }
 
-    if (root.open): Rectangle {
+    Rectangle {
         x: clamp(root.center-x - root.half-size, 12px, max(12px, root.width - root.menu-size - 12px));
         y: clamp(root.center-y - root.half-size, 12px, max(12px, root.height - root.menu-size - 56px));
         width: root.menu-size;
         height: root.menu-size;
         border-radius: root.half-size;
-        background: KiteTheme.elevated-bg;
+        background: KiteTheme.glass-bg;
+        backdrop-blur: KiteTheme.glass-blur;
         border-width: 1px;
         border-color: KiteTheme.hairline-strong;
         opacity: root.rollout-progress;
-        drop-shadow-blur: 18px;
+        drop-shadow-blur: 22px;
         drop-shadow-color: KiteTheme.paper-shadow;
 
-        // Absorb pointer presses inside the circular disc so scrim does not dismiss
-        TouchArea {
-            width: 100%;
-            height: 100%;
+        TouchArea { width: 100%; height: 100%; }
+
+        // Specular inner ring
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: root.half-size - 2px;
+            background: transparent;
+            border-width: 1px;
+            border-color: KiteTheme.specular-top;
         }
 
-        // Crisp 10-sector hairline radial spokes (sector boundaries every 36 deg starting at -72 deg)
+        // Crisp 10-sector radial hairlines
         Path {
             x: 0px;
             y: 0px;
@@ -86,48 +98,33 @@ export component RadialPieMenu inherits Rectangle {
             commands: "M 124 124 L 159.2 15.6 M 124 124 L 216.2 57.0 M 124 124 L 238.0 124.0 M 124 124 L 216.2 191.0 M 124 124 L 159.2 232.4 M 124 124 L 88.8 232.4 M 124 124 L 31.8 191.0 M 124 124 L 10.0 124.0 M 124 124 L 31.8 57.0 M 124 124 L 88.8 15.6";
         }
 
-        // 10 radial tool slices (aligned with kite_ui::stylus::RADIAL_SLICES)
+        // 10 crisp icon-driven radial slices
         for slice in root.slices: Rectangle {
             property <bool> is-selected: root.active-tool == slice.tool-id;
             property <length> hover-boost: slice-touch.has-hover ? 6px : 0px;
             animate hover-boost { duration: 90ms; easing: ease-out; }
 
-            width: slice-touch.has-hover ? 50px : 46px;
-            height: slice-touch.has-hover ? 35px : 32px;
+            width: slice-touch.has-hover ? 40px : 36px;
+            height: slice-touch.has-hover ? 40px : 36px;
             x: root.half-size + (root.ring-radius + self.hover-boost) * cos(slice.angle) - self.width / 2;
             y: root.half-size + (root.ring-radius + self.hover-boost) * sin(slice.angle) - self.height / 2;
-            border-radius: 10px;
+            border-radius: 18px;
             background: is-selected
                 ? KiteTheme.accent-soft
                 : (slice-touch.has-hover ? KiteTheme.hover-bg : transparent);
             border-width: is-selected ? 1px : 0px;
-            border-color: is-selected ? KiteTheme.accent : transparent;
+            border-color: is-selected ? KiteTheme.focus-ring : transparent;
 
-            animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
+            animate background { duration: 110ms; easing: ease-out; }
             animate width { duration: 90ms; easing: ease-out; }
             animate height { duration: 90ms; easing: ease-out; }
 
-            VerticalLayout {
-                alignment: center;
-                spacing: 1px;
-
-                Text {
-                    text: slice.short-code;
-                    color: is-selected ? KiteTheme.accent : KiteTheme.text-primary;
-                    font-family: KiteTheme.font-mono;
-                    font-size: 10px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                }
-
-                Text {
-                    text: slice.label;
-                    color: is-selected ? KiteTheme.accent : KiteTheme.text-secondary;
-                    font-family: KiteTheme.font-sans;
-                    font-size: 9px;
-                    font-weight: is-selected ? 600 : 500;
-                    horizontal-alignment: center;
-                }
+            KiteIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                commands: slice.icon-path;
+                icon-size: 16px;
+                icon-color: is-selected ? KiteTheme.accent : KiteTheme.text-primary;
             }
 
             slice-touch := TouchArea {
@@ -143,19 +140,30 @@ export component RadialPieMenu inherits Rectangle {
             }
         }
 
-        // Inner frosted hub displaying hovered tool readout (or Pan toggle)
+        // Frosted inner hub displaying hovered tool readout (or Pan toggle)
         Rectangle {
-            x: root.half-size - 30px;
-            y: root.half-size - 30px;
-            width: 60px;
-            height: 60px;
-            border-radius: 30px;
+            x: root.half-size - 32px;
+            y: root.half-size - 32px;
+            width: 64px;
+            height: 64px;
+            border-radius: 32px;
             background: hub-touch.has-hover ? KiteTheme.hover-bg : KiteTheme.chrome-bg;
             border-width: 1px;
             border-color: root.active-tool == 0 ? KiteTheme.accent : KiteTheme.hairline-strong;
 
             VerticalLayout {
                 alignment: center;
+                spacing: 2px;
+
+                if (root.hovered-label == ""): HorizontalLayout {
+                    alignment: center;
+                    KiteIcon {
+                        commands: KiteIcons.hand;
+                        icon-size: 15px;
+                        icon-color: root.active-tool == 0 ? KiteTheme.accent : KiteTheme.text-secondary;
+                    }
+                }
+
                 Text {
                     text: root.hovered-label != "" ? root.hovered-label : "Pan";
                     color: (root.active-tool == 0 || root.hovered-label != "") ? KiteTheme.accent : KiteTheme.text-secondary;
@@ -174,8 +182,8 @@ export component RadialPieMenu inherits Rectangle {
         }
     }
 
-    // Contextual right-click / two-finger action strip docked beneath radial disc
-    if (root.open): Rectangle {
+    // Contextual frosted action strip docked cleanly beneath radial wheel
+    Rectangle {
         property <length> strip-w: root.zen-mode ? min(max(224px, root.width - 24px), 328px) : 224px;
         property <length> disc-y: clamp(root.center-y - root.half-size, 12px, max(12px, root.height - root.menu-size - 56px));
 
@@ -183,8 +191,10 @@ export component RadialPieMenu inherits Rectangle {
         y: min(root.height - 40px, self.disc-y + root.menu-size + 8px);
         width: self.strip-w;
         height: 32px;
+        opacity: root.rollout-progress;
         border-radius: KiteTheme.radius-md;
-        background: KiteTheme.elevated-bg;
+        background: KiteTheme.glass-bg;
+        backdrop-blur: KiteTheme.glass-blur;
         border-width: 1px;
         border-color: KiteTheme.hairline-strong;
         drop-shadow-blur: 14px;
@@ -203,9 +213,9 @@ export component RadialPieMenu inherits Rectangle {
                 border-radius: KiteTheme.radius-sm;
                 background: zen-exit-touch.has-hover ? KiteTheme.accent : KiteTheme.accent-soft;
                 border-width: 1px;
-                border-color: KiteTheme.accent;
+                border-color: KiteTheme.focus-ring;
 
-                animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
+                animate background { duration: 110ms; easing: ease-out; }
 
                 Text {
                     text: "Exit Zen (Esc)";

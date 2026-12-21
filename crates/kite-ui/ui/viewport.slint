@@ -94,13 +94,13 @@ export component Viewport inherits Rectangle {
         }
     }
 
-    // Atmospheric v1.00 halftone identity artwork behind welcome state (decoded off-thread)
+    // Atmospheric v1.00 halftone or user-selected custom artwork behind welcome state
     if (!root.has-doc): Image {
         width: 100%;
         height: 100%;
         source: root.welcome-bg-image;
         image-fit: cover;
-        opacity: root.welcome-bg-ready ? (KiteTheme.dark-mode ? 0.22 : 0.18) : 0.0;
+        opacity: root.welcome-bg-ready ? (KiteTheme.dark-mode ? 0.34 : 0.30) : 0.0;
         animate opacity { duration: 180ms; easing: ease-out; }
     }
 
@@ -176,6 +176,7 @@ export component Viewport inherits Rectangle {
                         font-family: KiteTheme.font-sans;
                         font-size: 12px;
                         horizontal-alignment: center;
+                        overflow: elide;
                     }
 
                     HorizontalLayout {
@@ -207,11 +208,12 @@ export component Viewport inherits Rectangle {
                     }
 
                     Text {
-                        text: "Ctrl+O Open  ·  Ctrl+S Save  ·  Ctrl+\\ Split  ·  F1 Shortcuts";
+                        text: "Ctrl+O Open · Ctrl+S Save · Ctrl+\\ Split · F1 Help";
                         color: KiteTheme.text-muted;
                         font-family: KiteTheme.font-mono;
                         font-size: 10px;
                         horizontal-alignment: center;
+                        overflow: elide;
                     }
 
                     if (root.recent-files.length > 0): VerticalLayout {

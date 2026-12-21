@@ -100,25 +100,27 @@ pub fn install_startup_render_notifier(window: &MainWindow, timer: StartupTimer)
 }
 
 thread_local! {
-    /// Last-seen `PrefetchKey` for passive deduplication inside `compositor.rs`
-    /// (prevents identical idle frames from re-entering the `PDFium` worker storm).
-    static LAST_COMPOSITOR_PREFETCH: Cell<Option<PrefetchKey>> = const { Cell::new(None) };
+    /// Two-slot recent `PrefetchKey` ring for passive deduplication inside `compositor.rs`
+    /// so Split View panes with independent `(doc_id, page, zoom, preset)` never thrash each
+    /// other's dedup entry (prevents `sync_ui -> prefetch_window_async -> notify_damage` storms).
+    static LAST_COMPOSITOR_PREFETCH: Cell<[Option<PrefetchKey>; 2]> = const { Cell::new([None, None]) };
 }
 
-/// Returns `true` only when `key` differs from the last compositor prefetch key.
+/// Returns `true` only when `key` is absent from the 2-slot compositor prefetch cache.
 pub fn should_dispatch_compositor_prefetch(key: PrefetchKey) -> bool {
     LAST_COMPOSITOR_PREFETCH.with(|cell| {
-        if cell.get() == Some(key) {
+        let slots = cell.get();
+        if slots[0] == Some(key) || slots[1] == Some(key) {
             return false;
         }
-        cell.set(Some(key));
+        cell.set([Some(key), slots[0]]);
         true
     })
 }
 
 /// Clears compositor prefetch deduplication state (call on tab switch, Split toggle, or close).
 pub fn reset_compositor_prefetch_dedup() {
-    LAST_COMPOSITOR_PREFETCH.with(|cell| cell.set(None));
+    LAST_COMPOSITOR_PREFETCH.with(|cell| cell.set([None, None]));
 }
 
 #[cfg(test)]
@@ -161,5 +163,31 @@ mod tests {
             assert!(map.contains_key(&kept_id));
         }
         assert!(!map.contains_key(&1));
+    }
+
+    #[test]
+    fn compositor_prefetch_dedup_keeps_two_split_pane_keys() {
+        reset_compositor_prefetch_dedup();
+        let pane_a = PrefetchKey {
+            doc_id: 1,
+            min_page: 0,
+            max_page: 1,
+            zoom_pct: 100,
+            preset: RenderPreset::TypedAcademic,
+        };
+        let pane_b = PrefetchKey {
+            doc_id: 2,
+            min_page: 4,
+            max_page: 5,
+            zoom_pct: 125,
+            preset: RenderPreset::ScannedNotes,
+        };
+
+        assert!(should_dispatch_compositor_prefetch(pane_a));
+        assert!(should_dispatch_compositor_prefetch(pane_b));
+        assert!(!should_dispatch_compositor_prefetch(pane_a));
+        assert!(!should_dispatch_compositor_prefetch(pane_b));
+        reset_compositor_prefetch_dedup();
+        assert!(should_dispatch_compositor_prefetch(pane_a));
     }
 }

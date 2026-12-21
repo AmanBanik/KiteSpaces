@@ -1,0 +1,59 @@
+import { KiteTheme } from "theme.slint";
+
+// Crisp 16px Lucide-style monochrome vector icons (zero external assets, zero missing font glyphs,
+// razor-sharp at 100%/125%/150%/200% DPI).
+export component KiteIcon inherits Path {
+    in property <color> icon-color: KiteTheme.text-primary;
+    in property <length> icon-size: 16px;
+    in property <length> stroke-w: 1.75px;
+
+    width: root.icon-size;
+    height: root.icon-size;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fit: ImageFit.contain;
+    fill: transparent;
+    stroke: root.icon-color;
+    stroke-width: root.stroke-w;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+export global KiteIcons {
+    // Top bar chrome
+    out property <string> sidebar: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M9 3v18";
+    out property <string> split: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M12 3v18";
+    out property <string> sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v2 M12 20v2 M4.93 4.93l1.41 1.41 M17.66 17.66l1.41 1.41 M2 12h2 M20 12h2 M6.34 17.66l-1.41 1.41 M19.07 4.93l-1.41 1.41";
+    out property <string> monitor: "M3 4h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M8 21h8 M12 17v4";
+    out property <string> moon: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z";
+    out property <string> zoom: "M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M21 21l-4.35-4.35";
+    out property <string> eye: "M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z";
+    out property <string> annotate: "M12 19l7-7 3 3-7 7-3-3z M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z M2 2l7.586 7.586";
+    out property <string> wrench: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z";
+    out property <string> chevron-down: "M6 9l6 6 6-6";
+    out property <string> plus: "M12 5v14 M5 12h14";
+    out property <string> close: "M18 6L6 18 M6 6l12 12";
+    out property <string> check: "M20 6L9 17l-5-5";
+
+    // Annotate dock & Radial wheel
+    out property <string> hand: "M18 11V6a2 2 0 0 0-4 0v4 M14 10V4a2 2 0 0 0-4 0v6 M10 10.5V6a2 2 0 0 0-4 0v8l-1.5-1.5a2 2 0 0 0-2.8 2.8L6 20a4 4 0 0 0 3 1.3h5a6 6 0 0 0 6-6V9a2 2 0 0 0-4 0v2";
+    out property <string> cursor: "M4 4l7 16 2.5-6.5L20 11 4 4z M13.5 13.5L19 19";
+    out property <string> pencil: "M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z";
+    out property <string> shapes: "M3 14h8v7H3z M15.5 3L21 12H10L15.5 3z";
+    out property <string> text: "M4 7V4h16v3 M9 20h6 M12 4v16";
+    out property <string> eraser: "M20 20H7L3 16a2 2 0 0 1 0-2.8L13.2 3a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L11.8 20 M6.5 12.5l5 5";
+    out property <string> style: "M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z";
+    out property <string> sparkles: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z";
+    out property <string> pin: "M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1v3.76z";
+    out property <string> undo: "M9 14L4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11";
+    out property <string> redo: "M15 14l5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13";
+    out property <string> save: "M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z M17 21v-8H7v8 M7 3v5h8";
+    out property <string> arrow: "M5 12h14 M13 6l6 6-6 6";
+    out property <string> box: "M4 4h16v16H4z";
+    out property <string> diamond: "M12 3l9 9-9 9-9-9 9-9z";
+    out property <string> ellipse: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z";
+    out property <string> callout: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z";
+    out property <string> lasso: "M7 22a5 5 0 0 1-2-4 M7 16.9A10 7 0 1 1 19 10a10 7 0 0 1-7.4 6.8";
+}

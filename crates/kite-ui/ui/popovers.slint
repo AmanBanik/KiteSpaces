@@ -10,16 +10,21 @@ export struct KiteMenuItem {
     separator-before: bool,
 }
 
-// Reusable animated frosted-glass popover card (120ms unfold + click-outside scrim).
+// Reusable animated frosted-glass popover card:
+// - Explicit non-circular `height: self.card-h` (fixes P0 100%-window-height stretch bug!)
+// - Exact `(anchor-x, anchor-y, anchor-w, align-right)` anchoring (fixes detached Pin/OCR ▾!)
+// - Remains mounted while fading out so 120ms ease-out transitions play smoothly on open & close.
 export component KitePopover inherits Rectangle {
     in property <bool> open: false;
     in property <length> anchor-x: 0px;
     in property <length> anchor-y: 0px;
+    in property <length> anchor-w: 0px;
     in property <length> card-width: 220px;
     in property <bool> anchor-above: false;
+    in property <bool> align-right: false;
     callback dismiss();
 
-    visible: root.open;
+    visible: root.open || card.opacity > 0.01;
     background: transparent;
 
     if (root.open): TouchArea {
@@ -29,35 +34,60 @@ export component KitePopover inherits Rectangle {
     }
 
     card := Rectangle {
-        property <length> clamped-x: clamp(root.anchor-x, 8px, max(8px, root.width - root.card-width - 8px));
+        property <length> raw-x: root.align-right
+            ? (root.anchor-x + root.anchor-w - root.card-width)
+            : root.anchor-x;
+        property <length> clamped-x: clamp(self.raw-x, 8px, max(8px, root.width - root.card-width - 8px));
+        property <length> card-h: min(max(36px, body.preferred-height + 12px), max(36px, root.height - 64px));
         property <length> target-y: root.anchor-above
-            ? max(8px, root.anchor-y - self.height - 6px)
-            : clamp(root.anchor-y, 8px, max(8px, root.height - self.height - 8px));
+            ? max(8px, root.anchor-y - self.card-h - 6px)
+            : clamp(root.anchor-y, 8px, max(8px, root.height - self.card-h - 8px));
 
         x: self.clamped-x;
         y: root.open ? self.target-y : (root.anchor-above ? self.target-y + 6px : self.target-y - 6px);
         width: root.card-width;
+        height: self.card-h;
         opacity: root.open ? 1.0 : 0.0;
+        clip: true;
         border-radius: KiteTheme.radius-md;
-        background: KiteTheme.elevated-bg;
+        background: KiteTheme.glass-bg;
+        backdrop-blur: KiteTheme.glass-blur;
         border-width: 1px;
         border-color: KiteTheme.hairline-strong;
-        drop-shadow-blur: 18px;
+        drop-shadow-blur: 20px;
         drop-shadow-color: KiteTheme.paper-shadow;
 
         animate opacity { duration: 120ms; easing: ease-out; }
-        animate y { duration: 120ms; easing: ease-out; }
+        animate y { duration: 120ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
-        // Absorb inner clicks so scrim does not dismiss on inner interaction
+        // Specular 1px top inner glass highlight
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: 1px;
+            background: KiteTheme.specular-top;
+        }
+
+        // Absorb inner clicks so backdrop scrim never dismisses during menu interaction
         TouchArea {
             width: 100%;
             height: 100%;
         }
 
-        VerticalLayout {
-            padding: 6px;
-            spacing: 2px;
-            @children
+        Flickable {
+            width: 100%;
+            height: 100%;
+            interactive: body.preferred-height + 12px > parent.height;
+            content-height: body.preferred-height + 12px;
+
+            body := VerticalLayout {
+                x: 6px;
+                y: 6px;
+                width: root.card-width - 12px;
+                spacing: 2px;
+                @children
+            }
         }
     }
 }
@@ -67,23 +97,27 @@ export component KiteDropdown inherits Rectangle {
     in property <bool> open: false;
     in property <length> anchor-x: 0px;
     in property <length> anchor-y: 0px;
+    in property <length> anchor-w: 0px;
     in property <length> menu-width: 210px;
     in property <bool> anchor-above: false;
+    in property <bool> align-right: false;
     in property <[KiteMenuItem]> items;
     callback item-selected(int);
     callback dismiss();
 
-    visible: root.open;
+    visible: root.open || pop.visible;
     background: transparent;
 
-    if (root.open): KitePopover {
+    pop := KitePopover {
         width: 100%;
         height: 100%;
         open: root.open;
         anchor-x: root.anchor-x;
         anchor-y: root.anchor-y;
+        anchor-w: root.anchor-w;
         card-width: root.menu-width;
         anchor-above: root.anchor-above;
+        align-right: root.align-right;
         dismiss => { root.dismiss(); }
 
         for item in root.items: VerticalLayout {
@@ -116,6 +150,7 @@ export component KiteDropdown inherits Rectangle {
 
                     Text {
                         horizontal-stretch: 1;
+                        min-width: 0px;
                         text: item.label;
                         color: item.active ? KiteTheme.accent : KiteTheme.text-primary;
                         font-family: KiteTheme.font-sans;

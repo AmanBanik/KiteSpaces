@@ -227,12 +227,19 @@ export component PinSnippetOverlay inherits Rectangle {
             border-radius: 3px;
             background: resize-touch.has-hover || resize-touch.pressed ? KiteTheme.accent-soft : transparent;
 
-            Text {
-                text: "◢";
-                color: KiteTheme.text-muted;
-                font-size: 9px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            Path {
+                x: 2px;
+                y: 2px;
+                width: 10px;
+                height: 10px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                fill: transparent;
+                stroke: KiteTheme.text-muted;
+                stroke-width: 1.25px;
+                commands: "M 9 2 L 2 9 M 9 6 L 6 9";
             }
 
             resize-touch := TouchArea {

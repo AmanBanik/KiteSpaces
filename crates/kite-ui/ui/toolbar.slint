@@ -1,42 +1,84 @@
 import { KiteTheme } from "theme.slint";
+import { KiteIcon, KiteIcons } from "icons.slint";
 
-component DockPill inherits Rectangle {
-    in property <string> label;
+component DockIconPill inherits Rectangle {
+    in property <string> icon-path: "";
+    in property <string> label: "";
+    in property <bool> show-caret: false;
+    in property <bool> show-dot: false;
+    in property <color> dot-color: KiteTheme.accent;
     in property <string> tooltip: "";
     in-out property <string> hover-tip: "";
+    in-out property <length> hover-tip-x: 0px;
+    in-out property <bool> hover-tip-top: true;
     in property <bool> active: false;
-    in property <bool> mono: false;
     in property <bool> enabled: true;
     in property <bool> primary: false;
-    in property <length> min-w: 32px;
-    callback clicked(length);
+    in property <length> min-w: 28px;
+    callback clicked(length, length, length);
 
     height: 28px;
     min-width: root.min-w;
+    horizontal-stretch: 0;
     border-radius: KiteTheme.radius-sm;
     background: root.primary
         ? (touch.has-hover ? KiteTheme.accent-hover : KiteTheme.accent)
         : (root.active ? KiteTheme.accent-soft : (touch.has-hover && root.enabled ? KiteTheme.hover-bg : transparent));
     border-width: root.active && !root.primary ? 1px : 0px;
-    border-color: root.active ? KiteTheme.accent : transparent;
-    opacity: root.enabled ? 1.0 : 0.40;
+    border-color: root.active ? KiteTheme.focus-ring : transparent;
+    opacity: root.enabled ? 1.0 : 0.36;
 
-    animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
+    animate background { duration: 120ms; easing: ease-out; }
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: root.label != "" ? 8px : 5px;
+        padding-right: root.label != "" ? 8px : 5px;
+        spacing: 4px;
         alignment: center;
 
-        Text {
+        if (root.icon-path != ""): VerticalLayout {
+            alignment: center;
+            KiteIcon {
+                commands: root.icon-path;
+                icon-size: 15px;
+                icon-color: root.primary
+                    ? KiteTheme.accent-fg
+                    : (root.active ? KiteTheme.accent : KiteTheme.text-primary);
+            }
+        }
+
+        if (root.show-dot): VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: root.dot-color;
+                border-width: 1px;
+                border-color: KiteTheme.hairline-strong;
+            }
+        }
+
+        if (root.label != ""): Text {
             text: root.label;
             color: root.primary
                 ? KiteTheme.accent-fg
                 : (root.active ? KiteTheme.accent : KiteTheme.text-primary);
-            font-family: root.mono ? KiteTheme.font-mono : KiteTheme.font-sans;
+            font-family: KiteTheme.font-sans;
             font-size: 11px;
             font-weight: (root.active || root.primary) ? 600 : 500;
             vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if (root.show-caret): VerticalLayout {
+            alignment: center;
+            KiteIcon {
+                commands: KiteIcons.chevron-down;
+                icon-size: 9px;
+                stroke-w: 2.2px;
+                icon-color: root.active ? KiteTheme.accent : KiteTheme.text-muted;
+            }
         }
     }
 
@@ -44,6 +86,8 @@ component DockPill inherits Rectangle {
         mouse-cursor: root.enabled ? pointer : default;
         changed has-hover => {
             if (self.has-hover && root.tooltip != "") {
+                root.hover-tip-x = root.absolute-position.x + root.width / 2;
+                root.hover-tip-top = false;
                 root.hover-tip = root.tooltip;
             } else if (!self.has-hover && root.hover-tip == root.tooltip) {
                 root.hover-tip = "";
@@ -51,7 +95,11 @@ component DockPill inherits Rectangle {
         }
         clicked => {
             if (root.enabled) {
-                root.clicked(root.absolute-position.x);
+                root.clicked(
+                    root.absolute-position.x,
+                    root.absolute-position.y,
+                    root.width
+                );
             }
         }
     }
@@ -59,15 +107,16 @@ component DockPill inherits Rectangle {
 
 component DockDivider inherits VerticalLayout {
     alignment: center;
+    horizontal-stretch: 0;
     Rectangle {
         width: 1px;
         height: 18px;
-        background: KiteTheme.hairline-strong;
+        background: KiteTheme.hairline;
     }
 }
 
-// Collapsible single-row Annotate Dock (<= 11 primary controls, macOS progressive disclosure).
-// Replaces the 2-row 43-button wall; secondary options live in animated KitePopovers.
+// Icon-first frosted-glass collapsible Annotate Dock (~456px total — fits comfortably in
+// 640px half-screen windows with zero clipping and crisp vector Undo/Redo/caret icons!).
 export component FloatingToolbar inherits Rectangle {
     in property <bool> visible-bar: false;
     in property <length> max-bar-width: 1200px;
@@ -100,8 +149,10 @@ export component FloatingToolbar inherits Rectangle {
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
     in-out property <string> hover-tip: "";
+    in-out property <length> hover-tip-x: 0px;
+    in-out property <bool> hover-tip-top: true;
 
-    callback open-dock-menu(int, length);
+    callback open-dock-menu(int, length, length, length);
     callback prev-page();
     callback next-page();
     callback jump-to-page(int);
@@ -141,11 +192,18 @@ export component FloatingToolbar inherits Rectangle {
 
     property <bool> is-shape-tool: root.active-tool == 2 || root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 5 || root.active-tool == 11;
     property <bool> is-text-tool: root.active-tool == 6 || root.active-tool == 10;
+    property <color> active-stroke-color:
+        root.stroke-color-idx == 1 ? #dc2626 :
+        root.stroke-color-idx == 2 ? #2563eb :
+        root.stroke-color-idx == 3 ? #16a34a :
+        root.stroke-color-idx == 4 ? #d97706 :
+        root.stroke-color-idx == 5 ? #9333ea : #111827;
 
-    width: min(root.max-bar-width, dock-row.preferred-width + 16px);
-    height: 42px;
+    width: min(root.max-bar-width, dock-row.preferred-width + 12px);
+    height: 40px;
     border-radius: 12px;
-    background: KiteTheme.elevated-bg;
+    background: KiteTheme.glass-bg;
+    backdrop-blur: KiteTheme.glass-blur;
     border-width: 1px;
     border-color: KiteTheme.hairline-strong;
     drop-shadow-blur: 18px;
@@ -156,169 +214,208 @@ export component FloatingToolbar inherits Rectangle {
     animate opacity { duration: 150ms; easing: ease-out; }
     clip: true;
 
+    // Specular 1px top inner highlight
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: 1px;
+        background: KiteTheme.specular-top;
+    }
+
     dock-scroll := Flickable {
         width: 100%;
         height: 100%;
-        interactive: dock-row.preferred-width > parent.width;
-        content-width: dock-row.preferred-width + 16px;
+        interactive: dock-row.preferred-width + 12px > parent.width;
+        content-width: max(parent.width, dock-row.preferred-width + 12px);
 
         dock-row := HorizontalLayout {
-            x: 8px;
+            x: 6px;
             height: 100%;
-            spacing: 3px;
+            spacing: root.max-bar-width < 460px ? 1px : 3px;
             alignment: center;
 
             // 1. Pan
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Pan";
-                    tooltip: "Pan / Browse (Hold Space anytime)";
+                DockIconPill {
+                    icon-path: KiteIcons.hand;
+                    tooltip: "Pan / Browse (Hold Space)";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     active: root.active-tool == 0;
-                    clicked(_) => { root.select-tool(0); }
+                    clicked(_, _, _) => { root.select-tool(0); }
                 }
             }
 
             // 2. Select
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Select";
+                DockIconPill {
+                    icon-path: KiteIcons.cursor;
                     tooltip: "Select Text & Sketch Elements";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     active: root.active-tool == 9;
-                    clicked(_) => { root.select-tool(9); }
+                    clicked(_, _, _) => { root.select-tool(9); }
                 }
             }
 
             // 3. Ink
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Ink";
+                DockIconPill {
+                    icon-path: KiteIcons.pencil;
                     tooltip: "Freehand Ink Pen";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     active: root.active-tool == 1;
-                    clicked(_) => { root.select-tool(1); }
+                    clicked(_, _, _) => { root.select-tool(1); }
                 }
             }
 
-            // 4. Shapes ▾ (Arrow, Line, Box, Diamond, Ellipse)
+            // 4. Shapes ▾
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Shapes ▾";
-                    tooltip: "Hand-Drawn Shapes (Arrow, Line, Box, Diamond, Oval)";
+                DockIconPill {
+                    icon-path: KiteIcons.shapes;
+                    show-caret: true;
+                    tooltip: "Shapes (Arrow, Line, Box, Diamond, Oval)";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     active: root.is-shape-tool || root.active-menu == 3;
-                    min-w: 66px;
-                    clicked(ax) => { root.open-dock-menu(3, ax); }
+                    min-w: 38px;
+                    clicked(ax, ay, aw) => { root.open-dock-menu(3, ax, ay, aw); }
                 }
             }
 
-            // 5. Text / Callout ▾ (includes Font Family & Size selector)
+            // 5. Text / Callout ▾
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Text ▾";
+                DockIconPill {
+                    icon-path: KiteIcons.text;
+                    show-caret: true;
                     tooltip: "Text, Callout, Font & Size";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     active: root.is-text-tool || root.active-menu == 4;
-                    min-w: 54px;
-                    clicked(ax) => { root.open-dock-menu(4, ax); }
+                    min-w: 38px;
+                    clicked(ax, ay, aw) => { root.open-dock-menu(4, ax, ay, aw); }
                 }
             }
 
             // 6. Erase
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Erase";
+                DockIconPill {
+                    icon-path: KiteIcons.eraser;
                     tooltip: "Erase Sketch Stroke";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     active: root.active-tool == 8;
-                    clicked(_) => { root.select-tool(8); }
+                    clicked(_, _, _) => { root.select-tool(8); }
                 }
             }
 
             DockDivider {}
 
-            // 7. Style ▾ (Stroke color, Fill, Dash/Dot, Width, Opacity, Reroll Seed)
+            // 7. Style ▾ (with live stroke-color indicator dot!)
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Style ▾";
-                    tooltip: "Stroke Color, Fill, Width, Opacity & Roughness Seed";
+                DockIconPill {
+                    icon-path: KiteIcons.style;
+                    show-dot: true;
+                    dot-color: root.active-stroke-color;
+                    show-caret: true;
+                    tooltip: "Stroke, Fill, Width, Opacity & Seed";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     active: root.active-menu == 5;
-                    min-w: 58px;
-                    clicked(ax) => { root.open-dock-menu(5, ax); }
+                    min-w: 44px;
+                    clicked(ax, ay, aw) => { root.open-dock-menu(5, ax, ay, aw); }
                 }
             }
 
-            // 8. Snappy ▾ (Convert Selected, S-Box Lasso, Auto-Suggest Off by default)
+            // 8. Snappy ▾
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Snappy ▾";
-                    tooltip: "Snappy Math Convert (Ctrl+M), S-Box & Auto-Suggest";
+                DockIconPill {
+                    icon-path: KiteIcons.sparkles;
+                    show-caret: true;
+                    tooltip: "Snappy Math (Ctrl+M), S-Box & Auto";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     active: root.beautify-lasso-active || root.auto-beautify || root.active-menu == 6;
-                    min-w: 68px;
-                    clicked(ax) => { root.open-dock-menu(6, ax); }
+                    min-w: 38px;
+                    clicked(ax, ay, aw) => { root.open-dock-menu(6, ax, ay, aw); }
                 }
             }
 
             // 9. Pin / OCR ▾
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Pin/OCR ▾";
-                    tooltip: "Pin Snippet Lasso & Selection OCR (Ctrl+Shift+O)";
+                DockIconPill {
+                    icon-path: KiteIcons.pin;
+                    show-caret: true;
+                    tooltip: "Pin Snippet & Selection OCR (Ctrl+Shift+O)";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     active: root.lasso-active || root.ocr-lasso-active || root.active-menu == 7;
-                    min-w: 72px;
-                    clicked(ax) => { root.open-dock-menu(7, ax); }
+                    min-w: 38px;
+                    clicked(ax, ay, aw) => { root.open-dock-menu(7, ax, ay, aw); }
                 }
             }
 
             DockDivider {}
 
-            // 10. Undo / Redo
+            // 10. Undo / Redo (crisp vector SVG icons — zero missing glyphs!)
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "↺";
+                DockIconPill {
+                    icon-path: KiteIcons.undo;
                     tooltip: "Undo (Ctrl+Z)";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     enabled: root.can-undo;
-                    min-w: 28px;
-                    clicked(_) => { root.undo(); }
+                    clicked(_, _, _) => { root.undo(); }
                 }
             }
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "↻";
+                DockIconPill {
+                    icon-path: KiteIcons.redo;
                     tooltip: "Redo (Ctrl+Y)";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     enabled: root.can-redo;
-                    min-w: 28px;
-                    clicked(_) => { root.redo(); }
+                    clicked(_, _, _) => { root.redo(); }
                 }
             }
 
             // 11. Save
             VerticalLayout {
                 alignment: center;
-                DockPill {
-                    label: "Save";
+                DockIconPill {
+                    icon-path: KiteIcons.save;
+                    label: root.max-bar-width >= 520px ? "Save" : "";
                     tooltip: "Save Annotated PDF (Ctrl+S)";
                     hover-tip <=> root.hover-tip;
+                    hover-tip-x <=> root.hover-tip-x;
+                    hover-tip-top <=> root.hover-tip-top;
                     primary: true;
-                    min-w: 48px;
-                    clicked(_) => { root.save-pdf(); }
+                    min-w: root.max-bar-width >= 520px ? 60px : 30px;
+                    clicked(_, _, _) => { root.save-pdf(); }
                 }
             }
         }

@@ -1,4 +1,5 @@
 import { KiteTheme } from "theme.slint";
+import { KiteIcon, KiteIcons } from "icons.slint";
 
 component PrintActionButton inherits Rectangle {
     in property <string> label;
@@ -108,14 +109,13 @@ component PrintCheckPill inherits Rectangle {
                 border-width: 1px;
                 border-color: root.checked ? KiteTheme.accent : KiteTheme.hairline-strong;
 
-                if (root.checked): Text {
-                    text: "✓";
-                    color: KiteTheme.accent-fg;
-                    font-family: KiteTheme.font-sans;
-                    font-size: 10px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                if (root.checked): KiteIcon {
+                    x: 2px;
+                    y: 2px;
+                    commands: KiteIcons.check;
+                    icon-size: 10px;
+                    stroke-w: 2.6px;
+                    icon-color: KiteTheme.accent-fg;
                 }
             }
         }

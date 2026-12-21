@@ -104,7 +104,7 @@ pub fn clamp_annotation_font_size(pt: f32) -> f32 {
 }
 
 /// Validates and decodes a custom Welcome background image with strict `image::Limits`
-/// (`<= 32 MiB` file size, `<= 8192 px` edge, `<= 64 MiB` decoder allocation).
+/// (`<= 32 MiB` file size, `<= 8192 px` edge, `<= 128 MiB` decoder allocation).
 ///
 /// # Errors
 /// Returns [`AppearanceError`] on oversized, missing, unreadable, or corrupt image files.

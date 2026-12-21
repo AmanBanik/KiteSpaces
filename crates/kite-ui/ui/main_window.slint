@@ -63,6 +63,8 @@ export component MainWindow inherits Window {
     in property <bool> can-go-forward: false;
     in property <string> clipboard-text: "";
     in-out property <string> hover-tip: "";
+    in-out property <length> hover-tip-x: 0px;
+    in-out property <bool> hover-tip-top: true;
 
     in property <bool> zen-mode: false;
     in property <bool> zen-entry-pill-visible: false;
@@ -71,6 +73,8 @@ export component MainWindow inherits Window {
     property <int> prev-tool-before-space: 0;
     in-out property <int> active-menu: -1;
     in-out property <length> menu-anchor-x: 0px;
+    in-out property <length> menu-anchor-y: 48px;
+    in-out property <length> menu-anchor-w: 0px;
     in property <bool> split-active: false;
     in property <int> split-orientation: 0;
     in-out property <float> split-ratio: 0.5;
@@ -680,6 +684,8 @@ export component MainWindow inherits Window {
                 theme-mode: root.theme-mode;
                 accent-idx: root.accent-idx;
                 hover-tip <=> root.hover-tip;
+                hover-tip-x <=> root.hover-tip-x;
+                hover-tip-top <=> root.hover-tip-top;
 
                 select-tab(id) => { root.select-tab(id); }
                 close-tab(id) => { root.close-tab(id); }
@@ -692,11 +698,13 @@ export component MainWindow inherits Window {
                     root.active-menu = -1;
                 }
                 jump-to-page(pg) => { root.jump-to-page(pg); }
-                open-top-menu(id, ax) => {
+                open-top-menu(id, ax, ay, aw) => {
                     if (root.active-menu == id) {
                         root.active-menu = -1;
                     } else {
                         root.menu-anchor-x = ax;
+                        root.menu-anchor-y = ay;
+                        root.menu-anchor-w = aw;
                         root.active-menu = id;
                     }
                 }
@@ -931,18 +939,27 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // Non-clipping hover tooltip pill above floating toolbar
-                    if (root.hover-tip != ""): Rectangle {
-                        x: (parent.width - self.width) / 2;
-                        y: root.zen-mode ? 16px : max(12px, parent.height - toolbar-float.height - self.height - 22px);
-                        width: min(parent.width - 48px, tip-txt.preferred-width + 20px);
+                    // Anchored non-colliding hover tooltip pill (hidden when menus/radial open)
+                    if (root.hover-tip != "" && root.active-menu < 0 && !root.radial-open): Rectangle {
+                        x: clamp(root.hover-tip-x - self.width / 2, 12px, max(12px, parent.width - self.width - 12px));
+                        y: root.hover-tip-top
+                            ? 8px
+                            : max(12px, parent.height - (root.annotate-open ? 62px : 16px) - (root.ocr-result-text != "" ? 50px : 0px) - self.height);
+                        width: min(min(parent.width - 24px, 340px), tip-txt.preferred-width + 20px);
                         height: 24px;
                         border-radius: KiteTheme.radius-sm;
-                        background: KiteTheme.elevated-bg;
+                        background: KiteTheme.glass-bg;
+                        backdrop-blur: KiteTheme.glass-blur;
                         border-width: 1px;
                         border-color: KiteTheme.hairline-strong;
+                        drop-shadow-blur: 10px;
+                        drop-shadow-color: KiteTheme.paper-shadow;
 
                         tip-txt := Text {
+                            x: 10px;
+                            y: 0px;
+                            width: parent.width - 20px;
+                            height: parent.height;
                             text: root.hover-tip;
                             color: KiteTheme.text-secondary;
                             font-family: KiteTheme.font-sans;
@@ -950,19 +967,23 @@ export component MainWindow inherits Window {
                             font-weight: 500;
                             horizontal-alignment: center;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
 
-                    // On-demand Selection OCR result strip (copies cleanly with zero background spin)
+                    // Frosted on-demand Selection OCR result strip (clears Annotate dock cleanly)
                     if (root.ocr-result-text != ""): Rectangle {
                         x: (parent.width - self.width) / 2;
-                        y: parent.height - toolbar-float.height - self.height - 24px;
-                        width: min(parent.width - 48px, 540px);
-                        height: 44px;
+                        y: parent.height - (root.annotate-open ? 62px : 16px) - self.height;
+                        width: min(parent.width - 32px, 540px);
+                        height: 42px;
                         border-radius: KiteTheme.radius-md;
-                        background: KiteTheme.elevated-bg;
+                        background: KiteTheme.glass-bg;
+                        backdrop-blur: KiteTheme.glass-blur;
                         border-width: 1px;
-                        border-color: KiteTheme.accent;
+                        border-color: KiteTheme.focus-ring;
+                        drop-shadow-blur: 16px;
+                        drop-shadow-color: KiteTheme.paper-shadow;
 
                         HorizontalLayout {
                             padding-left: 12px;
@@ -994,6 +1015,7 @@ export component MainWindow inherits Window {
                                 color: KiteTheme.text-secondary;
                                 font-family: KiteTheme.font-mono;
                                 font-size: 10px;
+                                overflow: elide;
                                 vertical-alignment: center;
                             }
 
@@ -1050,11 +1072,15 @@ export component MainWindow inherits Window {
                         max-bar-width: max(260px, parent.width - 24px);
                         visible-bar: !root.zen-mode && root.page-count > 0 && root.annotate-open;
                         active-menu: root.active-menu;
-                        open-dock-menu(id, ax) => {
+                        hover-tip-x <=> root.hover-tip-x;
+                        hover-tip-top <=> root.hover-tip-top;
+                        open-dock-menu(id, ax, ay, aw) => {
                             if (root.active-menu == id) {
                                 root.active-menu = -1;
                             } else {
                                 root.menu-anchor-x = ax;
+                                root.menu-anchor-y = ay;
+                                root.menu-anchor-w = aw;
                                 root.active-menu = id;
                             }
                         }
@@ -1195,6 +1221,8 @@ export component MainWindow inherits Window {
             theme-mode: root.theme-mode;
             accent-idx: root.accent-idx;
             dev-ui-font <=> root.dev-ui-font;
+            preview-bg-image: root.welcome-bg-image;
+            preview-bg-ready: root.welcome-bg-ready;
             status-message: root.setup-status-message;
 
             set-theme-mode(m) => { root.set-theme-mode(m); }
@@ -1239,14 +1267,24 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Animated frosted-glass top-bar & dock dropdown menus (OBS-120)
+    // Constrained frosted ToastPill layered BELOW dropdowns & offset clear of Split View close button
+    ToastPill {
+        x: root.width - self.width - 16px;
+        y: root.zen-mode ? 16px : (root.split-active ? 80px : 52px);
+        visible-toast: root.status-banner != "";
+        message: root.status-banner;
+        dismiss => { root.dismiss-status-banner(); }
+    }
+
+    // Animated frosted-glass top-bar & dock dropdown menus (exact trigger anchoring, compact height!)
     // 0 = Zoom ▾
     KiteDropdown {
         width: 100%;
         height: 100%;
         open: root.active-menu == 0;
         anchor-x: root.menu-anchor-x;
-        anchor-y: 48px;
+        anchor-y: root.menu-anchor-y + 4px;
+        anchor-w: root.menu-anchor-w;
         menu-width: 196px;
         items: [
             { id: 0, label: "Zoom In",   shortcut: "Ctrl++", active: false, enabled: true, separator-before: false },
@@ -1271,7 +1309,9 @@ export component MainWindow inherits Window {
         height: 100%;
         open: root.active-menu == 1;
         anchor-x: root.menu-anchor-x;
-        anchor-y: 48px;
+        anchor-y: root.menu-anchor-y + 4px;
+        anchor-w: root.menu-anchor-w;
+        align-right: true;
         menu-width: 224px;
         items: [
             { id: 0, label: "Continuous Scroll", shortcut: "", active: root.reading-mode == 0, enabled: true, separator-before: false },
@@ -1298,13 +1338,15 @@ export component MainWindow inherits Window {
         dismiss => { root.active-menu = -1; }
     }
 
-    // 2 = Tools ▾ (ALWAYS accessible even on Welcome screen!)
+    // 2 = Tools ▾ (ALWAYS accessible even on Welcome screen, right-aligned!)
     KiteDropdown {
         width: 100%;
         height: 100%;
         open: root.active-menu == 2;
         anchor-x: root.menu-anchor-x;
-        anchor-y: 48px;
+        anchor-y: root.menu-anchor-y + 4px;
+        anchor-w: root.menu-anchor-w;
+        align-right: true;
         menu-width: 236px;
         items: [
             { id: 0, label: "Document Toolkit...",      shortcut: "Ctrl+Shift+T", active: false, enabled: true, separator-before: false },
@@ -1329,13 +1371,14 @@ export component MainWindow inherits Window {
         dismiss => { root.active-menu = -1; }
     }
 
-    // 3 = Shapes ▾ (above Annotate Dock)
+    // 3 = Shapes ▾ (bottom-up anchored directly above dock trigger)
     KiteDropdown {
         width: 100%;
         height: 100%;
         open: root.active-menu == 3;
         anchor-x: root.menu-anchor-x;
-        anchor-y: root.height - 62px;
+        anchor-y: root.menu-anchor-y;
+        anchor-w: root.menu-anchor-w;
         anchor-above: true;
         menu-width: 176px;
         items: [
@@ -1349,13 +1392,14 @@ export component MainWindow inherits Window {
         dismiss => { root.active-menu = -1; }
     }
 
-    // 4 = Text / Callout ▾ popover (OBS-126: Multi-Font + explicit font-size stepper!)
+    // 4 = Text / Callout ▾ popover (bottom-up anchored directly above dock trigger)
     KitePopover {
         width: 100%;
         height: 100%;
         open: root.active-menu == 4;
         anchor-x: root.menu-anchor-x;
-        anchor-y: root.height - 62px;
+        anchor-y: root.menu-anchor-y;
+        anchor-w: root.menu-anchor-w;
         anchor-above: true;
         card-width: 232px;
         dismiss => { root.active-menu = -1; }
@@ -1467,7 +1511,8 @@ export component MainWindow inherits Window {
         height: 100%;
         open: root.active-menu == 5;
         anchor-x: root.menu-anchor-x;
-        anchor-y: root.height - 62px;
+        anchor-y: root.menu-anchor-y;
+        anchor-w: root.menu-anchor-w;
         anchor-above: true;
         card-width: 244px;
         dismiss => { root.active-menu = -1; }
@@ -1529,19 +1574,22 @@ export component MainWindow inherits Window {
                 font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+                overflow: elide;
             }
             TouchArea { mouse-cursor: pointer; clicked => { root.reroll-seed(); } }
         }
     }
 
-    // 6 = Snappy ▾
+    // 6 = Snappy ▾ (bottom-up anchored directly above dock trigger)
     KiteDropdown {
         width: 100%;
         height: 100%;
         open: root.active-menu == 6;
         anchor-x: root.menu-anchor-x;
-        anchor-y: root.height - 62px;
+        anchor-y: root.menu-anchor-y;
+        anchor-w: root.menu-anchor-w;
         anchor-above: true;
+        align-right: true;
         menu-width: 224px;
         items: [
             { id: 0, label: "Convert Selected", shortcut: "Ctrl+M", active: false, enabled: root.can-math-snap, separator-before: false },
@@ -1556,14 +1604,16 @@ export component MainWindow inherits Window {
         dismiss => { root.active-menu = -1; }
     }
 
-    // 7 = Pin / OCR ▾
+    // 7 = Pin / OCR ▾ (bottom-up right-aligned directly above dock trigger)
     KiteDropdown {
         width: 100%;
         height: 100%;
         open: root.active-menu == 7;
         anchor-x: root.menu-anchor-x;
-        anchor-y: root.height - 62px;
+        anchor-y: root.menu-anchor-y;
+        anchor-w: root.menu-anchor-w;
         anchor-above: true;
+        align-right: true;
         menu-width: 220px;
         items: [
             { id: 0, label: "Pin Snippet Lasso", shortcut: "",             active: root.lasso-active,     enabled: true, separator-before: false },
@@ -1574,15 +1624,5 @@ export component MainWindow inherits Window {
             else if (id == 1) { root.toggle-ocr-lasso(); }
         }
         dismiss => { root.active-menu = -1; }
-    }
-
-    // Constrained non-blocking status toast pill anchored at top-right of Window
-    ToastPill {
-        x: root.width - self.width - 16px;
-        y: root.zen-mode ? 16px : 54px;
-        visible: root.status-banner != "";
-        visible-toast: root.status-banner != "";
-        message: root.status-banner;
-        dismiss => { root.dismiss-status-banner(); }
     }
 }

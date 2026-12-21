@@ -1,37 +1,64 @@
 import { KiteTheme, UiTab } from "theme.slint";
+import { KiteIcon, KiteIcons } from "icons.slint";
 
-component ChromePill inherits Rectangle {
-    in property <string> label;
+component GhostButton inherits Rectangle {
+    in property <string> icon-path: "";
+    in property <string> label: "";
+    in property <bool> show-caret: false;
     in property <string> tooltip: "";
     in-out property <string> hover-tip: "";
+    in-out property <length> hover-tip-x: 0px;
+    in-out property <bool> hover-tip-top: true;
     in property <bool> active: false;
     in property <bool> mono: false;
-    in property <color> active-color: KiteTheme.accent;
-    in property <length> min-w: 30px;
-    callback clicked(length);
+    in property <length> min-w: 28px;
+    callback clicked(length, length, length);
 
-    height: KiteTheme.tab-height;
+    height: 28px;
     min-width: root.min-w;
     horizontal-stretch: 0;
     border-radius: KiteTheme.radius-sm;
-    background: root.active ? KiteTheme.accent-soft : (touch.has-hover ? KiteTheme.hover-bg : transparent);
-    border-width: root.active ? 1px : 1px;
-    border-color: root.active ? root.active-color : (touch.has-hover ? KiteTheme.hairline : transparent);
+    background: root.active
+        ? KiteTheme.accent-soft
+        : (touch.has-hover ? KiteTheme.hover-bg : transparent);
+    border-width: root.active ? 1px : 0px;
+    border-color: root.active ? KiteTheme.focus-ring : transparent;
 
-    animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
+    animate background { duration: 120ms; easing: ease-out; }
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: root.label != "" ? 7px : 5px;
+        padding-right: root.label != "" ? 7px : 5px;
+        spacing: 4px;
         alignment: center;
 
-        Text {
+        if (root.icon-path != ""): VerticalLayout {
+            alignment: center;
+            KiteIcon {
+                commands: root.icon-path;
+                icon-size: 15px;
+                icon-color: root.active ? KiteTheme.accent : KiteTheme.text-primary;
+            }
+        }
+
+        if (root.label != ""): Text {
             text: root.label;
-            color: root.active ? root.active-color : KiteTheme.text-primary;
+            color: root.active ? KiteTheme.accent : KiteTheme.text-primary;
             font-family: root.mono ? KiteTheme.font-mono : KiteTheme.font-sans;
-            font-size: 11.5px;
+            font-size: 11px;
             font-weight: root.active ? 600 : 500;
             vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if (root.show-caret): VerticalLayout {
+            alignment: center;
+            KiteIcon {
+                commands: KiteIcons.chevron-down;
+                icon-size: 10px;
+                stroke-w: 2.2px;
+                icon-color: root.active ? KiteTheme.accent : KiteTheme.text-muted;
+            }
         }
     }
 
@@ -39,18 +66,36 @@ component ChromePill inherits Rectangle {
         mouse-cursor: pointer;
         changed has-hover => {
             if (self.has-hover && root.tooltip != "") {
+                root.hover-tip-x = root.absolute-position.x + root.width / 2;
+                root.hover-tip-top = true;
                 root.hover-tip = root.tooltip;
             } else if (!self.has-hover && root.hover-tip == root.tooltip) {
                 root.hover-tip = "";
             }
         }
-        clicked => { root.clicked(root.absolute-position.x); }
+        clicked => {
+            root.clicked(
+                root.absolute-position.x,
+                root.absolute-position.y + root.height,
+                root.width
+            );
+        }
     }
 }
 
-// Unified macOS-style Reader Top Bar:
-// Sidebar | KiteSpaces | Tabs | Split | Page [n] / N | Zoom ▾ | View ▾ | Annotate (A) | Tools ▾
-// Note: Tools ▾ stays permanently visible even on the Welcome screen (no PDF open).
+component TopDivider inherits VerticalLayout {
+    alignment: center;
+    horizontal-stretch: 0;
+    Rectangle {
+        width: 1px;
+        height: 18px;
+        background: KiteTheme.hairline;
+    }
+}
+
+// Rebalanced icon-first macOS Reader Top Bar:
+// [Sidebar][Logo]|  [=== Generous Readable Tab Strip ===] [+]|  [Split]|[Page]|[Zoom▾][View▾][Annotate]|[Theme][Tools▾]
+// Both Theme (Sun/Monitor/Moon) and Tools ▾ remain permanently accessible on Welcome screen.
 export component TabBar inherits Rectangle {
     in property <[UiTab]> tabs;
     in property <bool> split-active: false;
@@ -63,7 +108,10 @@ export component TabBar inherits Rectangle {
     in property <bool> dark-mode: true;
     in property <int> theme-mode: 0;
     in property <int> accent-idx: 0;
+    in-out property <bool> show-wordmark: true;
     in-out property <string> hover-tip: "";
+    in-out property <length> hover-tip-x: 0px;
+    in-out property <bool> hover-tip-top: true;
 
     callback select-tab(int);
     callback close-tab(int);
@@ -73,7 +121,7 @@ export component TabBar inherits Rectangle {
     callback toggle-sidebar();
     callback toggle-annotate();
     callback jump-to-page(int);
-    callback open-top-menu(int, length);
+    callback open-top-menu(int, length, length, length);
     callback toggle-theme();
     callback cycle-accent();
     callback open-setup-dialog();
@@ -82,40 +130,43 @@ export component TabBar inherits Rectangle {
     height: 44px;
     background: KiteTheme.chrome-bg;
 
+    changed width => {
+        root.show-wordmark = self.width >= 1040px;
+    }
+
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 5px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
         alignment: start;
 
-        // Sidebar toggle (Ctrl+B) — min-width locked (OBS-020)
+        // Sidebar toggle (Ctrl+B)
         VerticalLayout {
             alignment: center;
-            horizontal-stretch: 0;
-            ChromePill {
-                label: "Sidebar";
-                tooltip: "Toggle Sidebar (Ctrl+B)";
+            GhostButton {
+                icon-path: KiteIcons.sidebar;
+                tooltip: "Sidebar (Ctrl+B)";
                 hover-tip <=> root.hover-tip;
+                hover-tip-x <=> root.hover-tip-x;
+                hover-tip-top <=> root.hover-tip-top;
                 active: root.sidebar-open;
-                min-w: 68px;
-                clicked(_) => { root.toggle-sidebar(); }
+                clicked(_, _, _) => { root.toggle-sidebar(); }
             }
         }
 
-        // Minimalist product emblem + wordmark
+        // Brand emblem (+ wordmark on wide viewports >= 1040px)
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
             Rectangle {
                 height: 26px;
-                horizontal-stretch: 0;
                 border-radius: KiteTheme.radius-sm;
                 background: KiteTheme.accent-soft;
                 border-width: 1px;
                 border-color: KiteTheme.hairline;
                 HorizontalLayout {
-                    padding-left: 7px;
-                    padding-right: 9px;
+                    padding-left: 5px;
+                    padding-right: root.show-wordmark ? 8px : 5px;
                     spacing: 5px;
                     alignment: center;
 
@@ -123,13 +174,13 @@ export component TabBar inherits Rectangle {
                         alignment: center;
                         Image {
                             source: @image-url("../../../assets/icons/kitespaces-icon-64.png");
-                            width: 18px;
-                            height: 18px;
+                            width: 17px;
+                            height: 17px;
                             image-fit: contain;
                         }
                     }
 
-                    HorizontalLayout {
+                    if (root.show-wordmark): HorizontalLayout {
                         spacing: 0px;
                         Text {
                             text: "Kite";
@@ -152,17 +203,19 @@ export component TabBar inherits Rectangle {
             }
         }
 
-        // Scrollable flexible pill tab strip — min-width locked (OBS-020)
+        TopDivider {}
+
+        // Generous readable PDF tab strip (+41% @1280px, +90% @960px!)
         tab-scroll-clip := Rectangle {
-            min-width: 140px;
+            min-width: 160px;
             horizontal-stretch: 1;
             clip: true;
 
             tab-scroll := Flickable {
                 width: 100%;
                 height: 100%;
-                interactive: true;
-                content-width: strip-row.preferred-width;
+                interactive: strip-row.preferred-width > tab-scroll-clip.width;
+                content-width: max(tab-scroll-clip.width, strip-row.preferred-width);
 
                 TouchArea {
                     width: parent.width;
@@ -183,7 +236,7 @@ export component TabBar inherits Rectangle {
 
                 strip-row := HorizontalLayout {
                     height: 100%;
-                    spacing: 5px;
+                    spacing: 4px;
                     padding-top: 7px;
                     padding-bottom: 7px;
 
@@ -191,19 +244,21 @@ export component TabBar inherits Rectangle {
                         property <length> drag-start-x: 0px;
                         property <bool> dragging: false;
 
-                        height: KiteTheme.tab-height;
-                        min-width: 120px;
-                        max-width: 220px;
+                        height: 30px;
+                        min-width: 136px;
+                        max-width: 260px;
+                        horizontal-stretch: 1;
                         border-radius: KiteTheme.radius-sm;
-                        background: tab.active ? KiteTheme.active-tab-bg : (tab-touch.has-hover ? KiteTheme.hover-bg : transparent);
+                        background: tab.active
+                            ? KiteTheme.active-tab-bg
+                            : (tab-touch.has-hover ? KiteTheme.hover-bg : transparent);
                         border-width: tab.active ? 1px : 0px;
                         border-color: tab.active ? KiteTheme.hairline-strong : transparent;
 
-                        animate background { duration: KiteTheme.anim-fast; easing: ease-out; }
+                        animate background { duration: 120ms; easing: ease-out; }
 
                         tab-touch := TouchArea {
                             mouse-cursor: pointer;
-
                             pointer-event(event) => {
                                 if (event.button == PointerEventButton.middle && event.kind == PointerEventKind.up) {
                                     root.close-tab(tab.tab-id);
@@ -223,7 +278,6 @@ export component TabBar inherits Rectangle {
                                     }
                                 }
                             }
-
                             moved => {
                                 if (self.pressed && abs(self.mouse-x - tab-pill.drag-start-x) > 20px) {
                                     tab-pill.dragging = true;
@@ -248,6 +302,7 @@ export component TabBar inherits Rectangle {
 
                             Text {
                                 horizontal-stretch: 1;
+                                min-width: 0px;
                                 text: tab.title;
                                 color: tab.active ? KiteTheme.text-primary : KiteTheme.text-secondary;
                                 font-family: KiteTheme.font-sans;
@@ -265,7 +320,7 @@ export component TabBar inherits Rectangle {
                                     border-radius: 4px;
                                     background: KiteTheme.accent-soft;
                                     border-width: 1px;
-                                    border-color: KiteTheme.accent;
+                                    border-color: KiteTheme.focus-ring;
 
                                     HorizontalLayout {
                                         padding-left: 4px;
@@ -277,6 +332,7 @@ export component TabBar inherits Rectangle {
                                             font-family: KiteTheme.font-mono;
                                             font-size: 9px;
                                             font-weight: 700;
+                                            overflow: elide;
                                             vertical-alignment: center;
                                         }
                                     }
@@ -285,21 +341,20 @@ export component TabBar inherits Rectangle {
 
                             VerticalLayout {
                                 alignment: center;
-                                close-btn := Rectangle {
+                                Rectangle {
                                     width: 18px;
                                     height: 18px;
                                     border-radius: 4px;
                                     background: close-touch.has-hover ? KiteTheme.hover-bg : transparent;
-                                    opacity: (tab.active || tab-touch.has-hover || close-touch.has-hover) ? 1.0 : 0.45;
+                                    opacity: (tab.active || tab-touch.has-hover || close-touch.has-hover) ? 1.0 : 0.42;
 
-                                    Text {
-                                        text: "×";
-                                        color: close-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
-                                        font-family: KiteTheme.font-sans;
-                                        font-size: 13px;
-                                        font-weight: 500;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
+                                    KiteIcon {
+                                        x: 4px;
+                                        y: 4px;
+                                        commands: KiteIcons.close;
+                                        icon-size: 10px;
+                                        stroke-w: 2.0px;
+                                        icon-color: close-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
                                     }
 
                                     close-touch := TouchArea {
@@ -319,55 +374,58 @@ export component TabBar inherits Rectangle {
                             background: KiteTheme.accent;
                         }
                     }
-
-                    // + Open PDF pill button
-                    VerticalLayout {
-                        alignment: center;
-                        ChromePill {
-                            label: "+ Open";
-                            tooltip: "Open PDF Document (Ctrl+O)";
-                            hover-tip <=> root.hover-tip;
-                            min-w: 58px;
-                            clicked(_) => { root.open-pdf(); }
-                        }
-                    }
                 }
             }
         }
 
-        // Split-pane toggle (Ctrl+\) — min-width locked (OBS-020)
+        // Pinned "+" Open button (stays outside tab Flickable so it never scrolls out of reach)
         VerticalLayout {
             alignment: center;
-            horizontal-stretch: 0;
-            ChromePill {
-                label: "Split";
-                tooltip: "Toggle Split Pane View (Ctrl+\\)";
+            GhostButton {
+                icon-path: KiteIcons.plus;
+                tooltip: "Open PDF (Ctrl+O)";
                 hover-tip <=> root.hover-tip;
-                active: root.split-active;
-                min-w: 56px;
-                clicked(_) => { root.toggle-split(); }
+                hover-tip-x <=> root.hover-tip-x;
+                hover-tip-top <=> root.hover-tip-top;
+                clicked(_, _, _) => { root.open-pdf(); }
             }
         }
 
-        // Direct 1-based Page [n] / N jump box (OBS-057)
+        // Split-pane toggle (Ctrl+\)
+        VerticalLayout {
+            alignment: center;
+            GhostButton {
+                icon-path: KiteIcons.split;
+                tooltip: "Split View (Ctrl+\\)";
+                hover-tip <=> root.hover-tip;
+                hover-tip-x <=> root.hover-tip-x;
+                hover-tip-top <=> root.hover-tip-top;
+                active: root.split-active;
+                clicked(_, _, _) => { root.toggle-split(); }
+            }
+        }
+
+        if (root.page-count > 0): TopDivider {}
+
+        // Compact 1-based Page [n] / N jump box
         if (root.page-count > 0): VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
             Rectangle {
-                height: KiteTheme.tab-height;
+                height: 26px;
                 border-radius: KiteTheme.radius-sm;
-                background: KiteTheme.sidebar-bg;
+                background: KiteTheme.hover-bg;
                 border-width: 1px;
-                border-color: page-input.has-focus ? KiteTheme.accent : KiteTheme.hairline;
+                border-color: page-input.has-focus ? KiteTheme.accent : transparent;
 
                 HorizontalLayout {
                     padding-left: 6px;
                     padding-right: 6px;
-                    spacing: 3px;
+                    spacing: 2px;
                     alignment: center;
 
                     page-input := TextInput {
-                        width: 30px;
+                        width: 28px;
                         text: root.current-page;
                         color: KiteTheme.text-primary;
                         font-family: KiteTheme.font-mono;
@@ -390,67 +448,89 @@ export component TabBar inherits Rectangle {
                         text: "/ " + root.page-count;
                         color: KiteTheme.text-muted;
                         font-family: KiteTheme.font-mono;
-                        font-size: 11px;
+                        font-size: 10.5px;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
             }
         }
 
-        // Zoom ▾ dropdown trigger (active when document open)
+        // Zoom ▾
         if (root.page-count > 0): VerticalLayout {
             alignment: center;
-            horizontal-stretch: 0;
-            ChromePill {
-                label: root.zoom-label + " ▾";
-                tooltip: "Zoom & Fit Options (Ctrl++/-/0)";
-                hover-tip <=> root.hover-tip;
-                active: root.active-menu == 0;
+            GhostButton {
+                label: root.zoom-label;
+                show-caret: true;
                 mono: true;
-                min-w: 66px;
-                clicked(ax) => { root.open-top-menu(0, ax); }
-            }
-        }
-
-        // View ▾ dropdown trigger (modes, rotation, presets, PgDark, Clean)
-        if (root.page-count > 0): VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 0;
-            ChromePill {
-                label: "View ▾";
-                tooltip: "Reading Modes, Rotation, Preset & Filters";
+                tooltip: "Zoom & Fit (Ctrl++/-/0)";
                 hover-tip <=> root.hover-tip;
-                active: root.active-menu == 1;
-                min-w: 60px;
-                clicked(ax) => { root.open-top-menu(1, ax); }
+                hover-tip-x <=> root.hover-tip-x;
+                hover-tip-top <=> root.hover-tip-top;
+                active: root.active-menu == 0;
+                min-w: 54px;
+                clicked(ax, ay, aw) => { root.open-top-menu(0, ax, ay, aw); }
             }
         }
 
-        // Annotate (A) toggle pill — reveals collapsible single-row Annotate Dock (OBS-044, 045, 121)
+        // View ▾
         if (root.page-count > 0): VerticalLayout {
             alignment: center;
-            horizontal-stretch: 0;
-            ChromePill {
-                label: "Annotate";
+            GhostButton {
+                icon-path: KiteIcons.eye;
+                show-caret: true;
+                tooltip: "View Modes, Rotation & Filters";
+                hover-tip <=> root.hover-tip;
+                hover-tip-x <=> root.hover-tip-x;
+                hover-tip-top <=> root.hover-tip-top;
+                active: root.active-menu == 1;
+                min-w: 40px;
+                clicked(ax, ay, aw) => { root.open-top-menu(1, ax, ay, aw); }
+            }
+        }
+
+        // Annotate (A) toggle pill
+        if (root.page-count > 0): VerticalLayout {
+            alignment: center;
+            GhostButton {
+                icon-path: KiteIcons.annotate;
                 tooltip: "Toggle Annotate Dock (A)";
                 hover-tip <=> root.hover-tip;
+                hover-tip-x <=> root.hover-tip-x;
+                hover-tip-top <=> root.hover-tip-top;
                 active: root.annotate-open;
-                min-w: 68px;
-                clicked(_) => { root.toggle-annotate(); }
+                clicked(_, _, _) => { root.toggle-annotate(); }
             }
         }
 
-        // Tools ▾ dropdown trigger — PERMANENTLY VISIBLE even on Welcome screen (Live QA requirement)
+        TopDivider {}
+
+        // Direct Light / Auto / Dark cycle button (Sun / Monitor / Moon — visible on Welcome too!)
         VerticalLayout {
             alignment: center;
-            horizontal-stretch: 0;
-            ChromePill {
-                label: "Tools ▾";
-                tooltip: "Document Toolkit, Themes, Print, Lock & Shortcuts";
+            GhostButton {
+                icon-path: root.theme-mode == 1 ? KiteIcons.sun : (root.theme-mode == 2 ? KiteIcons.moon : KiteIcons.monitor);
+                tooltip: root.theme-mode == 1 ? "Theme: Light (Click to cycle)" : (root.theme-mode == 2 ? "Theme: Dark (Click to cycle)" : "Theme: Auto / System (Click to cycle)");
                 hover-tip <=> root.hover-tip;
+                hover-tip-x <=> root.hover-tip-x;
+                hover-tip-top <=> root.hover-tip-top;
+                clicked(_, _, _) => { root.toggle-theme(); }
+            }
+        }
+
+        // Tools ▾ (ALWAYS accessible even on Welcome screen!)
+        VerticalLayout {
+            alignment: center;
+            GhostButton {
+                icon-path: KiteIcons.wrench;
+                show-caret: true;
+                tooltip: "Toolkit, Themes, Print, Lock & Shortcuts";
+                hover-tip <=> root.hover-tip;
+                hover-tip-x <=> root.hover-tip-x;
+                hover-tip-top <=> root.hover-tip-top;
                 active: root.active-menu == 2;
-                min-w: 64px;
-                clicked(ax) => { root.open-top-menu(2, ax); }
+                min-w: 40px;
+                clicked(ax, ay, aw) => { root.open-top-menu(2, ax, ay, aw); }
             }
         }
     }
