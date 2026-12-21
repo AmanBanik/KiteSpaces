@@ -18,8 +18,8 @@ use tracing::{debug, info};
 
 use crate::MlError;
 
-/// Default idle duration (`5 minutes`) before dropping the selection OCR session.
-pub const DEFAULT_IDLE_UNLOAD_SECS: u64 = 300;
+/// Default idle duration (`45 s`) before dropping the selection OCR session to free ONNX arena RAM.
+pub const DEFAULT_IDLE_UNLOAD_SECS: u64 = 45;
 
 const OCR_TARGET_HEIGHT: u32 = 48;
 const OCR_MIN_WIDTH: u32 = 32;
@@ -588,7 +588,7 @@ mod tests {
             models_dir.join("ocr_rec_fixture.onnx"),
             models_dir.join("ocr_dict.txt"),
         );
-        assert_eq!(cfg.idle_timeout, Duration::from_secs(300));
+        assert_eq!(cfg.idle_timeout, Duration::from_secs(45));
 
         let mut engine = SelectionOcrEngine::new(cfg);
         assert!(!engine.is_loaded(), "engine must start cold");
@@ -596,11 +596,11 @@ mod tests {
         let now = Instant::now();
         engine.last_used = Some(now);
         assert!(
-            !engine.unload_if_idle(now + Duration::from_secs(299)),
-            "must stay active before 5m timeout"
+            !engine.unload_if_idle(now + Duration::from_secs(44)),
+            "must stay active before 45s idle timeout"
         );
-        // After 300s, unload_if_idle drops last_used (and any loaded session).
-        let _ = engine.unload_if_idle(now + Duration::from_secs(300));
+        // After 45s, unload_if_idle drops last_used (and any loaded session).
+        let _ = engine.unload_if_idle(now + Duration::from_secs(45));
         assert!(engine.last_used_at().is_none());
     }
 

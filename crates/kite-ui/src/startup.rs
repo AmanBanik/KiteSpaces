@@ -212,11 +212,29 @@ pub fn run_bootstrap_work(timer: &StartupTimer) -> BootstrapPayload {
     let bootstrap_start = Instant::now();
 
     let engine_start = Instant::now();
-    let engine_result = PdfEngine::new(PdfEngineConfig::default());
+    // Enforce a tightened 32 MiB / radius-1 tile budget at startup so 5 tabs + Split View
+    // + Pin/OCR stay strictly under the 500 MB OS RSS ceiling on shared-memory iGPUs.
+    let engine_cfg = PdfEngineConfig {
+        cache_config: kite_core_types::CacheConfig {
+            max_bytes: 32 * 1024 * 1024,
+            window_radius: 1,
+        },
+        ..PdfEngineConfig::default()
+    };
+    let engine_result = PdfEngine::new(engine_cfg);
     let engine_ms = engine_start.elapsed().as_secs_f64() * 1000.0;
     timer.mark("bootstrap: pdf engine initialized");
 
-    let welcome_art = decode_welcome_art_off_thread();
+    let mut welcome_art = decode_welcome_art_off_thread();
+    // Restore persisted OBS-125 custom Welcome background off-thread before sending payload.
+    if let Some(cfg_path) = crate::appearance::default_appearance_path() {
+        let prefs = crate::appearance::load_appearance_prefs(&cfg_path);
+        if let Some(custom_path) = prefs.custom_welcome_bg_path {
+            if let Ok(custom_bg) = crate::appearance::load_and_validate_custom_bg(&custom_path) {
+                welcome_art.bg = Some(custom_bg);
+            }
+        }
+    }
     timer.mark("bootstrap: welcome artwork decoded");
 
     let bootstrap_ms = bootstrap_start.elapsed().as_secs_f64() * 1000.0;

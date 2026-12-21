@@ -36,6 +36,7 @@ pub mod gpu;
 pub mod input_state;
 pub mod ml_bridge;
 pub mod os_integration;
+pub mod perf_state;
 pub mod print;
 pub mod sketch_bridge;
 pub mod snappy_controller;
@@ -80,7 +81,6 @@ use crate::file_dialog::{
 };
 use crate::gpu::{
     low_power_wgpu_settings, probe_low_power_adapters, select_low_power_backend_with_timer,
-    DamageScheduler,
 };
 use crate::input_state::{
     active_tab_id_for_close, clamp_page_step, resolve_escape_action, step_search_hit_index,
@@ -352,7 +352,6 @@ struct AppController {
     toast_timer: Option<slint::Timer>,
     zen_entry_pill_visible: bool,
     zen_pill_timer: Option<slint::Timer>,
-    damage: DamageScheduler,
     tile_image_cache: TileImageCache,
     zoom_debounce: ZoomDebounceState,
     zoom_settle_timer: Option<slint::Timer>,
@@ -450,7 +449,6 @@ impl AppController {
             toast_timer: None,
             zen_entry_pill_visible: false,
             zen_pill_timer: None,
-            damage: DamageScheduler::new(),
             tile_image_cache: TileImageCache::default(),
             zoom_debounce: ZoomDebounceState::default(),
             zoom_settle_timer: None,
@@ -1447,12 +1445,8 @@ impl AppController {
         self.sync_active_tab_panel(window);
         self.sync_modal_dialogs(window);
         self.checkpoint_active_session_if_needed();
-        let weak = window.as_weak();
-        self.damage.mark_damaged(move || {
-            if let Some(win) = weak.upgrade() {
-                win.window().request_redraw();
-            }
-        });
+        // Slint schedules redraws automatically when reactive properties change;
+        // do NOT force unconditional `request_redraw()` here (prevents 99% idle iGPU spin).
     }
 
     fn sync_tab_bar_and_tools(&mut self, window: &MainWindow) {
@@ -1618,7 +1612,7 @@ impl AppController {
         (x, y)
     }
 
-    fn sync_active_tab_panel(&self, window: &MainWindow) {
+    fn sync_active_tab_panel(&mut self, window: &MainWindow) {
         if let Some(active) = self
             .workspace
             .tab_for_pane(self.workspace.split.active_pane)
@@ -1681,8 +1675,10 @@ impl AppController {
         self.sync_pins_ui(window);
     }
 
-    fn sync_pins_ui(&self, window: &MainWindow) {
+    fn sync_pins_ui(&mut self, window: &MainWindow) {
         use slint::Model;
+        let active_ids: Vec<u64> = self.workspace.pins.iter().map(|p| p.spec.id).collect();
+        perf_state::enforce_pin_image_cap(&mut self.pin_images, &active_ids);
         let ui_pins: Vec<UiPinSnippet> = self
             .workspace
             .pins
@@ -1751,7 +1747,9 @@ impl AppController {
         window.set_toolkit_status_is_error(tk_err);
 
         window.set_setup_dialog_open(self.setup_dialog_open);
-        window.set_setup_status_message(SharedString::from(self.setup_status_message.as_str()));
+        if !self.setup_status_message.is_empty() {
+            window.set_setup_status_message(SharedString::from(self.setup_status_message.as_str()));
+        }
         window.set_shortcuts_dialog_open(self.shortcuts_dialog_open);
 
         window.set_print_dialog_open(self.print_dialog_open);
@@ -1907,6 +1905,7 @@ pub fn run_app_with_start(cli: CliArgs, t0: Instant) -> Result<(), UiError> {
     timer.mark("window_created");
     wire_window_callbacks(&window, &controller);
     appearance::wire_custom_bg_callbacks(&window);
+    perf_state::install_startup_render_notifier(&window, timer.clone());
     install_hardware_touch_hook(&window, &controller);
     controller.borrow_mut().sync_ui(&window);
     timer.mark("initial_sync_done");
@@ -2002,9 +2001,9 @@ fn apply_bootstrap_payload(
     cli_files: Vec<PathBuf>,
     timer: &StartupTimer,
 ) {
-    // Bundled Roboto & PatrickHand fonts are embedded via `theme.slint` imports;
-    // do not rescan system fonts post-init on the UI thread (avoids 4.5s Windows stall).
-    timer.mark("bootstrap: fonts_ready");
+    // Renamed from `fonts_ready`: fonts were pre-registered before `BackendSelector::select()`;
+    // any gap here reflects winit/DX12/femtovg first-frame setup (see `render:*` marks).
+    timer.mark("bootstrap: payload_received");
     let (bg_img, icon_img) = payload.welcome_art.into_slint_images();
     let mut initialized_engine = false;
 
@@ -2305,6 +2304,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                                 .is_some_and(|t| t.doc_id == old_doc_id));
                     if !still_shown {
                         ctrl.tile_image_cache.remove_doc(old_doc_id);
+                        perf_state::reset_compositor_prefetch_dedup();
                         if let Some(ref e) = ctrl.engine {
                             let _ = e.bump_viewport_gen();
                             let _ = e.shed_inactive_doc(old_doc_id, Some(keep_pg));
@@ -2357,19 +2357,15 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             }
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_confirm_cancel(move || {
             ctrl_rc.borrow_mut().confirm_cancel();
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_reorder_tab(move |from, to| {
             if let (Ok(f), Ok(t)) = (usize::try_from(from), usize::try_from(to)) {
                 ctrl_rc.borrow_mut().workspace.reorder_tab(f, t);
@@ -2377,24 +2373,20 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_toggle_split(move || {
             let mut ctrl = ctrl_rc.borrow_mut();
             toggle_split_in_workspace(&mut ctrl.workspace);
-            if ctrl.workspace.split.enabled {
-                ctrl.tile_image_cache.evict_to_max(24);
-            }
+            perf_state::reset_compositor_prefetch_dedup();
+            let cap = if ctrl.workspace.split.enabled { 14 } else { 20 };
+            ctrl.tile_image_cache.set_max_entries(cap);
             drop(ctrl);
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
-
     {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_close_split_pane(move |pane_id| {
             {
                 let mut ctrl = ctrl_rc.borrow_mut();

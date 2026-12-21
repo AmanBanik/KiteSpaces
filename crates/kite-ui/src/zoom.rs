@@ -269,8 +269,13 @@ pub fn resolve_page_scroll_step(
     }
 }
 
-/// Starts or replaces a single-shot `100 ms` Slint settle timer to trigger crisp tile re-raster.
+/// Starts or restarts a single-shot `100 ms` Slint settle timer to trigger crisp tile re-raster
+/// without reallocating a new timer on every rapid wheel/pinch tick.
 pub fn arm_zoom_settle_timer(slot: &mut Option<slint::Timer>, on_settle: impl Fn() + 'static) {
+    if let Some(ref existing) = *slot {
+        existing.restart();
+        return;
+    }
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::SingleShot,

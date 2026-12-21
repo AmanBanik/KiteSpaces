@@ -67,8 +67,9 @@ pub fn max_content_width_px(layouts: &[PageLayoutRect]) -> f32 {
 /// Target zoom percentage (`250%`) used to capture crisp Exam-Mode Pin Snippet crops.
 const PIN_CAPTURE_ZOOM_PCT: u16 = 250;
 
-/// Maximum pixel dimension along either edge for a captured Pin Snippet bitmap.
-const MAX_PIN_CAPTURE_EDGE_PX: u32 = 2048;
+/// Maximum pixel dimension along either edge for a captured Pin Snippet bitmap
+/// (`1280 px` caps buffer size to `<= 6.25 MiB`, saving 61% RAM vs `2048 px`).
+const MAX_PIN_CAPTURE_EDGE_PX: u32 = 1280;
 
 /// Laid-out page rectangle in document-canvas pixel coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -273,8 +274,8 @@ pub fn compose_visible_tiles(
 }
 
 /// Default maximum number of rotated and CV-filtered Slint [`Image`] handles cached in memory.
-/// Tightened (`64 -> 36`) in `M6.5-C` Task #0 to keep 5-tab + Split View RSS strictly `< 500 MB`.
-pub const DEFAULT_TILE_IMAGE_CACHE_ENTRIES: usize = 36;
+/// Tightened (`20`) to keep 5-tab + Split View + Pin/OCR RSS strictly `< 500 MB`.
+pub const DEFAULT_TILE_IMAGE_CACHE_ENTRIES: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ProcessedTileKey {
@@ -373,15 +374,21 @@ impl TileImageCache {
         self.fifo.clear();
     }
 
-    /// Trims cached Slint images down to `max_entries` using FIFO eviction (used on Split View).
-    pub fn evict_to_max(&mut self, max_entries: usize) {
+    /// Permanently updates `max_entries` and immediately evicts oldest entries down to the cap.
+    pub fn set_max_entries(&mut self, max_entries: usize) {
         let cap = max_entries.max(1);
+        self.max_entries = cap;
         while self.fifo.len() > cap {
             let Some(oldest) = self.fifo.pop_front() else {
                 break;
             };
             self.entries.remove(&oldest);
         }
+    }
+
+    /// Trims cached Slint images down to `max_entries` using FIFO eviction (used on Split View).
+    pub fn evict_to_max(&mut self, max_entries: usize) {
+        self.set_max_entries(max_entries);
     }
 
     /// Finds any cached processed image for `(doc_id, page_index, tile_x, tile_y, rot, filters)`
@@ -948,12 +955,28 @@ fn compose_visible_tiles_inner(
 
     if let (Some(min_p), Some(max_p)) = (min_vis, max_vis) {
         if prefetch == PrefetchMode::Enabled {
-            let _ = engine.evict_outside_window(doc_id, min_p, max_p);
-            if let Some(cache) = image_cache {
-                cache.evict_outside_window(doc_id, min_p, max_p, 2);
+            let key = crate::perf_state::PrefetchKey {
+                doc_id,
+                min_page: min_p,
+                max_page: max_p,
+                zoom_pct: config.zoom_pct,
+                preset: config.preset,
+            };
+            // Deduplicate identical viewport states so idle frames NEVER loop
+            // `sync_ui -> prefetch_window_async -> notify_damage -> tile_cache_damaged`.
+            if crate::perf_state::should_dispatch_compositor_prefetch(key) {
+                let _ = engine.evict_outside_window(doc_id, min_p, max_p);
+                if let Some(cache) = image_cache {
+                    cache.evict_outside_window(doc_id, min_p, max_p, 1);
+                }
+                let _ = engine.prefetch_window_async(
+                    doc_id,
+                    min_p,
+                    max_p,
+                    config.zoom_pct,
+                    config.preset,
+                );
             }
-            let _ =
-                engine.prefetch_window_async(doc_id, min_p, max_p, config.zoom_pct, config.preset);
         }
     }
 
@@ -1068,7 +1091,8 @@ pub fn capture_region_rgba_with_options(
 
     let (mut oriented, out_w, out_h) = rotate_rgba_buffer(&out, crop_w, crop_h, rotation_steps_cw);
     if filters.scan_clean || filters.page_dark_mode {
-        if let Some(mut img) = RgbaImage::from_raw(out_w, out_h, oriented.clone()) {
+        // Move `oriented` directly instead of cloning (avoids +16 MiB transient spike).
+        if let Some(mut img) = RgbaImage::from_raw(out_w, out_h, oriented) {
             if filters.scan_clean {
                 if let Ok(deskewed) = deskew_image(&img, 10.0) {
                     img = deskewed;
@@ -1083,6 +1107,8 @@ pub fn capture_region_rgba_with_options(
                 }
             }
             oriented = img.into_raw();
+        } else {
+            return Err(UiError::InvalidPinRegion);
         }
     }
 

@@ -909,11 +909,12 @@ impl<'p> WorkerState<'p, '_> {
                         };
                         if inserted {
                             rendered = rendered.saturating_add(1);
+                            // Only trigger UI damage callbacks for visible tiles; off-screen
+                            // prefetch tiles populate the cache silently so idle/Split frames
+                            // never enter a prefetch <-> damage <-> sync_ui spin loop.
                             if req.priority == TilePriority::Visible {
                                 self.notify_damage();
                                 pending_prefetch_damage = false;
-                            } else {
-                                pending_prefetch_damage = true;
                             }
                         }
                     }

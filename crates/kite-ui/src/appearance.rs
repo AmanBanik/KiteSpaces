@@ -15,8 +15,11 @@ use crate::startup::DecodedRgbaImage;
 /// Maximum permitted raw file size for a custom Welcome background image (`32 MiB`).
 pub const MAX_CUSTOM_BG_BYTES: u64 = 32 * 1024 * 1024;
 
-/// Maximum permitted pixel edge length for a custom Welcome background image.
+/// Maximum permitted pixel edge length before downsampling a custom Welcome background image.
 pub const MAX_CUSTOM_BG_EDGE_PX: u32 = 8192;
+
+/// Maximum GPU texture edge length retained after downsampling (`1920 px` max, `~14 MiB` cap).
+pub const CUSTOM_BG_TARGET_MAX_EDGE_PX: u32 = 1920;
 
 /// Minimum allowed Text/Callout annotation font size in PostScript points.
 pub const MIN_ANNOTATION_FONT_PT: f32 = 10.0;
@@ -132,18 +135,36 @@ pub fn decode_custom_bg_bytes(bytes: &[u8]) -> Result<DecodedRgbaImage, Appearan
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_CUSTOM_BG_EDGE_PX);
     limits.max_image_height = Some(MAX_CUSTOM_BG_EDGE_PX);
-    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
 
     let decoded = reader
         .decode()
         .map_err(|err| AppearanceError::ImageDecode(err.to_string()))?;
-    let rgba = decoded.into_rgba8();
-    let (width, height) = rgba.dimensions();
+    let mut rgba = decoded.into_rgba8();
+    let (mut width, mut height) = rgba.dimensions();
     if width == 0 || height == 0 {
         return Err(AppearanceError::ImageDecode(String::from(
             "decoded image has zero dimensions",
         )));
+    }
+    if width > CUSTOM_BG_TARGET_MAX_EDGE_PX || height > CUSTOM_BG_TARGET_MAX_EDGE_PX {
+        let scale = f64::from(CUSTOM_BG_TARGET_MAX_EDGE_PX) / f64::from(width.max(height));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "scaled down to <= CUSTOM_BG_TARGET_MAX_EDGE_PX"
+        )]
+        let new_w = ((f64::from(width) * scale).round() as u32).max(1);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "scaled down to <= CUSTOM_BG_TARGET_MAX_EDGE_PX"
+        )]
+        let new_h = ((f64::from(height) * scale).round() as u32).max(1);
+        rgba = image::imageops::resize(&rgba, new_w, new_h, image::imageops::FilterType::Triangle);
+        width = new_w;
+        height = new_h;
     }
     Ok(DecodedRgbaImage {
         rgba: rgba.into_raw(),
@@ -182,53 +203,90 @@ pub fn default_appearance_path() -> Option<PathBuf> {
         .and_then(|p| p.parent().map(|dir| dir.join("appearance.json")))
 }
 
-/// Wires `OBS-125` custom Welcome background callbacks onto `window` (persisting via `appearance.json`).
+/// Wires `OBS-125` custom Welcome background callbacks onto `window` (off-thread `rfd` +
+/// decode + downsample `<= 1920px`, persisted via `appearance.json`, errors surfaced cleanly).
 pub fn wire_custom_bg_callbacks(window: &crate::MainWindow) {
     let weak_choose = slint::ComponentHandle::as_weak(window);
     window.on_choose_custom_bg(move || {
-        let Some(picked) = rfd::FileDialog::new()
-            .set_title("Choose Custom Welcome Background")
-            .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
-            .pick_file()
-        else {
-            return;
-        };
-        match load_and_validate_custom_bg(&picked) {
-            Ok(decoded) => {
-                if let (Some(win), Some(img)) = (weak_choose.upgrade(), decoded.into_slint_image())
-                {
-                    win.set_welcome_bg_image(img);
-                    win.set_welcome_bg_ready(true);
-                    win.set_setup_status_message("Custom background applied.".into());
-                }
-                if let Some(cfg_path) = default_appearance_path() {
-                    let mut prefs = load_appearance_prefs(&cfg_path);
-                    prefs.custom_welcome_bg_path = Some(picked);
-                    let _ = save_appearance_prefs(&cfg_path, &prefs);
-                }
-            }
-            Err(err) => {
-                if let Some(win) = weak_choose.upgrade() {
-                    win.set_setup_status_message(format!("Background rejected: {err}").into());
-                }
-            }
-        }
+        let weak_cb = weak_choose.clone();
+        let _ = std::thread::Builder::new()
+            .name("kite-custom-bg".to_owned())
+            .spawn(move || {
+                let Some(picked) = rfd::FileDialog::new()
+                    .set_title("Choose Custom Welcome Background")
+                    .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                let result = load_and_validate_custom_bg(&picked);
+                let save_err = if result.is_ok() {
+                    default_appearance_path().and_then(|cfg_path| {
+                        let mut prefs = load_appearance_prefs(&cfg_path);
+                        prefs.custom_welcome_bg_path = Some(picked);
+                        save_appearance_prefs(&cfg_path, &prefs).err()
+                    })
+                } else {
+                    None
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(win) = weak_cb.upgrade() else {
+                        return;
+                    };
+                    match result {
+                        Ok(decoded) => {
+                            if let Some(img) = decoded.into_slint_image() {
+                                win.set_welcome_bg_image(img);
+                                win.set_welcome_bg_ready(true);
+                                let msg = if let Some(err) = save_err {
+                                    format!("Applied (save failed: {err})")
+                                } else {
+                                    String::from("Custom background applied.")
+                                };
+                                win.set_setup_status_message(msg.into());
+                            } else {
+                                win.set_setup_status_message(
+                                    "Background failed to upload to GPU.".into(),
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            win.set_setup_status_message(format!("BG error: {err}").into());
+                        }
+                    }
+                });
+            });
     });
 
     let weak_reset = slint::ComponentHandle::as_weak(window);
     window.on_reset_custom_bg(move || {
-        let art = crate::startup::decode_welcome_art_off_thread();
-        let (bg_img, _) = art.into_slint_images();
-        if let (Some(win), Some(img)) = (weak_reset.upgrade(), bg_img) {
-            win.set_welcome_bg_image(img);
-            win.set_welcome_bg_ready(true);
-            win.set_setup_status_message("Reset to default v1.00 background.".into());
-        }
-        if let Some(cfg_path) = default_appearance_path() {
-            let mut prefs = load_appearance_prefs(&cfg_path);
-            prefs.custom_welcome_bg_path = None;
-            let _ = save_appearance_prefs(&cfg_path, &prefs);
-        }
+        let weak_cb = weak_reset.clone();
+        let _ = std::thread::Builder::new()
+            .name("kite-reset-bg".to_owned())
+            .spawn(move || {
+                let art = crate::startup::decode_welcome_art_off_thread();
+                let save_err = default_appearance_path().and_then(|cfg_path| {
+                    let mut prefs = load_appearance_prefs(&cfg_path);
+                    prefs.custom_welcome_bg_path = None;
+                    save_appearance_prefs(&cfg_path, &prefs).err()
+                });
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(win) = weak_cb.upgrade() else {
+                        return;
+                    };
+                    let (bg_img, _) = art.into_slint_images();
+                    if let Some(img) = bg_img {
+                        win.set_welcome_bg_image(img);
+                        win.set_welcome_bg_ready(true);
+                    }
+                    let msg = if let Some(err) = save_err {
+                        format!("Reset (save failed: {err})")
+                    } else {
+                        String::from("Reset to default background.")
+                    };
+                    win.set_setup_status_message(msg.into());
+                });
+            });
     });
 }
 

@@ -20,6 +20,7 @@ export component ToastPill inherits Rectangle {
     drop-shadow-blur: 14px;
     drop-shadow-color: KiteTheme.paper-shadow;
 
+    visible: root.visible-toast || self.opacity > 0.01;
     opacity: root.visible-toast ? 1.0 : 0.0;
     animate opacity { duration: 150ms; easing: ease-out; }
 

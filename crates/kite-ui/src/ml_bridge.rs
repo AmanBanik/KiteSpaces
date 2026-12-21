@@ -1076,7 +1076,7 @@ mod tests {
     fn ocr_bridge_starts_cold_and_enforces_metadata_policy() {
         let bridge = MlBridge::new();
         assert!(!bridge.is_ocr_loaded());
-        assert_eq!(bridge.ocr_idle_timeout(), Duration::from_secs(300));
+        assert_eq!(bridge.ocr_idle_timeout(), Duration::from_secs(45));
 
         let mut cold_missing = MlBridge::with_models_dir(
             PathBuf::from("/nonexistent/kite_models"),
