@@ -14,8 +14,9 @@ use slint::{ComponentHandle, Image, RenderingState};
 use crate::startup::StartupTimer;
 use crate::MainWindow;
 
-/// Hard maximum number of cached live Pin Snippet GPU textures (`<= ~37 MiB` worst-case).
-pub const MAX_PIN_IMAGES_CACHED: usize = 6;
+/// Hard maximum number of cached live Pin Snippet textures (CPU `SharedPixelBuffer` + shared-iGPU
+/// DX12 texture: `3 × ~960px` caps sustained cost to `<= ~21 MiB` on unified-memory laptops).
+pub const MAX_PIN_IMAGES_CACHED: usize = 3;
 
 /// Deduplication key for background `viewport ± radius` tile prefetch dispatches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -159,7 +160,7 @@ mod tests {
         let active: Vec<u64> = (1..=10).collect();
         enforce_pin_image_cap(&mut map, &active);
         assert_eq!(map.len(), MAX_PIN_IMAGES_CACHED);
-        for kept_id in 5..=10 {
+        for kept_id in 8..=10 {
             assert!(map.contains_key(&kept_id));
         }
         assert!(!map.contains_key(&1));

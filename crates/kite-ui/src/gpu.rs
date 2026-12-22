@@ -198,6 +198,12 @@ fn configure_low_power_env() {
         if std::env::var_os("WGPU_BACKEND").is_none() {
             std::env::set_var("WGPU_BACKEND", "dx12");
         }
+        // Skip the failing dynamic `dxcompiler.dll` probe under `Dx12Compiler::Auto`.
+        // Note: `wgpu-hal 30.0.2` has a no-op DX12 `PipelineCache` and `femtovg 0.28.0` caches
+        // pipelines in memory only, so cold `render: setup_complete` stays an upstream limit.
+        if std::env::var_os("WGPU_DX12_COMPILER").is_none() {
+            std::env::set_var("WGPU_DX12_COMPILER", "fxc");
+        }
         // Only bypasses Slint's redundant throwaway `any_wgpu30_adapters_with_gpu`
         // (`enumerate_adapters(DX12)`) probes; wgpu's real `request_adapter` still sets
         // `force_fallback_adapter: false` and reads `WGPU_POWER_PREF=low`.

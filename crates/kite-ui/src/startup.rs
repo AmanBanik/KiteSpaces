@@ -212,11 +212,11 @@ pub fn run_bootstrap_work(timer: &StartupTimer) -> BootstrapPayload {
     let bootstrap_start = Instant::now();
 
     let engine_start = Instant::now();
-    // Enforce a tightened 32 MiB / radius-1 tile budget at startup so 5 tabs + Split View
+    // Enforce a tightened 20 MiB / radius-1 tile budget at startup so 5 tabs + Split View
     // + Pin/OCR stay strictly under the 500 MB OS RSS ceiling on shared-memory iGPUs.
     let engine_cfg = PdfEngineConfig {
         cache_config: kite_core_types::CacheConfig {
-            max_bytes: 32 * 1024 * 1024,
+            max_bytes: 20 * 1024 * 1024,
             window_radius: 1,
         },
         ..PdfEngineConfig::default()

@@ -68,8 +68,8 @@ pub fn max_content_width_px(layouts: &[PageLayoutRect]) -> f32 {
 const PIN_CAPTURE_ZOOM_PCT: u16 = 250;
 
 /// Maximum pixel dimension along either edge for a captured Pin Snippet bitmap
-/// (`1280 px` caps buffer size to `<= 6.25 MiB`, saving 61% RAM vs `2048 px`).
-const MAX_PIN_CAPTURE_EDGE_PX: u32 = 1280;
+/// (`960 px` caps each raw buffer to `<= 3.5 MiB`, saving 44% RAM vs `1280 px`).
+const MAX_PIN_CAPTURE_EDGE_PX: u32 = 960;
 
 /// Laid-out page rectangle in document-canvas pixel coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -274,8 +274,8 @@ pub fn compose_visible_tiles(
 }
 
 /// Default maximum number of rotated and CV-filtered Slint [`Image`] handles cached in memory.
-/// Tightened (`20`) to keep 5-tab + Split View + Pin/OCR RSS strictly `< 500 MB`.
-pub const DEFAULT_TILE_IMAGE_CACHE_ENTRIES: usize = 20;
+/// Tightened (`12` single / `8` Split) to keep 5-tab + Split View + Pin RSS strictly `< 500 MB`.
+pub const DEFAULT_TILE_IMAGE_CACHE_ENTRIES: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ProcessedTileKey {
@@ -1089,30 +1089,41 @@ pub fn capture_region_rgba_with_options(
         }
     }
 
-    let (mut oriented, out_w, out_h) = rotate_rgba_buffer(&out, crop_w, crop_h, rotation_steps_cw);
+    let (mut oriented, out_w, out_h) = if rotation_steps_cw.is_multiple_of(4) {
+        (out, crop_w, crop_h)
+    } else {
+        rotate_rgba_buffer(&out, crop_w, crop_h, rotation_steps_cw)
+    };
     if filters.scan_clean || filters.page_dark_mode {
-        // Move `oriented` directly instead of cloning (avoids +16 MiB transient spike).
-        if let Some(mut img) = RgbaImage::from_raw(out_w, out_h, oriented) {
-            if filters.scan_clean {
-                if let Ok(deskewed) = deskew_image(&img, 10.0) {
-                    img = deskewed;
-                }
-                if let Ok(cleaned) = enhance_scanned_page(&img, 1.25, 228) {
-                    img = cleaned;
-                }
-            }
-            if filters.page_dark_mode {
-                if let Ok(dark) = diagram_preserving_dark_mode(&img) {
-                    img = dark;
-                }
-            }
-            oriented = img.into_raw();
-        } else {
-            return Err(UiError::InvalidPinRegion);
-        }
+        oriented = apply_capture_filters(oriented, out_w, out_h, filters)?;
     }
 
     Ok((oriented, out_w, out_h))
+}
+
+fn apply_capture_filters(
+    oriented: Vec<u8>,
+    out_w: u32,
+    out_h: u32,
+    filters: TileFilterOptions,
+) -> Result<Vec<u8>, UiError> {
+    let Some(mut img) = RgbaImage::from_raw(out_w, out_h, oriented) else {
+        return Err(UiError::InvalidPinRegion);
+    };
+    if filters.scan_clean {
+        if let Ok(deskewed) = deskew_image(&img, 10.0) {
+            img = deskewed;
+        }
+        if let Ok(cleaned) = enhance_scanned_page(&img, 1.25, 228) {
+            img = cleaned;
+        }
+    }
+    if filters.page_dark_mode {
+        if let Ok(dark) = diagram_preserving_dark_mode(&img) {
+            img = dark;
+        }
+    }
+    Ok(img.into_raw())
 }
 
 /// Captures a high-DPI (`250%`) cropped RGBA region from `engine`.

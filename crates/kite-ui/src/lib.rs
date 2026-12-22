@@ -1023,7 +1023,7 @@ impl AppController {
 
     fn ensure_page_text(&mut self, doc_id: DocId, page_index: PageIndex) -> &[TextCharBox] {
         if !self.page_text_cache.contains_key(&(doc_id, page_index)) {
-            if self.page_text_cache.len() >= 32 {
+            if self.page_text_cache.len() >= 16 {
                 self.page_text_cache.clear();
             }
             let chars = self
@@ -1040,7 +1040,7 @@ impl AppController {
 
     fn ensure_page_links(&mut self, doc_id: DocId, page_index: PageIndex) -> &[PdfPageLink] {
         if !self.page_links_cache.contains_key(&(doc_id, page_index)) {
-            if self.page_links_cache.len() >= 64 {
+            if self.page_links_cache.len() >= 32 {
                 self.page_links_cache.clear();
             }
             let links = self
@@ -2374,7 +2374,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             let mut ctrl = ctrl_rc.borrow_mut();
             toggle_split_in_workspace(&mut ctrl.workspace);
             perf_state::reset_compositor_prefetch_dedup();
-            let cap = if ctrl.workspace.split.enabled { 14 } else { 20 };
+            let cap = if ctrl.workspace.split.enabled { 8 } else { 12 };
             ctrl.tile_image_cache.set_max_entries(cap);
             drop(ctrl);
             sync_weak_ui(&ctrl_rc, &weak);
