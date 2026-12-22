@@ -7,6 +7,45 @@ import {
     UiTile,
 } from "theme.slint";
 import { SketchOverlay } from "sketch_overlay.slint";
+import { KiteIcon, KiteIcons } from "icons.slint";
+
+component KbdShortcut inherits HorizontalLayout {
+    in property <string> keys;
+    in property <string> desc;
+
+    spacing: 5px;
+    alignment: center;
+
+    Rectangle {
+        height: 20px;
+        border-radius: 5px;
+        background: KiteTheme.sidebar-bg;
+        border-width: 1px;
+        border-color: KiteTheme.accent-border-soft;
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            alignment: center;
+            Text {
+                text: root.keys;
+                color: KiteTheme.accent;
+                font-family: KiteTheme.font-mono;
+                font-size: 9.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    Text {
+        text: root.desc;
+        color: KiteTheme.text-secondary;
+        font-family: KiteTheme.font-sans;
+        font-size: 10.5px;
+        vertical-alignment: center;
+    }
+}
 
 export component Viewport inherits Rectangle {
     in property <int> pane-id: 0;
@@ -112,11 +151,22 @@ export component Viewport inherits Rectangle {
             alignment: center;
 
             Rectangle {
-                width: 360px;
+                width: min(396px, max(300px, root.width - 32px));
                 border-radius: KiteTheme.radius-lg;
-                background: KiteTheme.elevated-bg;
+                background: KiteTheme.glass-bg;
+                backdrop-blur: KiteTheme.glass-blur;
                 border-width: 1px;
-                border-color: KiteTheme.hairline-strong;
+                border-color: KiteTheme.accent-border;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: KiteTheme.paper-shadow;
+
+                Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: parent.width - 2px;
+                    height: 1px;
+                    background: KiteTheme.specular-top;
+                }
 
                 VerticalLayout {
                     padding: 30px;
@@ -207,13 +257,24 @@ export component Viewport inherits Rectangle {
                         }
                     }
 
-                    Text {
-                        text: "Ctrl+O Open · Ctrl+S Save · Ctrl+\\ Split · F1 Help";
-                        color: KiteTheme.text-muted;
-                        font-family: KiteTheme.font-mono;
-                        font-size: 10px;
-                        horizontal-alignment: center;
-                        overflow: elide;
+                    VerticalLayout {
+                        spacing: 6px;
+                        padding-top: 2px;
+                        alignment: center;
+
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: center;
+                            KbdShortcut { keys: "Ctrl+O"; desc: "Open"; }
+                            KbdShortcut { keys: "Ctrl+S"; desc: "Save"; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 14px;
+                            alignment: center;
+                            KbdShortcut { keys: "Ctrl+\\"; desc: "Split"; }
+                            KbdShortcut { keys: "F1"; desc: "Help"; }
+                        }
                     }
 
                     if (root.recent-files.length > 0): VerticalLayout {
@@ -235,8 +296,11 @@ export component Viewport inherits Rectangle {
                             border-radius: KiteTheme.radius-sm;
                             background: rec-touch.has-hover ? KiteTheme.accent-soft : KiteTheme.sidebar-bg;
                             border-width: 1px;
-                            border-color: KiteTheme.hairline;
+                            border-color: rec-touch.has-hover ? KiteTheme.accent-border : KiteTheme.accent-border-soft;
                             clip: true;
+
+                            animate background { duration: 110ms; easing: ease-out; }
+                            animate border-color { duration: 110ms; easing: ease-out; }
 
                             HorizontalLayout {
                                 width: 100%;
@@ -540,9 +604,12 @@ export component Viewport inherits Rectangle {
         width: 240px;
         height: 44px;
         border-radius: KiteTheme.radius-md;
-        background: KiteTheme.elevated-bg;
+        background: KiteTheme.glass-bg;
+        backdrop-blur: KiteTheme.glass-blur;
         border-width: 1px;
-        border-color: KiteTheme.accent;
+        border-color: KiteTheme.accent-border;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: KiteTheme.paper-shadow;
 
         HorizontalLayout {
             padding-left: 10px;
@@ -602,12 +669,13 @@ export component Viewport inherits Rectangle {
                 border-radius: KiteTheme.radius-sm;
                 background: cancel-txt-touch.has-hover ? KiteTheme.hover-bg : transparent;
 
-                Text {
-                    text: "×";
-                    color: KiteTheme.text-secondary;
-                    font-size: 13px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                KiteIcon {
+                    x: 6px;
+                    y: 8px;
+                    commands: KiteIcons.close;
+                    icon-size: 10px;
+                    stroke-w: 2.0px;
+                    icon-color: cancel-txt-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
                 }
 
                 cancel-txt-touch := TouchArea {
@@ -624,9 +692,10 @@ export component Viewport inherits Rectangle {
         y: 16px;
         height: 32px;
         border-radius: 16px;
-        background: KiteTheme.elevated-bg;
+        background: KiteTheme.glass-bg;
+        backdrop-blur: KiteTheme.glass-blur;
         border-width: 1px;
-        border-color: KiteTheme.hairline-strong;
+        border-color: KiteTheme.accent-border;
 
         HorizontalLayout {
             padding-left: 14px;

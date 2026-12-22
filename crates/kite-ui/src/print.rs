@@ -314,6 +314,38 @@ fn spool_to_os(
     Ok(())
 }
 
+/// Parses a 1-based print dialog page range (`"all"` mode `!= 1` returns `Ok(None)`).
+///
+/// # Errors
+/// Returns [`PrintError::InvalidPageRange`] when the range is empty, malformed, or out of bounds.
+pub fn parse_print_page_range(
+    mode: i32,
+    range_text: &str,
+    page_count: u32,
+) -> Result<Option<(u32, u32)>, PrintError> {
+    if mode != 1 {
+        return Ok(None);
+    }
+    let trimmed = range_text.trim();
+    if trimmed.is_empty() {
+        return Err(PrintError::InvalidPageRange { start: 0, end: 0 });
+    }
+    let (start_str, end_str) = match trimmed.split_once('-') {
+        Some((s, e)) => (s.trim(), e.trim()),
+        None => (trimmed, trimmed),
+    };
+    let start: u32 = start_str
+        .parse()
+        .map_err(|_| PrintError::InvalidPageRange { start: 0, end: 0 })?;
+    let end: u32 = end_str
+        .parse()
+        .map_err(|_| PrintError::InvalidPageRange { start, end: 0 })?;
+    if start == 0 || end == 0 || start > end || end > page_count.max(1) {
+        return Err(PrintError::InvalidPageRange { start, end });
+    }
+    Ok(Some((start, end)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

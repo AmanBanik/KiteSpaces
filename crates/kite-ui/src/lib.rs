@@ -88,12 +88,13 @@ use crate::input_state::{
 };
 use crate::ml_bridge::MlBridge;
 use crate::os_integration::{CliArgs, OsIntegrationError};
-use crate::print::{print_document, PrintError, PrintRequest};
+use crate::print::{parse_print_page_range, print_document, PrintError, PrintRequest};
 use crate::sketch_bridge::{
-    build_pane_sketch_overlays_2d, build_shape_element, collect_text_selection_in_drag,
-    compose_sketch_style_with_opacity, hit_test_editable_text, page_pt_to_viewport_px_2d,
-    save_tab_annotations_to_path, viewport_px_to_page_pt_2d, LiveSketchPreview, SKETCH_FILL_COLORS,
-    SKETCH_OPACITIES, SKETCH_STROKE_COLORS, SKETCH_STROKE_WIDTHS_PT,
+    apply_style_to_active_workspace, build_pane_sketch_overlays_2d, build_shape_element,
+    collect_text_selection_in_drag, compose_sketch_style_with_opacity, hit_test_editable_text,
+    page_pt_to_viewport_px_2d, save_tab_annotations_to_path, style_indices_from_element,
+    viewport_px_to_page_pt_2d, LiveSketchPreview, StylePatch, SKETCH_FILL_COLORS, SKETCH_OPACITIES,
+    SKETCH_STROKE_COLORS, SKETCH_STROKE_WIDTHS_PT,
 };
 use crate::snappy_controller::{
     auto_snappy_if_enabled, format_beautify_banner, resolve_lasso_page_rect, run_snappy_active_tab,
@@ -1600,11 +1601,14 @@ impl AppController {
     fn radial_menu_canvas_coords(&self) -> (f32, f32) {
         let mut x = self.stylus.radial_menu.center_x_px;
         let mut y = self.stylus.radial_menu.center_y_px;
-        if self.workspace.split.enabled && self.radial_pane == PaneId::Secondary {
-            let (pw, ph) = self.pane_viewports[0];
-            match self.workspace.split.orientation {
-                kite_core_types::SplitOrientation::Horizontal => x += pw + 5.0,
-                kite_core_types::SplitOrientation::Vertical | _ => y += ph + 5.0,
+        if self.workspace.split.enabled {
+            y += 28.0; // SplitPaneHeader height
+            if self.radial_pane == PaneId::Secondary {
+                let (pw, ph) = self.pane_viewports[0];
+                match self.workspace.split.orientation {
+                    kite_core_types::SplitOrientation::Horizontal => x += pw + 5.0,
+                    kite_core_types::SplitOrientation::Vertical | _ => y += ph + 5.0,
+                }
             }
         }
         (x, y)
@@ -1729,14 +1733,14 @@ impl AppController {
         let merge_labels: Vec<SharedString> = self
             .toolkit_merge_paths
             .iter()
-            .map(|p| path_display_label(p))
+            .map(|p| SharedString::from(dialogs::path_display_label(p)))
             .collect();
         window.set_toolkit_merge_files(ModelRc::from(Rc::new(VecModel::from(merge_labels))));
 
         let image_labels: Vec<SharedString> = self
             .toolkit_image_paths
             .iter()
-            .map(|p| path_display_label(p))
+            .map(|p| SharedString::from(dialogs::path_display_label(p)))
             .collect();
         window.set_toolkit_image_files(ModelRc::from(Rc::new(VecModel::from(image_labels))));
 
@@ -1770,7 +1774,7 @@ impl AppController {
             .workspace
             .recent_files
             .iter()
-            .map(|p| path_display_label(p))
+            .map(|p| SharedString::from(dialogs::path_display_label(p)))
             .collect();
         window.set_recent_files(ModelRc::from(Rc::new(VecModel::from(recent_labels))));
     }
@@ -2392,7 +2396,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     .map(|t| (t.doc_id, t.current_page));
                 if close_split_pane_in_workspace(&mut ctrl.workspace, pane_id) {
                     perf_state::reset_compositor_prefetch_dedup();
-                    let cap = if ctrl.workspace.split.enabled { 14 } else { 20 };
+                    let cap = if ctrl.workspace.split.enabled { 8 } else { 12 };
                     ctrl.tile_image_cache.set_max_entries(cap);
                     ctrl.stylus.clear_selection();
                     ctrl.pane_loading.finish_loading(closing_pane);
@@ -3103,93 +3107,66 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         });
     }
 
-    {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
-        window.on_select_color(move |color_idx| {
-            if let Ok(idx) = usize::try_from(color_idx) {
-                ctrl_rc.borrow_mut().stroke_color_idx = idx % SKETCH_STROKE_COLORS.len();
-            }
-            sync_weak_ui(&ctrl_rc, &weak);
-        });
+    macro_rules! wire_style_cb {
+        ($method:ident, |$c:ident $(, $arg:ident)?| $patch:expr) => {{
+            let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
+            window.$method(move |$($arg)?| {
+                {
+                    let mut guard = ctrl_rc.borrow_mut();
+                    let $c = &mut *guard;
+                    let patch = $patch;
+                    apply_style_to_active_workspace(&mut $c.workspace, &mut $c.stylus, patch);
+                }
+                sync_weak_ui(&ctrl_rc, &weak);
+            });
+        }};
     }
-
-    {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
-        window.on_select_fill_color(move |color_idx| {
-            if let Ok(idx) = usize::try_from(color_idx) {
-                ctrl_rc.borrow_mut().fill_color_idx = idx % SKETCH_FILL_COLORS.len();
-            }
-            sync_weak_ui(&ctrl_rc, &weak);
-        });
-    }
-
-    {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
-        window.on_cycle_fill_style(move || {
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.fill_style_idx = (ctrl.fill_style_idx + 1) % 4;
-            }
-            sync_weak_ui(&ctrl_rc, &weak);
-        });
-    }
-
-    {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
-        window.on_cycle_stroke_pattern(move || {
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.stroke_pattern_idx = (ctrl.stroke_pattern_idx + 1) % 3;
-            }
-            sync_weak_ui(&ctrl_rc, &weak);
-        });
-    }
-
-    {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
-        window.on_cycle_stroke_width(move || {
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.stroke_width_idx = (ctrl.stroke_width_idx + 1) % SKETCH_STROKE_WIDTHS_PT.len();
-            }
-            sync_weak_ui(&ctrl_rc, &weak);
-        });
-    }
-
-    {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
-        window.on_cycle_stroke_opacity(move || {
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.stroke_opacity_idx = (ctrl.stroke_opacity_idx + 1) % SKETCH_OPACITIES.len();
-                let is_hilite = ctrl.stroke_opacity_idx == 1;
-                ctrl.status_banner = if is_hilite {
-                    String::from("Highlighter mode ON (42% translucent ink/shapes)")
-                } else {
-                    String::from("Opaque ink mode (100% opacity)")
-                };
-            }
-            sync_weak_ui(&ctrl_rc, &weak);
-        });
-    }
-
-    {
-        let ctrl_rc = Rc::clone(controller);
-        let weak = weak_win.clone();
-        window.on_reroll_seed(move || {
-            {
-                let mut ctrl = ctrl_rc.borrow_mut();
-                ctrl.sketch_seed = ctrl.sketch_seed.wrapping_add(1).max(1);
-            }
-            sync_weak_ui(&ctrl_rc, &weak);
-        });
-    }
+    wire_style_cb!(on_select_color, |c, raw| {
+        let i = usize::try_from(raw).unwrap_or(0) % SKETCH_STROKE_COLORS.len();
+        c.stroke_color_idx = i;
+        StylePatch::StrokeColor(i)
+    });
+    wire_style_cb!(on_select_fill_color, |c, raw| {
+        let i = usize::try_from(raw).unwrap_or(0) % SKETCH_FILL_COLORS.len();
+        c.fill_color_idx = i;
+        if i != 0 && c.fill_style_idx == 0 {
+            c.fill_style_idx = 1;
+        }
+        StylePatch::FillColor {
+            color_idx: i,
+            fill_style_idx: c.fill_style_idx,
+        }
+    });
+    wire_style_cb!(on_cycle_fill_style, |c| {
+        c.fill_style_idx = (c.fill_style_idx + 1) % 4;
+        StylePatch::FillStyle {
+            fill_style_idx: c.fill_style_idx,
+            fill_color_idx: c.fill_color_idx,
+        }
+    });
+    wire_style_cb!(on_cycle_stroke_pattern, |c| {
+        c.stroke_pattern_idx = (c.stroke_pattern_idx + 1) % 3;
+        StylePatch::StrokePattern(c.stroke_pattern_idx)
+    });
+    wire_style_cb!(on_cycle_stroke_width, |c| {
+        c.stroke_width_idx = (c.stroke_width_idx + 1) % SKETCH_STROKE_WIDTHS_PT.len();
+        StylePatch::StrokeWidth(c.stroke_width_idx)
+    });
+    wire_style_cb!(on_cycle_stroke_opacity, |c| {
+        c.stroke_opacity_idx = (c.stroke_opacity_idx + 1) % SKETCH_OPACITIES.len();
+        StylePatch::StrokeOpacity(c.stroke_opacity_idx)
+    });
+    wire_style_cb!(on_reroll_seed, |c| {
+        c.sketch_seed = c.sketch_seed.wrapping_add(1).max(1);
+        StylePatch::Seed(c.sketch_seed)
+    });
+    wire_style_cb!(on_select_annotation_font, |_c, raw| {
+        let idx = u8::try_from(raw.clamp(0, 3)).unwrap_or(0);
+        StylePatch::FontFamily(appearance::annotation_font_from_index(idx))
+    });
+    wire_style_cb!(on_step_annotation_font_size, |_c, size_pt| {
+        StylePatch::FontSize(size_pt)
+    });
 
     {
         let ctrl_rc = Rc::clone(controller);
@@ -3240,6 +3217,15 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     {
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
+        window.on_radial_dismiss_secondary(move || {
+            if !stylus::suppress_recent_two_finger_barrel(250) {
+                ctrl_rc.borrow_mut().stylus.radial_menu.open = false;
+                sync_weak_ui(&ctrl_rc, &weak);
+            }
+        });
+    }
+    {
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_radial_dismiss(move || {
             ctrl_rc.borrow_mut().stylus.close_radial_menu();
             sync_weak_ui(&ctrl_rc, &weak);
@@ -4444,6 +4430,32 @@ fn commit_and_maybe_auto_beautify(ctrl: &mut AppController, pane: PaneId, elemen
     }
 }
 
+fn sync_style_indices_for_selection(
+    ctrl: &mut AppController,
+    pane: PaneId,
+    tab_id: TabId,
+    element_id: Option<kite_sketch::ElementId>,
+) {
+    let Some(elem) = element_id.and_then(|id| {
+        ctrl.workspace
+            .tab_for_pane(pane)
+            .filter(|t| t.tab_id == tab_id)
+            .and_then(|t| t.annotations.elements.iter().find(|e| e.id == id))
+    }) else {
+        ctrl.pre_drag_snapshot = None;
+        return;
+    };
+    (
+        ctrl.stroke_color_idx,
+        ctrl.fill_color_idx,
+        ctrl.fill_style_idx,
+        ctrl.stroke_pattern_idx,
+        ctrl.stroke_width_idx,
+        ctrl.stroke_opacity_idx,
+        ctrl.sketch_seed,
+    ) = style_indices_from_element(elem);
+}
+
 fn apply_stylus_action(
     ctrl: &mut AppController,
     pane: PaneId,
@@ -4523,9 +4535,7 @@ fn apply_stylus_action(
             }
         }
         StylusAction::ElementSelected { element_id, .. } => {
-            if element_id.is_none() {
-                ctrl.pre_drag_snapshot = None;
-            }
+            sync_style_indices_for_selection(ctrl, pane, tab_id, element_id);
         }
         StylusAction::ElementDragCommitted { moved, .. } => {
             if moved {
@@ -5896,14 +5906,6 @@ fn sync_password_validation_ui(
     window.set_password_strength_label(SharedString::from(status.strength_label.as_str()));
 }
 
-fn path_display_label(path: &Path) -> SharedString {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map_or_else(|| path.display().to_string(), ToOwned::to_owned);
-    SharedString::from(name)
-}
-
 fn install_hardware_touch_hook(window: &MainWindow, controller: &Rc<RefCell<AppController>>) {
     use slint::winit_030::winit::event::{TouchPhase, WindowEvent};
     use slint::winit_030::{EventResult, WinitWindowAccessor};
@@ -5944,41 +5946,45 @@ fn install_hardware_touch_hook(window: &MainWindow, controller: &Rc<RefCell<AppC
                             ctrl.sync_ui(&win);
                         }
                     }
+                } else if let Some(c) = ctrl_rc.borrow_mut().touch_tracker.take_two_finger_tap() {
+                    let mut ctrl = ctrl_rc.borrow_mut();
+                    let blocked = ctrl.setup_dialog_open
+                        || ctrl.shortcuts_dialog_open
+                        || ctrl.toolkit_dialog_open
+                        || ctrl.print_dialog_open
+                        || ctrl.password_dialog_open
+                        || ctrl.pending_confirm.is_some();
+                    if !blocked {
+                        let pane = ctrl.workspace.split.active_pane;
+                        let layout = stylus::PaneTapLayout {
+                            zen_mode: ctrl.workspace.zen_mode,
+                            sidebar_open: ctrl.workspace.sidebar_open,
+                            split_enabled: ctrl.workspace.split.enabled,
+                            split_horizontal: ctrl.workspace.split.orientation
+                                == kite_core_types::SplitOrientation::Horizontal,
+                            is_secondary: pane == PaneId::Secondary,
+                            primary_pane_wh: ctrl.pane_viewports[0],
+                        };
+                        let (lx, ly) = stylus::window_tap_to_pane_coords(c, layout);
+                        let opening = !ctrl.stylus.radial_menu.open;
+                        if opening {
+                            stylus::record_two_finger_radial_open();
+                        }
+                        ctrl.radial_pane = ctrl.workspace.split.active_pane;
+                        ctrl.stylus.radial_menu = stylus::RadialMenuState {
+                            open: opening,
+                            center_x_px: lx,
+                            center_y_px: ly,
+                            active_tool: ctrl.stylus.active_tool,
+                        };
+                        if let Some(win) = weak_win.upgrade() {
+                            ctrl.sync_ui(&win);
+                        }
+                    }
                 }
             }
             EventResult::Propagate
         });
-}
-
-fn parse_print_page_range(
-    mode: i32,
-    range_text: &str,
-    page_count: u32,
-) -> Result<Option<(u32, u32)>, UiError> {
-    if mode != 1 {
-        return Ok(None);
-    }
-    let trimmed = range_text.trim();
-    if trimmed.is_empty() {
-        return Err(UiError::Print(PrintError::InvalidPageRange {
-            start: 0,
-            end: 0,
-        }));
-    }
-    let (start_str, end_str) = match trimmed.split_once('-') {
-        Some((s, e)) => (s.trim(), e.trim()),
-        None => (trimmed, trimmed),
-    };
-    let start: u32 = start_str
-        .parse()
-        .map_err(|_| UiError::Print(PrintError::InvalidPageRange { start: 0, end: 0 }))?;
-    let end: u32 = end_str
-        .parse()
-        .map_err(|_| UiError::Print(PrintError::InvalidPageRange { start, end: 0 }))?;
-    if start == 0 || end == 0 || start > end || end > page_count.max(1) {
-        return Err(UiError::Print(PrintError::InvalidPageRange { start, end }));
-    }
-    Ok(Some((start, end)))
 }
 
 /// Builds a [`PrintRequest`] for `tab` from Print modal options, materializing

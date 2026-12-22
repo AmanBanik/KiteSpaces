@@ -38,9 +38,13 @@ export component KitePopover inherits Rectangle {
             ? (root.anchor-x + root.anchor-w - root.card-width)
             : root.anchor-x;
         property <length> clamped-x: clamp(self.raw-x, 8px, max(8px, root.width - root.card-width - 8px));
-        property <length> card-h: min(max(36px, body.preferred-height + 12px), max(36px, root.height - 64px));
+        property <length> above-gap: 18px; // 6px pill inset + 12px clean air above dock
+        property <length> max-h: root.anchor-above
+            ? max(36px, root.anchor-y - self.above-gap - 8px)
+            : max(36px, root.height - root.anchor-y - 16px);
+        property <length> card-h: min(max(36px, body.preferred-height + 16px), self.max-h);
         property <length> target-y: root.anchor-above
-            ? max(8px, root.anchor-y - self.card-h - 6px)
+            ? max(8px, root.anchor-y - self.card-h - self.above-gap)
             : clamp(root.anchor-y, 8px, max(8px, root.height - self.card-h - 8px));
 
         x: self.clamped-x;
@@ -53,8 +57,8 @@ export component KitePopover inherits Rectangle {
         background: KiteTheme.glass-bg;
         backdrop-blur: KiteTheme.glass-blur;
         border-width: 1px;
-        border-color: KiteTheme.hairline-strong;
-        drop-shadow-blur: 20px;
+        border-color: KiteTheme.accent-border;
+        drop-shadow-blur: 22px;
         drop-shadow-color: KiteTheme.paper-shadow;
 
         animate opacity { duration: 120ms; easing: ease-out; }
@@ -78,13 +82,14 @@ export component KitePopover inherits Rectangle {
         Flickable {
             width: 100%;
             height: 100%;
-            interactive: body.preferred-height + 12px > parent.height;
-            content-height: body.preferred-height + 12px;
+            interactive: body.preferred-height + 16px > parent.height;
+            content-height: body.preferred-height + 16px;
 
             body := VerticalLayout {
                 x: 6px;
                 y: 6px;
                 width: root.card-width - 12px;
+                padding-bottom: 4px;
                 spacing: 2px;
                 @children
             }

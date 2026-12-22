@@ -214,9 +214,12 @@ export component PrintDialog inherits Rectangle {
                 modal-card := Rectangle {
                     width: min(448px, root.width - 32px);
                     border-radius: KiteTheme.radius-lg;
-                    background: KiteTheme.elevated-bg;
+                    background: KiteTheme.glass-bg;
+                    backdrop-blur: KiteTheme.glass-blur;
                     border-width: 1px;
-                    border-color: KiteTheme.hairline-strong;
+                    border-color: KiteTheme.accent-border;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-color: KiteTheme.paper-shadow;
                     clip: true;
 
                     // Prevent card surface clicks from reaching scrim

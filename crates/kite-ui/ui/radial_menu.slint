@@ -24,6 +24,7 @@ export component RadialPieMenu inherits Rectangle {
     callback toggle-auto-beautify();
     callback exit-zen();
     callback dismiss();
+    callback dismiss-secondary();
 
     property <length> menu-size: 248px;
     property <length> half-size: 124px;
@@ -52,6 +53,11 @@ export component RadialPieMenu inherits Rectangle {
         width: 100%;
         height: 100%;
         clicked => { root.dismiss(); }
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right) {
+                root.dismiss-secondary();
+            }
+        }
     }
 
     Rectangle {
@@ -63,9 +69,9 @@ export component RadialPieMenu inherits Rectangle {
         background: KiteTheme.glass-bg;
         backdrop-blur: KiteTheme.glass-blur;
         border-width: 1px;
-        border-color: KiteTheme.hairline-strong;
+        border-color: KiteTheme.accent-border;
         opacity: root.rollout-progress;
-        drop-shadow-blur: 22px;
+        drop-shadow-blur: 24px;
         drop-shadow-color: KiteTheme.paper-shadow;
 
         TouchArea { width: 100%; height: 100%; }
@@ -113,7 +119,7 @@ export component RadialPieMenu inherits Rectangle {
                 ? KiteTheme.accent-soft
                 : (slice-touch.has-hover ? KiteTheme.hover-bg : transparent);
             border-width: is-selected ? 1px : 0px;
-            border-color: is-selected ? KiteTheme.focus-ring : transparent;
+            border-color: is-selected ? KiteTheme.accent-border : transparent;
 
             animate background { duration: 110ms; easing: ease-out; }
             animate width { duration: 90ms; easing: ease-out; }
@@ -196,8 +202,8 @@ export component RadialPieMenu inherits Rectangle {
         background: KiteTheme.glass-bg;
         backdrop-blur: KiteTheme.glass-blur;
         border-width: 1px;
-        border-color: KiteTheme.hairline-strong;
-        drop-shadow-blur: 14px;
+        border-color: KiteTheme.accent-border;
+        drop-shadow-blur: 16px;
         drop-shadow-color: KiteTheme.paper-shadow;
 
         TouchArea { }

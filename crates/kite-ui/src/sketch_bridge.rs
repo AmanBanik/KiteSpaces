@@ -19,21 +19,22 @@ use crate::UiError;
 /// Default maximum number of undo/redo snapshots retained per open tab.
 const DEFAULT_UNDO_HISTORY_LIMIT: usize = 64;
 
-pub(crate) const SKETCH_STROKE_COLORS: [Rgba8; 5] = [
-    Rgba8::new(30, 41, 59, 255),
-    Rgba8::new(10, 132, 255, 255),
-    Rgba8::new(239, 68, 68, 255),
-    Rgba8::new(16, 185, 129, 255),
-    Rgba8::new(245, 158, 11, 255),
+pub(crate) const SKETCH_STROKE_COLORS: [Rgba8; 6] = [
+    Rgba8::new(17, 24, 39, 255),   // 0: #111827 slate
+    Rgba8::new(220, 38, 38, 255),  // 1: #dc2626 red
+    Rgba8::new(37, 99, 235, 255),  // 2: #2563eb blue
+    Rgba8::new(22, 163, 74, 255),  // 3: #16a34a green
+    Rgba8::new(217, 119, 6, 255),  // 4: #d97706 amber
+    Rgba8::new(147, 51, 234, 255), // 5: #9333ea purple
 ];
 
 pub(crate) const SKETCH_FILL_COLORS: [Option<Rgba8>; 6] = [
-    None,
-    Some(Rgba8::new(147, 197, 253, 255)),
-    Some(Rgba8::new(252, 211, 77, 255)),
-    Some(Rgba8::new(134, 239, 172, 255)),
-    Some(Rgba8::new(253, 164, 175, 255)),
-    Some(Rgba8::new(203, 213, 225, 255)),
+    None,                                 // 0: transparent / auto
+    Some(Rgba8::new(254, 240, 138, 255)), // 1: #fef08a yellow
+    Some(Rgba8::new(186, 230, 253, 255)), // 2: #bae6fd blue
+    Some(Rgba8::new(187, 247, 208, 255)), // 3: #bbf7d0 green
+    Some(Rgba8::new(254, 205, 211, 255)), // 4: #fecdd3 rose
+    Some(Rgba8::new(233, 213, 255, 255)), // 5: #e9d5ff purple
 ];
 
 pub(crate) const SKETCH_STROKE_WIDTHS_PT: [f32; 3] = [1.5, 2.5, 4.5];
@@ -1196,6 +1197,225 @@ pub fn save_tab_annotations_to_path(
     Ok(())
 }
 
+/// Live style mutation dispatched from `Style ▾` or `Text ▾` onto the selected annotation.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StylePatch {
+    /// Update stroke color to `SKETCH_STROKE_COLORS[idx]`.
+    StrokeColor(usize),
+    /// Update fill color to `SKETCH_FILL_COLORS[idx]` (uses current/default fill style).
+    FillColor {
+        /// Index into `SKETCH_FILL_COLORS`.
+        color_idx: usize,
+        /// Current toolbar fill style index (used if switching from `None`).
+        fill_style_idx: usize,
+    },
+    /// Update fill style (`0=None, 1=Solid, 2=Hachure, 3=CrossHatch`).
+    FillStyle {
+        /// Index into fill styles.
+        fill_style_idx: usize,
+        /// Current toolbar fill color index.
+        fill_color_idx: usize,
+    },
+    /// Update stroke pattern (`0=Solid, 1=Dashed, 2=Dotted`).
+    StrokePattern(usize),
+    /// Update stroke width from `SKETCH_STROKE_WIDTHS_PT`.
+    StrokeWidth(usize),
+    /// Update opacity from `SKETCH_OPACITIES`.
+    StrokeOpacity(usize),
+    /// Set deterministic roughness seed.
+    Seed(u64),
+    /// Update annotation font family on `FreeText` / `Callout` elements.
+    FontFamily(SketchFontFamily),
+    /// Update annotation font size (clamped) on `FreeText` / `Callout` elements.
+    FontSize(f32),
+}
+
+/// Result of attempting to apply a [`StylePatch`] to the currently selected annotation.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StyleApplyOutcome {
+    /// No annotation is selected; tool default updated only.
+    NoSelection,
+    /// Selected ID no longer exists in the active tab (caller should clear selection).
+    StaleSelection,
+    /// Element matched but the requested property was unchanged or inapplicable.
+    Unchanged,
+    /// Element mutated, undo snapshot recorded, and tab marked dirty.
+    Updated,
+}
+
+fn fill_rgba_for_style(base: Rgba8, fill_style_idx: usize) -> (FillStyle, Option<Rgba8>) {
+    match fill_style_idx % 4 {
+        1 => (
+            FillStyle::Solid,
+            Some(Rgba8::new(base.r, base.g, base.b, 72)),
+        ),
+        2 => (
+            FillStyle::Hachure,
+            Some(Rgba8::new(base.r, base.g, base.b, 185)),
+        ),
+        3 => (
+            FillStyle::CrossHatch,
+            Some(Rgba8::new(base.r, base.g, base.b, 185)),
+        ),
+        _ => (FillStyle::None, None),
+    }
+}
+
+/// Applies `patch` live to `selected_id` in `tab`, pushing a delta-compressed undo snapshot
+/// and marking `tab.dirty = true` only when the element actually changes.
+pub fn apply_style_patch_to_selected(
+    tab: &mut crate::workspace::TabDocument,
+    selected_id: Option<ElementId>,
+    patch: StylePatch,
+) -> StyleApplyOutcome {
+    let Some(id) = selected_id else {
+        return StyleApplyOutcome::NoSelection;
+    };
+    let Some(pos) = tab.annotations.elements.iter().position(|e| e.id == id) else {
+        return StyleApplyOutcome::StaleSelection;
+    };
+    let before = tab.annotations.elements[pos].clone();
+    let mut after = before.clone();
+
+    match patch {
+        StylePatch::StrokeColor(idx) => {
+            after.style.stroke = SKETCH_STROKE_COLORS[idx % SKETCH_STROKE_COLORS.len()];
+        }
+        StylePatch::FillColor {
+            color_idx,
+            fill_style_idx,
+        } => {
+            let effective_style =
+                if fill_style_idx % 4 == 0 && color_idx % SKETCH_FILL_COLORS.len() != 0 {
+                    1
+                } else {
+                    fill_style_idx % 4
+                };
+            let base = SKETCH_FILL_COLORS[color_idx % SKETCH_FILL_COLORS.len()]
+                .unwrap_or(after.style.stroke);
+            let (fs, fill) = fill_rgba_for_style(base, effective_style);
+            after.style.fill_style = fs;
+            after.style.fill = fill;
+        }
+        StylePatch::FillStyle {
+            fill_style_idx,
+            fill_color_idx,
+        } => {
+            let base = SKETCH_FILL_COLORS[fill_color_idx % SKETCH_FILL_COLORS.len()]
+                .unwrap_or(after.style.stroke);
+            let (fs, fill) = fill_rgba_for_style(base, fill_style_idx);
+            after.style.fill_style = fs;
+            after.style.fill = fill;
+        }
+        StylePatch::StrokePattern(idx) => {
+            after.style.stroke_pattern = match idx % 3 {
+                1 => StrokePattern::Dashed,
+                2 => StrokePattern::Dotted,
+                _ => StrokePattern::Solid,
+            };
+        }
+        StylePatch::StrokeWidth(idx) => {
+            after.style.stroke_width_pt =
+                SKETCH_STROKE_WIDTHS_PT[idx % SKETCH_STROKE_WIDTHS_PT.len()];
+        }
+        StylePatch::StrokeOpacity(idx) => {
+            after.style.opacity = SKETCH_OPACITIES[idx % SKETCH_OPACITIES.len()];
+        }
+        StylePatch::Seed(seed) => {
+            after.seed = seed.max(1);
+        }
+        StylePatch::FontFamily(font) => match &mut after.kind {
+            SketchKind::FreeText { font: f, .. } | SketchKind::Callout { font: f, .. } => {
+                *f = font;
+            }
+            _ => return StyleApplyOutcome::Unchanged,
+        },
+        StylePatch::FontSize(size_pt) => {
+            let clamped = crate::appearance::clamp_annotation_font_size(size_pt);
+            match &mut after.kind {
+                SketchKind::FreeText { font_size_pt, .. }
+                | SketchKind::Callout { font_size_pt, .. } => {
+                    *font_size_pt = clamped;
+                }
+                _ => return StyleApplyOutcome::Unchanged,
+            }
+        }
+    }
+
+    if after == before {
+        return StyleApplyOutcome::Unchanged;
+    }
+    tab.undo_redo.push_snapshot(&tab.annotations);
+    tab.annotations.elements[pos] = after;
+    tab.dirty = true;
+    StyleApplyOutcome::Updated
+}
+
+/// Applies `patch` to the active pane's selected annotation, clearing stale selections.
+pub fn apply_style_to_active_workspace(
+    ws: &mut crate::workspace::WorkspaceState,
+    stylus: &mut crate::stylus::StylusRouter,
+    patch: StylePatch,
+) {
+    let pane = ws.split.active_pane;
+    let Some(tab) = ws.tab_for_pane_mut(pane) else {
+        return;
+    };
+    if apply_style_patch_to_selected(tab, stylus.selected_element_id, patch)
+        == StyleApplyOutcome::StaleSelection
+    {
+        stylus.clear_selection();
+    }
+}
+
+/// Maps an existing [`SketchElement`]'s style back onto toolbar indices for live UI readouts.
+pub fn style_indices_from_element(
+    elem: &SketchElement,
+) -> (usize, usize, usize, usize, usize, usize, u64) {
+    let stroke_idx = SKETCH_STROKE_COLORS
+        .iter()
+        .position(|c| *c == elem.style.stroke)
+        .unwrap_or(0);
+    let fill_idx = elem.style.fill.map_or(0, |f| {
+        SKETCH_FILL_COLORS
+            .iter()
+            .position(|opt| opt.is_some_and(|c| c.r == f.r && c.g == f.g && c.b == f.b))
+            .unwrap_or(0)
+    });
+    let fill_style_idx = match elem.style.fill_style {
+        FillStyle::Solid => 1,
+        FillStyle::Hachure => 2,
+        FillStyle::CrossHatch => 3,
+        _ => 0,
+    };
+    let pattern_idx = match elem.style.stroke_pattern {
+        StrokePattern::Dashed => 1,
+        StrokePattern::Dotted => 2,
+        _ => 0,
+    };
+    let width_idx = SKETCH_STROKE_WIDTHS_PT
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            (*a - elem.style.stroke_width_pt)
+                .abs()
+                .total_cmp(&(*b - elem.style.stroke_width_pt).abs())
+        })
+        .map_or(1, |(i, _)| i);
+    let opacity_idx = usize::from(elem.style.opacity < 0.75);
+    (
+        stroke_idx,
+        fill_idx,
+        fill_style_idx,
+        pattern_idx,
+        width_idx,
+        opacity_idx,
+        elem.seed.max(1),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use kite_core_types::ReadingMode;
@@ -1677,26 +1897,124 @@ mod tests {
 
     #[test]
     fn compose_sketch_style_combines_charcoal_stroke_pastel_fill_and_dashed_pattern() {
-        let style = compose_sketch_style(0, 1, 2, 1, 1);
-        assert_eq!(style.stroke, Rgba8::new(30, 41, 59, 255));
-        assert_eq!(style.fill, Some(Rgba8::new(147, 197, 253, 185)));
+        let style = compose_sketch_style(0, 2, 2, 1, 1);
+        assert_eq!(style.stroke, Rgba8::new(17, 24, 39, 255));
+        assert_eq!(style.fill, Some(Rgba8::new(186, 230, 253, 185)));
         assert_eq!(style.fill_style, FillStyle::Hachure);
         assert_eq!(style.stroke_pattern, StrokePattern::Dashed);
         assert!((style.stroke_width_pt - 2.5).abs() < f32::EPSILON);
 
         let solid_sage = compose_sketch_style(0, 3, 1, 0, 2);
-        assert_eq!(solid_sage.fill, Some(Rgba8::new(134, 239, 172, 72)));
+        assert_eq!(solid_sage.fill, Some(Rgba8::new(187, 247, 208, 72)));
         assert_eq!(solid_sage.fill_style, FillStyle::Solid);
         assert_eq!(solid_sage.stroke_pattern, StrokePattern::Dotted);
     }
 
     #[test]
     fn compose_sketch_style_auto_fill_matches_stroke_rgb() {
-        let style = compose_sketch_style(2, 0, 3, 2, 0);
-        assert_eq!(style.stroke, Rgba8::new(239, 68, 68, 255));
-        assert_eq!(style.fill, Some(Rgba8::new(239, 68, 68, 185)));
+        let style = compose_sketch_style(1, 0, 3, 2, 0);
+        assert_eq!(style.stroke, Rgba8::new(220, 38, 38, 255));
+        assert_eq!(style.fill, Some(Rgba8::new(220, 38, 38, 185)));
         assert_eq!(style.fill_style, FillStyle::CrossHatch);
         assert_eq!(style.stroke_pattern, StrokePattern::Solid);
+    }
+
+    #[test]
+    fn style_patch_mutates_selected_element_with_undo_and_handles_edge_cases() {
+        let mut ws = crate::workspace::WorkspaceState::new();
+        let tab_id = ws.open_tab(
+            1,
+            None,
+            &kite_core_types::DocumentMetadata {
+                title: Some(String::from("test.pdf")),
+                author: None,
+                subject: None,
+                creator: None,
+                producer: None,
+                page_count: 1,
+            },
+            vec![kite_core_types::PageMetrics {
+                page_index: 0,
+                width_pt: 612.0,
+                height_pt: 792.0,
+                rotation_deg: 0,
+            }],
+            Vec::new(),
+        );
+        let tab = ws
+            .tab_for_pane_mut(ws.split.active_pane)
+            .expect("tab exists");
+        let _ = tab_id;
+        let rect_id = 42_u64;
+        tab.annotations.add_element(SketchElement {
+            id: rect_id,
+            page_index: 0,
+            kind: SketchKind::Rectangle {
+                bounds: PageRectPt {
+                    left: 40.0,
+                    top: 40.0,
+                    right: 140.0,
+                    bottom: 100.0,
+                },
+                corner_radius_pt: 0.0,
+            },
+            style: compose_sketch_style(0, 0, 0, 1, 0),
+            seed: 1,
+        });
+        assert_eq!(
+            apply_style_patch_to_selected(tab, None, StylePatch::StrokeColor(1)),
+            StyleApplyOutcome::NoSelection
+        );
+        assert_eq!(
+            apply_style_patch_to_selected(tab, Some(999_999), StylePatch::StrokeColor(1)),
+            StyleApplyOutcome::StaleSelection
+        );
+        assert_eq!(
+            apply_style_patch_to_selected(
+                tab,
+                Some(rect_id),
+                StylePatch::FontFamily(SketchFontFamily::FiraCode)
+            ),
+            StyleApplyOutcome::Unchanged
+        );
+        assert_eq!(
+            apply_style_patch_to_selected(tab, Some(rect_id), StylePatch::StrokeColor(5)),
+            StyleApplyOutcome::Updated
+        );
+        assert!(tab.dirty);
+        assert_eq!(
+            tab.annotations.elements[0].style.stroke,
+            SKETCH_STROKE_COLORS[5]
+        );
+        assert_eq!(
+            apply_style_patch_to_selected(
+                tab,
+                Some(rect_id),
+                StylePatch::FillColor {
+                    color_idx: 2,
+                    fill_style_idx: 0
+                }
+            ),
+            StyleApplyOutcome::Updated
+        );
+        assert_eq!(
+            tab.annotations.elements[0].style.fill_style,
+            FillStyle::Solid
+        );
+        let idx = style_indices_from_element(&tab.annotations.elements[0]);
+        assert_eq!(idx.0, 5);
+        assert_eq!(idx.1, 2);
+        assert_eq!(idx.2, 1);
+        assert!(tab.undo_redo.undo(&mut tab.annotations));
+        assert_eq!(
+            tab.annotations.elements[0].style.fill_style,
+            FillStyle::None
+        );
+        assert!(tab.undo_redo.redo(&mut tab.annotations));
+        assert_eq!(
+            tab.annotations.elements[0].style.fill_style,
+            FillStyle::Solid
+        );
     }
 
     #[test]

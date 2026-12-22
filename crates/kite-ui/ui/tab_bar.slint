@@ -21,8 +21,8 @@ component GhostButton inherits Rectangle {
     background: root.active
         ? KiteTheme.accent-soft
         : (touch.has-hover ? KiteTheme.hover-bg : transparent);
-    border-width: root.active ? 1px : 0px;
-    border-color: root.active ? KiteTheme.focus-ring : transparent;
+    border-width: (root.active || touch.has-hover) ? 1px : 0px;
+    border-color: root.active ? KiteTheme.accent-border : (touch.has-hover ? KiteTheme.accent-border-soft : transparent);
 
     animate background { duration: 120ms; easing: ease-out; }
 
@@ -129,9 +129,10 @@ export component TabBar inherits Rectangle {
 
     height: 44px;
     background: KiteTheme.chrome-bg;
+    backdrop-blur: KiteTheme.glass-blur;
 
     changed width => {
-        root.show-wordmark = self.width >= 1040px;
+        root.show-wordmark = self.width >= 1160px;
     }
 
     HorizontalLayout {
@@ -154,7 +155,7 @@ export component TabBar inherits Rectangle {
             }
         }
 
-        // Brand emblem (+ wordmark on wide viewports >= 1040px)
+        // Brand emblem (+ wordmark on wide viewports >= 1160px)
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
@@ -205,27 +206,27 @@ export component TabBar inherits Rectangle {
 
         TopDivider {}
 
-        // Generous readable PDF tab strip (+41% @1280px, +90% @960px!)
+        // Generous flexible PDF tab strip (shrinks evenly down to 108px before scrolling)
         tab-scroll-clip := Rectangle {
-            min-width: 160px;
+            min-width: 200px;
             horizontal-stretch: 1;
             clip: true;
 
             tab-scroll := Flickable {
                 width: 100%;
                 height: 100%;
-                interactive: strip-row.preferred-width > tab-scroll-clip.width;
-                content-width: max(tab-scroll-clip.width, strip-row.preferred-width);
+                interactive: strip-row.needed-w > tab-scroll-clip.width;
+                content-width: max(tab-scroll-clip.width, strip-row.needed-w);
 
                 TouchArea {
                     width: parent.width;
                     height: parent.height;
                     scroll-event(ev) => {
                         let d = ev.delta-x != 0px ? ev.delta-x : ev.delta-y;
-                        if (d != 0px && strip-row.preferred-width > tab-scroll-clip.width) {
+                        if (d != 0px && strip-row.needed-w > tab-scroll-clip.width) {
                             tab-scroll.content-x = clamp(
                                 tab-scroll.content-x + d,
-                                min(0px, tab-scroll-clip.width - strip-row.preferred-width),
+                                min(0px, tab-scroll-clip.width - strip-row.needed-w),
                                 0px
                             );
                             return accept;
@@ -235,25 +236,30 @@ export component TabBar inherits Rectangle {
                 }
 
                 strip-row := HorizontalLayout {
+                    property <length> min-tab-w: 108px;
+                    property <length> needed-w: max(0px, root.tabs.length * (self.min-tab-w + 4px) - 4px);
+
+                    width: max(tab-scroll-clip.width, self.needed-w);
                     height: 100%;
                     spacing: 4px;
                     padding-top: 7px;
                     padding-bottom: 7px;
+                    alignment: start;
 
                     for tab[idx] in root.tabs: tab-pill := Rectangle {
                         property <length> drag-start-x: 0px;
                         property <bool> dragging: false;
 
                         height: 30px;
-                        min-width: 136px;
-                        max-width: 260px;
+                        min-width: 108px;
+                        max-width: 210px;
                         horizontal-stretch: 1;
                         border-radius: KiteTheme.radius-sm;
                         background: tab.active
                             ? KiteTheme.active-tab-bg
                             : (tab-touch.has-hover ? KiteTheme.hover-bg : transparent);
-                        border-width: tab.active ? 1px : 0px;
-                        border-color: tab.active ? KiteTheme.hairline-strong : transparent;
+                        border-width: (tab.active || tab-touch.has-hover) ? 1px : 0px;
+                        border-color: tab.active ? KiteTheme.accent-border : (tab-touch.has-hover ? KiteTheme.accent-border-soft : transparent);
 
                         animate background { duration: 120ms; easing: ease-out; }
 
@@ -320,7 +326,7 @@ export component TabBar inherits Rectangle {
                                     border-radius: 4px;
                                     background: KiteTheme.accent-soft;
                                     border-width: 1px;
-                                    border-color: KiteTheme.focus-ring;
+                                    border-color: KiteTheme.accent-border;
 
                                     HorizontalLayout {
                                         padding-left: 4px;
@@ -416,7 +422,7 @@ export component TabBar inherits Rectangle {
                 border-radius: KiteTheme.radius-sm;
                 background: KiteTheme.hover-bg;
                 border-width: 1px;
-                border-color: page-input.has-focus ? KiteTheme.accent : transparent;
+                border-color: page-input.has-focus ? KiteTheme.accent : KiteTheme.accent-border-soft;
 
                 HorizontalLayout {
                     padding-left: 6px;
@@ -535,11 +541,11 @@ export component TabBar inherits Rectangle {
         }
     }
 
-    // Specular 1px glass bottom hairline
+    // Specular 1px ~75%-accent bottom hairline
     Rectangle {
         y: parent.height - 1px;
         width: 100%;
         height: 1px;
-        background: KiteTheme.hairline-strong;
+        background: KiteTheme.accent-border;
     }
 }

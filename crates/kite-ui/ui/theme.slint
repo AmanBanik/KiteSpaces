@@ -107,40 +107,40 @@ export global KiteTheme {
         (dark-mode ? #0c1324 : #eef6fc);
 
     out property <color> chrome-bg:
-        accent-idx == 1 ? (dark-mode ? #121847eb : #f6fdfae8) :
-        accent-idx == 2 ? (dark-mode ? #1d3123eb : #faf7ede8) :
-        accent-idx == 3 ? (dark-mode ? #2b1624eb : #fff9f5e8) :
-        accent-idx == 4 ? (dark-mode ? #1e0d42eb : #fbf8ffe8) :
-        accent-idx == 5 ? (dark-mode ? #0c2936eb : #f8fcf7e8) :
-        (dark-mode ? #101b36eb : #f7fbffe8);
+        accent-idx == 1 ? (dark-mode ? #121847dc : #f6fdfadb) :
+        accent-idx == 2 ? (dark-mode ? #1d3123dc : #faf7eddb) :
+        accent-idx == 3 ? (dark-mode ? #2b1624dc : #fff9f5db) :
+        accent-idx == 4 ? (dark-mode ? #1e0d42dc : #fbf8ffdb) :
+        accent-idx == 5 ? (dark-mode ? #0c2936dc : #f8fcf7db) :
+        (dark-mode ? #101b36dc : #f7fbffdb);
 
     out property <color> sidebar-bg:
-        accent-idx == 1 ? (dark-mode ? #0f153ee6 : #eef9f4e6) :
-        accent-idx == 2 ? (dark-mode ? #192b1ee6 : #f2eee0e8) :
-        accent-idx == 3 ? (dark-mode ? #25121fe6 : #ffefe8e8) :
-        accent-idx == 4 ? (dark-mode ? #190b38e6 : #f3e8ffe6) :
-        accent-idx == 5 ? (dark-mode ? #0a222ee6 : #edf6eee6) :
-        (dark-mode ? #0e172ee6 : #f1f7fce8);
+        accent-idx == 1 ? (dark-mode ? #0f153ede : #eef9f4e0) :
+        accent-idx == 2 ? (dark-mode ? #192b1ede : #f2eee0e0) :
+        accent-idx == 3 ? (dark-mode ? #25121fde : #ffefe8e0) :
+        accent-idx == 4 ? (dark-mode ? #190b38de : #f3e8ffe0) :
+        accent-idx == 5 ? (dark-mode ? #0a222ede : #edf6eee0) :
+        (dark-mode ? #0e172ede : #f1f7fce0);
 
     out property <color> elevated-bg:
-        accent-idx == 1 ? (dark-mode ? #192059eb : #ffffffeb) :
-        accent-idx == 2 ? (dark-mode ? #24452ceb : #fffdf7eb) :
-        accent-idx == 3 ? (dark-mode ? #381b2deb : #ffffffeb) :
-        accent-idx == 4 ? (dark-mode ? #2e1065eb : #ffffffeb) :
-        accent-idx == 5 ? (dark-mode ? #103747eb : #ffffffeb) :
-        (dark-mode ? #162447eb : #ffffffeb);
+        accent-idx == 1 ? (dark-mode ? #192059d6 : #ffffffde) :
+        accent-idx == 2 ? (dark-mode ? #24452cd6 : #fffdf7de) :
+        accent-idx == 3 ? (dark-mode ? #381b2dd6 : #ffffffde) :
+        accent-idx == 4 ? (dark-mode ? #2e1065d6 : #ffffffde) :
+        accent-idx == 5 ? (dark-mode ? #103747d6 : #ffffffde) :
+        (dark-mode ? #162447d6 : #ffffffde);
 
-    // Translucent frosted acrylic glass fill for small floating overlays (popovers, dock, radial, toasts)
+    // 1.4× frosted acrylic glass fill for floating overlays (popovers, dock, radial, toasts, cards)
     out property <color> glass-bg:
-        accent-idx == 1 ? (dark-mode ? #141a4ed6 : #f7fdfae0) :
-        accent-idx == 2 ? (dark-mode ? #1d3626d6 : #fcfaf2e0) :
-        accent-idx == 3 ? (dark-mode ? #2f1626d6 : #fffaf7e0) :
-        accent-idx == 4 ? (dark-mode ? #220e4ad6 : #fcf9ffe0) :
-        accent-idx == 5 ? (dark-mode ? #0c2c3ad6 : #f6fbf5e0) :
-        (dark-mode ? #111d3ad6 : #f8fcffe0);
+        accent-idx == 1 ? (dark-mode ? #141a4ec9 : #f7fdfad1) :
+        accent-idx == 2 ? (dark-mode ? #1d3626d8 : #fcfaf2d1) :
+        accent-idx == 3 ? (dark-mode ? #2f1626c9 : #fffaf7d1) :
+        accent-idx == 4 ? (dark-mode ? #220e4ac9 : #fcf9ffd1) :
+        accent-idx == 5 ? (dark-mode ? #0c2c3ac9 : #f6fbf5d1) :
+        (dark-mode ? #111d3ac9 : #f8fcffd1);
 
-    out property <color> specular-top: dark-mode ? #ffffff26 : #ffffffbb;
-    out property <length> glass-blur: 10px;
+    out property <color> specular-top: dark-mode ? #ffffff33 : #ffffffd8;
+    out property <length> glass-blur: 14px;
 
     out property <color> hover-bg: dark-mode ? #ffffff14 : #0000000b;
 
@@ -168,9 +168,14 @@ export global KiteTheme {
         accent-idx == 5 ? (dark-mode ? #b8f94a99 : #12b5a688) :
         (dark-mode ? #7fd4f599 : #2a8fd888);
 
-    // Typography
+    // Crisp 1px ~75%-intensity active-accent hairline for floating surfaces & active pills
+    out property <color> accent-border: accent.with-alpha(0.75);
+    // Subtle ~42%-intensity accent tint for resting secondary pills & keycap badges
+    out property <color> accent-border-soft: accent.with-alpha(0.42);
+
+    // Typography (nudged secondary contrast for WCAG AA >= 4.5:1 on translucent acrylic)
     out property <color> text-primary: dark-mode ? #f2f4f8 : #182635;
-    out property <color> text-secondary: dark-mode ? #b0bbd0 : #4f5968;
+    out property <color> text-secondary: dark-mode ? #c0cbe0 : #3f4959;
     out property <color> text-muted: dark-mode ? #8f9bb3 : #5d687a;
     out property <string> font-sans: dev-ui-font ? "Fira Code" : "Roboto";
     out property <string> font-sketch:

@@ -1,4 +1,5 @@
 import { KiteTheme } from "theme.slint";
+import { KiteIcon, KiteIcons } from "icons.slint";
 
 component ShortcutRow inherits HorizontalLayout {
     in property <string> keys;
@@ -13,7 +14,7 @@ component ShortcutRow inherits HorizontalLayout {
         border-radius: 5px;
         background: KiteTheme.sidebar-bg;
         border-width: 1px;
-        border-color: KiteTheme.hairline;
+        border-color: KiteTheme.accent-border-soft;
 
         Text {
             text: root.keys;
@@ -79,9 +80,12 @@ export component ShortcutsDialog inherits Rectangle {
             Rectangle {
                 width: 520px;
                 border-radius: KiteTheme.radius-lg;
-                background: KiteTheme.elevated-bg;
+                background: KiteTheme.glass-bg;
+                backdrop-blur: KiteTheme.glass-blur;
                 border-width: 1px;
-                border-color: KiteTheme.hairline-strong;
+                border-color: KiteTheme.accent-border;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: KiteTheme.paper-shadow;
 
                 TouchArea { }
 
@@ -106,13 +110,13 @@ export component ShortcutsDialog inherits Rectangle {
                             height: 28px;
                             border-radius: KiteTheme.radius-sm;
                             background: close-touch.has-hover ? KiteTheme.hover-bg : transparent;
-                            Text {
-                                text: "×";
-                                color: KiteTheme.text-secondary;
-                                font-family: KiteTheme.font-sans;
-                                font-size: 16px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            KiteIcon {
+                                x: 8px;
+                                y: 8px;
+                                commands: KiteIcons.close;
+                                icon-size: 12px;
+                                stroke-w: 2.0px;
+                                icon-color: close-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
                             }
                             close-touch := TouchArea {
                                 mouse-cursor: pointer;
@@ -139,7 +143,7 @@ export component ShortcutsDialog inherits Rectangle {
                     ShortcutRow { keys: "Ctrl + M"; desc: "Snappy: convert selected or current-page ink"; }
                     ShortcutRow { keys: "Ctrl + Shift + O"; desc: "On-demand Selection OCR lasso"; }
                     ShortcutRow { keys: "Ctrl + Shift + L / T"; desc: "AES-256 Lock / Offline Document Toolkit"; }
-                    ShortcutRow { keys: "Right-Click / DblClick"; desc: "Radial tool wheel / Edit Text or Callout"; }
+                    ShortcutRow { keys: "Right-Click / 2-Tap"; desc: "Radial tool wheel (DblClick edits Text)"; }
                     ShortcutRow { keys: "F11 / F1 / Esc"; desc: "Zen mode / Shortcuts help / Dismiss overlay"; }
 
                     HorizontalLayout {

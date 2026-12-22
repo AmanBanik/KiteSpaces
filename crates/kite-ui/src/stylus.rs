@@ -7,6 +7,16 @@ use kite_sketch::{predict_next_ink_sample, ElementId, InkSample, SketchDocument,
 /// Default lead time in milliseconds for 1-frame stylus nib prediction (~120 Hz frame).
 pub const INK_PREDICTION_LEAD_MS: u64 = 12;
 
+/// Minimum pointer drag distance from radial center before releasing auto-selects a slice
+/// (prevents tiny Windows trackpad 2-finger tap jitter from immediately dismissing the wheel).
+pub const RADIAL_DRAG_COMMIT_PX: f32 = 32.0;
+
+/// Maximum duration in milliseconds for a 2-finger trackpad/touch tap to open the Radial Wheel.
+const TWO_FINGER_TAP_MAX_MS: u64 = 320;
+
+/// Maximum travel in logical pixels per finger for a 2-finger tap (beyond this is a pinch/pan).
+const TWO_FINGER_TAP_MAX_MOVE_PX: f32 = 12.0;
+
 /// Inner deadzone radius in logical pixels where the radial pie menu ignores selection.
 pub const RADIAL_INNER_DEADZONE_PX: f32 = 18.0;
 
@@ -746,6 +756,9 @@ impl StylusRouter {
     fn handle_barrel(&mut self, sample: PointerSample) -> StylusAction {
         match sample.phase {
             PointerPhase::Down => {
+                if suppress_recent_two_finger_barrel(250) {
+                    return StylusAction::None;
+                }
                 if self.radial_menu.open {
                     let dx = sample.viewport_x_px - self.radial_menu.center_x_px;
                     let dy = sample.viewport_y_px - self.radial_menu.center_y_px;
@@ -773,13 +786,16 @@ impl StylusRouter {
                 }
                 let dx = sample.viewport_x_px - self.radial_menu.center_x_px;
                 let dy = sample.viewport_y_px - self.radial_menu.center_y_px;
+                let dist = dx.hypot(dy);
                 if let Some(tool) = select_radial_slice(dx, dy) {
                     self.radial_menu.active_tool = tool;
-                    if let Some(ActiveGesture::BarrelHold {
-                        ref mut dragged_beyond_deadzone,
-                    }) = self.active_gesture
-                    {
-                        *dragged_beyond_deadzone = true;
+                    if dist >= RADIAL_DRAG_COMMIT_PX {
+                        if let Some(ActiveGesture::BarrelHold {
+                            ref mut dragged_beyond_deadzone,
+                        }) = self.active_gesture
+                        {
+                            *dragged_beyond_deadzone = true;
+                        }
                     }
                     return StylusAction::RadialMenuUpdated(self.radial_menu);
                 }
@@ -1868,11 +1884,19 @@ pub struct HardwareTouchTracker {
     live_stylus_pressure: Option<f32>,
     stylus_nib_active: bool,
     last_pinch_distance_px: Option<f32>,
+    contact_starts: Vec<(u64, Point2D, std::time::Instant)>,
+    two_finger_tap_started: Option<std::time::Instant>,
+    two_finger_tap_center: Option<Point2D>,
+    two_finger_tap_invalidated: bool,
+    pending_two_finger_tap: Option<Point2D>,
 }
 
 impl HardwareTouchTracker {
     /// Updates touch/stylus tracking from an OS touch event and optionally returns
     /// `(scale_factor, center_px)` for a multi-touch two-finger pinch gesture.
+    ///
+    /// Also records clean 2-finger taps (no significant travel, `< 320 ms`) retrievable via
+    /// [`Self::take_two_finger_tap`] so touchscreens & Windows trackpads can summon the Radial Wheel.
     pub fn on_touch_event(
         &mut self,
         touch_id: u64,
@@ -1894,26 +1918,13 @@ impl HardwareTouchTracker {
                 }
             }
             self.last_pinch_distance_px = None;
+            self.two_finger_tap_invalidated = true;
             return None;
         }
 
-        match phase {
-            PointerPhase::Down | PointerPhase::Move => {
-                if let Some(existing) = self.active_contacts.iter_mut().find(|c| c.id == touch_id) {
-                    existing.pos_px = pos_px;
-                } else {
-                    self.active_contacts.push(ActiveTouchPoint {
-                        id: touch_id,
-                        pos_px,
-                    });
-                }
-            }
-            PointerPhase::Up | PointerPhase::Cancel => {
-                self.active_contacts.retain(|c| c.id != touch_id);
-                self.last_pinch_distance_px = None;
-                return None;
-            }
-            PointerPhase::Hover => return None,
+        let now = std::time::Instant::now();
+        if !self.update_contact_and_tap(touch_id, phase, pos_px, now) {
+            return None;
         }
 
         if self.active_contacts.len() != 2 {
@@ -1939,6 +1950,155 @@ impl HardwareTouchTracker {
         scale.map(|s| (s, center))
     }
 
+    fn update_contact_and_tap(
+        &mut self,
+        touch_id: u64,
+        phase: PointerPhase,
+        pos_px: Point2D,
+        now: std::time::Instant,
+    ) -> bool {
+        match phase {
+            PointerPhase::Down => {
+                if let Some(existing) = self.active_contacts.iter_mut().find(|c| c.id == touch_id) {
+                    existing.pos_px = pos_px;
+                } else {
+                    self.active_contacts.push(ActiveTouchPoint {
+                        id: touch_id,
+                        pos_px,
+                    });
+                    self.contact_starts.push((touch_id, pos_px, now));
+                }
+                if self.active_contacts.len() == 2 {
+                    let a = self.active_contacts[0].pos_px;
+                    let b = self.active_contacts[1].pos_px;
+                    self.two_finger_tap_started = Some(now);
+                    self.two_finger_tap_center = Some(Point2D {
+                        x: f32::midpoint(a.x, b.x),
+                        y: f32::midpoint(a.y, b.y),
+                    });
+                    self.two_finger_tap_invalidated = false;
+                } else if self.active_contacts.len() > 2 {
+                    self.two_finger_tap_invalidated = true;
+                }
+                true
+            }
+            PointerPhase::Move => {
+                if let Some(existing) = self.active_contacts.iter_mut().find(|c| c.id == touch_id) {
+                    existing.pos_px = pos_px;
+                } else {
+                    self.active_contacts.push(ActiveTouchPoint {
+                        id: touch_id,
+                        pos_px,
+                    });
+                }
+                if let Some((_, start, _)) = self
+                    .contact_starts
+                    .iter()
+                    .find(|(id, _, _)| *id == touch_id)
+                {
+                    if (pos_px.x - start.x).hypot(pos_px.y - start.y) > TWO_FINGER_TAP_MAX_MOVE_PX {
+                        self.two_finger_tap_invalidated = true;
+                    }
+                }
+                true
+            }
+            PointerPhase::Up | PointerPhase::Cancel => {
+                if phase == PointerPhase::Cancel {
+                    self.two_finger_tap_invalidated = true;
+                }
+                self.active_contacts.retain(|c| c.id != touch_id);
+                self.contact_starts.retain(|(id, _, _)| *id != touch_id);
+                if self.active_contacts.is_empty() {
+                    if let (Some(started), Some(center)) = (
+                        self.two_finger_tap_started.take(),
+                        self.two_finger_tap_center.take(),
+                    ) {
+                        if !self.two_finger_tap_invalidated
+                            && started.elapsed()
+                                <= std::time::Duration::from_millis(TWO_FINGER_TAP_MAX_MS)
+                        {
+                            self.pending_two_finger_tap = Some(center);
+                        }
+                    }
+                    self.two_finger_tap_invalidated = false;
+                }
+                self.last_pinch_distance_px = None;
+                false
+            }
+            PointerPhase::Hover => false,
+        }
+    }
+
+    /// Consumes a completed 2-finger tap center position in logical window pixels.
+    pub fn take_two_finger_tap(&mut self) -> Option<Point2D> {
+        self.pending_two_finger_tap.take()
+    }
+}
+
+thread_local! {
+    static LAST_TWO_FINGER_RADIAL_AT: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Records that a 2-finger tap just opened the Radial Wheel so synthetic Windows PTP
+/// `WM_RBUTTONDOWN` events arriving within `250 ms` do not immediately toggle it closed.
+pub fn record_two_finger_radial_open() {
+    LAST_TWO_FINGER_RADIAL_AT.with(|cell| cell.set(Some(std::time::Instant::now())));
+}
+
+/// Returns `true` if a 2-finger tap opened the Radial Wheel within `window_ms`.
+pub fn suppress_recent_two_finger_barrel(window_ms: u64) -> bool {
+    LAST_TWO_FINGER_RADIAL_AT.with(|cell| {
+        cell.get()
+            .is_some_and(|t| t.elapsed() <= std::time::Duration::from_millis(window_ms))
+    })
+}
+
+/// Chrome & split-pane layout offsets used to convert window-space 2-finger tap coordinates
+/// into active-pane-local coordinates matching `radial_menu_canvas_coords`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent UI chrome visibility flags"
+)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PaneTapLayout {
+    /// True while Zen mode hides the top tab bar and sidebar.
+    pub zen_mode: bool,
+    /// True while the left outline sidebar is visible.
+    pub sidebar_open: bool,
+    /// True while Split View is active.
+    pub split_enabled: bool,
+    /// True when Split View lays panes out side-by-side (false = stacked vertically).
+    pub split_horizontal: bool,
+    /// True when the active pane receiving the tap is the secondary split pane.
+    pub is_secondary: bool,
+    /// Logical `(width, height)` of the primary pane.
+    pub primary_pane_wh: (f32, f32),
+}
+
+/// Converts a window-space 2-finger tap coordinate into active-pane-local coordinates
+/// matching `radial_menu_canvas_coords`.
+pub fn window_tap_to_pane_coords(win_pos: Point2D, layout: PaneTapLayout) -> (f32, f32) {
+    let tab_h = if layout.zen_mode { 0.0 } else { 44.0 };
+    let side_w = if layout.sidebar_open && !layout.zen_mode {
+        260.0
+    } else {
+        0.0
+    };
+    let split_hdr = if layout.split_enabled { 28.0 } else { 0.0 };
+    let mut x = win_pos.x - side_w;
+    let mut y = win_pos.y - tab_h - split_hdr;
+    if layout.split_enabled && layout.is_secondary {
+        if layout.split_horizontal {
+            x -= layout.primary_pane_wh.0 + 5.0;
+        } else {
+            y -= layout.primary_pane_wh.1 + 5.0;
+        }
+    }
+    (x.max(0.0), y.max(0.0))
+}
+
+impl HardwareTouchTracker {
     /// Returns `true` while an active force-capable stylus contact is down.
     pub fn is_stylus_nib_active(&self) -> bool {
         self.stylus_nib_active
@@ -1950,5 +2110,108 @@ impl HardwareTouchTracker {
             PointerKind::PenNib => self.live_stylus_pressure.unwrap_or(0.72),
             _ => 0.65,
         }
+    }
+}
+
+#[cfg(test)]
+mod two_finger_tap_tests {
+    use super::*;
+
+    #[test]
+    fn two_finger_tap_triggers_once_and_pinch_does_not() {
+        let mut tracker = HardwareTouchTracker::default();
+        assert_eq!(
+            tracker.on_touch_event(1, PointerPhase::Down, Point2D { x: 100.0, y: 100.0 }, None),
+            None
+        );
+        assert_eq!(
+            tracker.on_touch_event(2, PointerPhase::Down, Point2D { x: 140.0, y: 100.0 }, None),
+            None
+        );
+        let _ = tracker.on_touch_event(1, PointerPhase::Up, Point2D { x: 102.0, y: 100.0 }, None);
+        let _ = tracker.on_touch_event(2, PointerPhase::Up, Point2D { x: 140.0, y: 102.0 }, None);
+        let tap = tracker
+            .take_two_finger_tap()
+            .expect("2-finger tap detected");
+        assert!((tap.x - 120.0).abs() < 1.0 && (tap.y - 100.0).abs() < 1.0);
+        assert_eq!(tracker.take_two_finger_tap(), None);
+
+        // Pinch (> 12 px move) must NOT emit a 2-finger tap
+        let _ = tracker.on_touch_event(3, PointerPhase::Down, Point2D { x: 100.0, y: 100.0 }, None);
+        let _ = tracker.on_touch_event(4, PointerPhase::Down, Point2D { x: 140.0, y: 100.0 }, None);
+        let _ = tracker.on_touch_event(4, PointerPhase::Move, Point2D { x: 185.0, y: 100.0 }, None);
+        let _ = tracker.on_touch_event(3, PointerPhase::Up, Point2D { x: 100.0, y: 100.0 }, None);
+        let _ = tracker.on_touch_event(4, PointerPhase::Up, Point2D { x: 185.0, y: 100.0 }, None);
+        assert_eq!(tracker.take_two_finger_tap(), None);
+    }
+
+    #[test]
+    fn barrel_tap_with_small_jitter_keeps_radial_wheel_open() {
+        let mut router = StylusRouter::new();
+        let mut doc = SketchDocument::new();
+        let down = router.handle_pointer(
+            PointerSample {
+                kind: PointerKind::PenBarrel,
+                phase: PointerPhase::Down,
+                viewport_x_px: 200.0,
+                viewport_y_px: 200.0,
+                page_index: Some(0),
+                page_pt: Some(Point2D { x: 100.0, y: 100.0 }),
+                pressure: 0.5,
+                timestamp_ms: 10,
+            },
+            &mut doc,
+            10.0,
+        );
+        assert!(matches!(down, StylusAction::RadialMenuUpdated(s) if s.open));
+        // Slight jitter (22 px > 18 px deadzone, < 32 px commit threshold) must NOT auto-close
+        let _ = router.handle_pointer(
+            PointerSample {
+                kind: PointerKind::PenBarrel,
+                phase: PointerPhase::Move,
+                viewport_x_px: 222.0,
+                viewport_y_px: 200.0,
+                page_index: Some(0),
+                page_pt: Some(Point2D { x: 122.0, y: 100.0 }),
+                pressure: 0.5,
+                timestamp_ms: 20,
+            },
+            &mut doc,
+            10.0,
+        );
+        let _ = router.handle_pointer(
+            PointerSample {
+                kind: PointerKind::PenBarrel,
+                phase: PointerPhase::Up,
+                viewport_x_px: 222.0,
+                viewport_y_px: 200.0,
+                page_index: Some(0),
+                page_pt: Some(Point2D { x: 122.0, y: 100.0 }),
+                pressure: 0.5,
+                timestamp_ms: 30,
+            },
+            &mut doc,
+            10.0,
+        );
+        assert!(router.radial_menu.open);
+    }
+
+    #[test]
+    fn window_tap_offsets_and_barrel_suppression_work() {
+        let (x, y) = window_tap_to_pane_coords(
+            Point2D { x: 800.0, y: 200.0 },
+            PaneTapLayout {
+                zen_mode: false,
+                sidebar_open: false,
+                split_enabled: true,
+                split_horizontal: true,
+                is_secondary: true,
+                primary_pane_wh: (500.0, 600.0),
+            },
+        );
+        assert!((x - 295.0).abs() < 0.1 && (y - 128.0).abs() < 0.1);
+
+        record_two_finger_radial_open();
+        assert!(suppress_recent_two_finger_barrel(250));
     }
 }

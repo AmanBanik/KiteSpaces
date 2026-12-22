@@ -1,4 +1,5 @@
 import { KiteTheme, UiPinSnippet } from "theme.slint";
+import { KiteIcon, KiteIcons } from "icons.slint";
 
 export component PinSnippetOverlay inherits Rectangle {
     in property <[UiPinSnippet]> pins;
@@ -17,15 +18,27 @@ export component PinSnippetOverlay inherits Rectangle {
         height: max(88px, pin.height);
         opacity: clamp(pin.opacity, 0.2, 1.0);
         border-radius: KiteTheme.radius-md;
-        background: KiteTheme.elevated-bg;
+        background: KiteTheme.glass-bg;
+        backdrop-blur: KiteTheme.glass-blur;
         border-width: 1px;
-        border-color: KiteTheme.accent;
+        border-color: KiteTheme.accent-border;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: KiteTheme.paper-shadow;
         clip: true;
+
+        // Specular 1px top highlight
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: 1px;
+            background: KiteTheme.specular-top;
+        }
 
         VerticalLayout {
             // Draggable header bar
             Rectangle {
-                height: 28px;
+                height: 32px;
                 background: KiteTheme.chrome-bg;
 
                 header-drag := TouchArea {
@@ -52,16 +65,18 @@ export component PinSnippetOverlay inherits Rectangle {
                 }
 
                 HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 6px;
-                    spacing: 6px;
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    spacing: 8px;
 
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            height: 16px;
+                            height: 17px;
                             border-radius: 4px;
                             background: KiteTheme.accent-soft;
+                            border-width: 1px;
+                            border-color: KiteTheme.accent-border-soft;
                             HorizontalLayout {
                                 padding-left: 5px;
                                 padding-right: 5px;
@@ -79,6 +94,7 @@ export component PinSnippetOverlay inherits Rectangle {
 
                     Text {
                         horizontal-stretch: 1;
+                        min-width: 0px;
                         text: pin.title;
                         color: KiteTheme.text-primary;
                         font-family: KiteTheme.font-sans;
@@ -93,11 +109,11 @@ export component PinSnippetOverlay inherits Rectangle {
                         alignment: center;
                         opacity-track := Rectangle {
                             width: 58px;
-                            height: 14px;
+                            height: 20px;
                             background: transparent;
 
                             Rectangle {
-                                y: 5px;
+                                y: 8px;
                                 width: parent.width;
                                 height: 4px;
                                 border-radius: 2px;
@@ -106,7 +122,7 @@ export component PinSnippetOverlay inherits Rectangle {
 
                             Rectangle {
                                 property <float> norm: clamp((pin.opacity - 0.2) / 0.8, 0.0, 1.0);
-                                y: 5px;
+                                y: 8px;
                                 width: parent.width * norm;
                                 height: 4px;
                                 border-radius: 2px;
@@ -116,13 +132,13 @@ export component PinSnippetOverlay inherits Rectangle {
                             Rectangle {
                                 property <float> norm: clamp((pin.opacity - 0.2) / 0.8, 0.0, 1.0);
                                 x: clamp(parent.width * norm - 5px, 0px, parent.width - 10px);
-                                y: 2px;
+                                y: 5px;
                                 width: 10px;
                                 height: 10px;
                                 border-radius: 5px;
                                 background: #ffffff;
                                 border-width: 1px;
-                                border-color: KiteTheme.accent;
+                                border-color: KiteTheme.accent-border;
                             }
 
                             TouchArea {
@@ -152,17 +168,18 @@ export component PinSnippetOverlay inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 18px;
-                            height: 18px;
-                            border-radius: 4px;
+                            width: 20px;
+                            height: 20px;
+                            border-radius: 5px;
                             background: close-pin-touch.has-hover ? KiteTheme.hover-bg : transparent;
 
-                            Text {
-                                text: "×";
-                                color: close-pin-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
-                                font-size: 13px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            KiteIcon {
+                                x: 5px;
+                                y: 5px;
+                                commands: KiteIcons.close;
+                                icon-size: 10px;
+                                stroke-w: 2.0px;
+                                icon-color: close-pin-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
                             }
 
                             close-pin-touch := TouchArea {

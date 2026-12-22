@@ -23,6 +23,7 @@ import { ShortcutsDialog } from "shortcuts_dialog.slint";
 import { ConfirmDialog } from "confirm_dialog.slint";
 import { PrintDialog } from "print_dialog.slint";
 import { ToastPill } from "toast.slint";
+import { KiteIcon, KiteIcons } from "icons.slint";
 import { KiteDropdown, KiteMenuItem, KitePopover } from "popovers.slint";
 
 export {
@@ -288,11 +289,14 @@ export component MainWindow inherits Window {
     callback cycle-stroke-width();
     callback cycle-stroke-opacity();
     callback reroll-seed();
+    callback select-annotation-font(int);
+    callback step-annotation-font-size(float);
     callback undo();
     callback redo();
     callback delete-selected-element();
     callback radial-select-tool(int);
     callback radial-dismiss();
+    callback radial-dismiss-secondary();
     callback pointer-input(int, PointerEvent, length, length);
     callback pointer-moved(int, length, length, bool);
     callback commit-text-annotation(int, string);
@@ -859,6 +863,7 @@ export component MainWindow inherits Window {
                         toggle-auto-beautify => { root.toggle-auto-beautify(); }
                         exit-zen => { root.toggle-zen(); }
                         dismiss => { root.radial-dismiss(); }
+                        dismiss-secondary => { root.radial-dismiss-secondary(); }
                     }
 
                     // Top-center Zen entry feedback pill (2.5s auto-dismiss, non-blocking)
@@ -870,10 +875,11 @@ export component MainWindow inherits Window {
                         vertical-stretch: 0;
                         horizontal-stretch: 0;
                         border-radius: 16px;
-                        background: KiteTheme.elevated-bg;
+                        background: KiteTheme.glass-bg;
+                        backdrop-blur: KiteTheme.glass-blur;
                         border-width: 1px;
-                        border-color: KiteTheme.hairline-strong;
-                        drop-shadow-blur: 12px;
+                        border-color: KiteTheme.accent-border;
+                        drop-shadow-blur: 14px;
                         drop-shadow-color: KiteTheme.paper-shadow;
 
                         zen-entry-label := Text {
@@ -911,9 +917,10 @@ export component MainWindow inherits Window {
                         vertical-stretch: 0;
                         horizontal-stretch: 0;
                         border-radius: 16px;
-                        background: canvas-area.zen-pill-hovered ? KiteTheme.accent : KiteTheme.elevated-bg;
+                        background: canvas-area.zen-pill-hovered ? KiteTheme.accent : KiteTheme.glass-bg;
+                        backdrop-blur: KiteTheme.glass-blur;
                         border-width: 1px;
-                        border-color: KiteTheme.accent;
+                        border-color: KiteTheme.accent-border;
                         drop-shadow-blur: 14px;
                         drop-shadow-color: KiteTheme.paper-shadow;
                         opacity: canvas-area.zen-exit-reveal;
@@ -951,8 +958,8 @@ export component MainWindow inherits Window {
                         background: KiteTheme.glass-bg;
                         backdrop-blur: KiteTheme.glass-blur;
                         border-width: 1px;
-                        border-color: KiteTheme.hairline-strong;
-                        drop-shadow-blur: 10px;
+                        border-color: KiteTheme.accent-border;
+                        drop-shadow-blur: 12px;
                         drop-shadow-color: KiteTheme.paper-shadow;
 
                         tip-txt := Text {
@@ -981,8 +988,8 @@ export component MainWindow inherits Window {
                         background: KiteTheme.glass-bg;
                         backdrop-blur: KiteTheme.glass-blur;
                         border-width: 1px;
-                        border-color: KiteTheme.focus-ring;
-                        drop-shadow-blur: 16px;
+                        border-color: KiteTheme.accent-border;
+                        drop-shadow-blur: 18px;
                         drop-shadow-color: KiteTheme.paper-shadow;
 
                         HorizontalLayout {
@@ -1392,7 +1399,7 @@ export component MainWindow inherits Window {
         dismiss => { root.active-menu = -1; }
     }
 
-    // 4 = Text / Callout ▾ popover (bottom-up anchored directly above dock trigger)
+    // 4 = Text / Callout ▾ popover (live font previews + styled stepper + selected-element edit)
     KitePopover {
         width: 100%;
         height: 100%;
@@ -1401,30 +1408,42 @@ export component MainWindow inherits Window {
         anchor-y: root.menu-anchor-y;
         anchor-w: root.menu-anchor-w;
         anchor-above: true;
-        card-width: 232px;
+        card-width: 252px;
         dismiss => { root.active-menu = -1; }
 
         HorizontalLayout {
-            spacing: 4px;
+            spacing: 6px;
             for ti in [
-                { id: 6, label: "Text Box (Aa)" },
-                { id: 10, label: "Callout (Q)" },
+                { id: 6, icon: KiteIcons.text, label: "Text Box" },
+                { id: 10, icon: KiteIcons.callout, label: "Callout" },
             ]: Rectangle {
                 horizontal-stretch: 1;
-                height: 28px;
+                height: 30px;
                 border-radius: KiteTheme.radius-sm;
-                background: root.active-tool == ti.id ? KiteTheme.accent-soft : KiteTheme.sidebar-bg;
+                background: root.active-tool == ti.id ? KiteTheme.accent-soft : (ti-t.has-hover ? KiteTheme.hover-bg : KiteTheme.sidebar-bg);
                 border-width: 1px;
-                border-color: root.active-tool == ti.id ? KiteTheme.accent : KiteTheme.hairline;
-                Text {
-                    text: ti.label;
-                    font-size: 11px;
-                    font-weight: root.active-tool == ti.id ? 600 : 500;
-                    color: root.active-tool == ti.id ? KiteTheme.accent : KiteTheme.text-primary;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                border-color: root.active-tool == ti.id ? KiteTheme.accent-border : (ti-t.has-hover ? KiteTheme.accent-border-soft : KiteTheme.hairline);
+                animate background { duration: 100ms; easing: ease-out; }
+                HorizontalLayout {
+                    spacing: 5px;
+                    alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        KiteIcon {
+                            commands: ti.icon;
+                            icon-size: 13px;
+                            icon-color: root.active-tool == ti.id ? KiteTheme.accent : KiteTheme.text-primary;
+                        }
+                    }
+                    Text {
+                        text: ti.label;
+                        font-size: 11px;
+                        font-weight: root.active-tool == ti.id ? 600 : 500;
+                        color: root.active-tool == ti.id ? KiteTheme.accent : KiteTheme.text-primary;
+                        vertical-alignment: center;
+                    }
                 }
-                TouchArea {
+                ti-t := TouchArea {
                     mouse-cursor: pointer;
                     clicked => {
                         root.select-tool(ti.id);
@@ -1434,78 +1453,110 @@ export component MainWindow inherits Window {
             }
         }
 
+        Rectangle { height: 1px; background: KiteTheme.hairline; }
         Text { text: "Annotation Font"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
         for fitem in [
-            { id: 0, label: "Patrick Hand" },
-            { id: 1, label: "Virgil" },
-            { id: 2, label: "Fira Code" },
-            { id: 3, label: "Clean Sans" },
+            { id: 0, label: "Patrick Hand", fam: "Patrick Hand" },
+            { id: 1, label: "Virgil", fam: "Virgil" },
+            { id: 2, label: "Fira Code", fam: "Fira Code" },
+            { id: 3, label: "Clean Sans", fam: "Roboto" },
         ]: Rectangle {
-            height: 26px;
+            height: 28px;
             border-radius: KiteTheme.radius-sm;
-            background: root.annotation-font-idx == fitem.id ? KiteTheme.accent-soft : transparent;
+            background: root.annotation-font-idx == fitem.id ? KiteTheme.accent-soft : (fi-t.has-hover ? KiteTheme.hover-bg : transparent);
+            border-width: 1px;
+            border-color: root.annotation-font-idx == fitem.id ? KiteTheme.accent-border : transparent;
+            animate background { duration: 100ms; easing: ease-out; }
             HorizontalLayout {
                 padding-left: 8px;
                 padding-right: 8px;
                 Text {
+                    horizontal-stretch: 1;
                     text: fitem.label;
-                    font-size: 11.5px;
+                    font-family: fitem.fam;
+                    font-size: 12px;
                     color: root.annotation-font-idx == fitem.id ? KiteTheme.accent : KiteTheme.text-primary;
                     font-weight: root.annotation-font-idx == fitem.id ? 600 : 400;
                     vertical-alignment: center;
                 }
+                if (root.annotation-font-idx == fitem.id): VerticalLayout {
+                    alignment: center;
+                    KiteIcon {
+                        commands: KiteIcons.check;
+                        icon-size: 12px;
+                        stroke-w: 2.2px;
+                        icon-color: KiteTheme.accent;
+                    }
+                }
             }
-            TouchArea {
+            fi-t := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
                     root.annotation-font-idx = fitem.id;
                     KiteTheme.annotation-font-idx = fitem.id;
+                    root.select-annotation-font(fitem.id);
                 }
             }
         }
 
+        Rectangle { height: 1px; background: KiteTheme.hairline; }
         Text { text: "Font Size"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
-        HorizontalLayout {
-            spacing: 6px;
-            alignment: center;
-            Rectangle {
-                width: 34px; height: 26px; border-radius: KiteTheme.radius-sm;
-                background: KiteTheme.sidebar-bg; border-width: 1px; border-color: KiteTheme.hairline-strong;
-                Text { text: "−"; font-size: 14px; color: KiteTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.annotation-font-size = max(10.0, root.annotation-font-size - 2.0);
-                        KiteTheme.annotation-font-size = root.annotation-font-size;
+        Rectangle {
+            height: 32px;
+            border-radius: KiteTheme.radius-sm;
+            background: KiteTheme.sidebar-bg;
+            border-width: 1px;
+            border-color: KiteTheme.hairline-strong;
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 4px;
+                Rectangle {
+                    width: 34px; height: 26px; border-radius: 5px;
+                    background: dec-fs.has-hover ? KiteTheme.hover-bg : transparent;
+                    border-width: 1px;
+                    border-color: dec-fs.has-hover ? KiteTheme.accent-border-soft : transparent;
+                    animate background { duration: 100ms; easing: ease-out; }
+                    Text { text: "−"; font-size: 14px; font-weight: 600; color: KiteTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                    dec-fs := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.annotation-font-size = max(10.0, root.annotation-font-size - 2.0);
+                            KiteTheme.annotation-font-size = root.annotation-font-size;
+                            root.step-annotation-font-size(root.annotation-font-size);
+                        }
                     }
                 }
-            }
-            Text {
-                horizontal-stretch: 1;
-                text: round(root.annotation-font-size) + " pt";
-                font-family: KiteTheme.font-mono;
-                font-size: 12px;
-                font-weight: 600;
-                color: KiteTheme.text-primary;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            Rectangle {
-                width: 34px; height: 26px; border-radius: KiteTheme.radius-sm;
-                background: KiteTheme.sidebar-bg; border-width: 1px; border-color: KiteTheme.hairline-strong;
-                Text { text: "+"; font-size: 14px; color: KiteTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.annotation-font-size = min(48.0, root.annotation-font-size + 2.0);
-                        KiteTheme.annotation-font-size = root.annotation-font-size;
+                Text {
+                    horizontal-stretch: 1;
+                    text: round(root.annotation-font-size) + " pt";
+                    font-family: KiteTheme.font-mono;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: KiteTheme.text-primary;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 34px; height: 26px; border-radius: 5px;
+                    background: inc-fs.has-hover ? KiteTheme.hover-bg : transparent;
+                    border-width: 1px;
+                    border-color: inc-fs.has-hover ? KiteTheme.accent-border-soft : transparent;
+                    animate background { duration: 100ms; easing: ease-out; }
+                    Text { text: "+"; font-size: 14px; font-weight: 600; color: KiteTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                    inc-fs := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.annotation-font-size = min(48.0, root.annotation-font-size + 2.0);
+                            KiteTheme.annotation-font-size = root.annotation-font-size;
+                            root.step-annotation-font-size(root.annotation-font-size);
+                        }
                     }
                 }
             }
         }
     }
 
-    // 5 = Style ▾ popover (stroke/fill/pattern/width/opacity/seed hidden cleanly from main bar!)
+    // 5 = Style ▾ popover (live value badges + 6 aligned swatches + selected-element mutation)
     KitePopover {
         width: 100%;
         height: 100%;
@@ -1514,14 +1565,14 @@ export component MainWindow inherits Window {
         anchor-y: root.menu-anchor-y;
         anchor-w: root.menu-anchor-w;
         anchor-above: true;
-        card-width: 244px;
+        card-width: 268px;
         dismiss => { root.active-menu = -1; }
 
         Text { text: "Stroke Color"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
         HorizontalLayout {
-            spacing: 6px;
+            spacing: 7px;
             for c[ci] in [#111827, #dc2626, #2563eb, #16a34a, #d97706, #9333ea]: Rectangle {
-                width: 22px; height: 22px; border-radius: 11px;
+                width: 24px; height: 24px; border-radius: 12px;
                 background: c;
                 border-width: root.stroke-color-idx == ci ? 2px : 1px;
                 border-color: root.stroke-color-idx == ci ? KiteTheme.accent : KiteTheme.hairline-strong;
@@ -1530,9 +1581,9 @@ export component MainWindow inherits Window {
         }
         Text { text: "Fill Color (0 = None)"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
         HorizontalLayout {
-            spacing: 6px;
+            spacing: 7px;
             for fc[fi] in [#00000000, #fef08a, #bae6fd, #bbf7d0, #fecdd3, #e9d5ff]: Rectangle {
-                width: 22px; height: 22px; border-radius: 11px;
+                width: 24px; height: 24px; border-radius: 12px;
                 background: fc;
                 border-width: root.fill-color-idx == fi ? 2px : 1px;
                 border-color: root.fill-color-idx == fi ? KiteTheme.accent : KiteTheme.hairline-strong;
@@ -1540,43 +1591,118 @@ export component MainWindow inherits Window {
                 TouchArea { mouse-cursor: pointer; clicked => { root.select-fill-color(fi); } }
             }
         }
-        HorizontalLayout {
-            spacing: 4px;
-            for act[ai] in ["Fill Style", "Pattern", "Width", "Opacity"]: Rectangle {
-                horizontal-stretch: 1;
-                height: 26px;
-                border-radius: KiteTheme.radius-sm;
-                background: KiteTheme.sidebar-bg;
-                border-width: 1px;
-                border-color: KiteTheme.hairline;
-                Text { text: act; font-size: 10px; color: KiteTheme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        if (ai == 0) { root.cycle-fill-style(); }
-                        else if (ai == 1) { root.cycle-stroke-pattern(); }
-                        else if (ai == 2) { root.cycle-stroke-width(); }
-                        else if (ai == 3) { root.cycle-stroke-opacity(); }
+        Rectangle { height: 1px; background: KiteTheme.hairline; }
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 5px;
+                Rectangle {
+                    horizontal-stretch: 1; height: 30px; border-radius: KiteTheme.radius-sm;
+                    background: st-fill-t.has-hover ? KiteTheme.hover-bg : (root.fill-style > 0 ? KiteTheme.accent-soft : KiteTheme.sidebar-bg);
+                    border-width: 1px;
+                    border-color: st-fill-t.has-hover || root.fill-style > 0 ? KiteTheme.accent-border : KiteTheme.hairline;
+                    animate background { duration: 100ms; easing: ease-out; }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 4px;
+                        Text { text: "Fill"; font-size: 10px; color: KiteTheme.text-secondary; vertical-alignment: center; }
+                        Text {
+                            horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center;
+                            font-family: KiteTheme.font-mono; font-size: 10px; font-weight: 600;
+                            color: root.fill-style > 0 ? KiteTheme.accent : KiteTheme.text-primary;
+                            text: root.fill-style == 1 ? "Solid" : (root.fill-style == 2 ? "Hachure" : (root.fill-style == 3 ? "Cross" : "None"));
+                        }
                     }
+                    st-fill-t := TouchArea { mouse-cursor: pointer; clicked => { root.cycle-fill-style(); } }
+                }
+                Rectangle {
+                    horizontal-stretch: 1; height: 30px; border-radius: KiteTheme.radius-sm;
+                    background: st-pat-t.has-hover ? KiteTheme.hover-bg : (root.stroke-pattern-idx > 0 ? KiteTheme.accent-soft : KiteTheme.sidebar-bg);
+                    border-width: 1px;
+                    border-color: st-pat-t.has-hover || root.stroke-pattern-idx > 0 ? KiteTheme.accent-border : KiteTheme.hairline;
+                    animate background { duration: 100ms; easing: ease-out; }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 4px;
+                        Text { text: "Line"; font-size: 10px; color: KiteTheme.text-secondary; vertical-alignment: center; }
+                        Text {
+                            horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center;
+                            font-family: KiteTheme.font-mono; font-size: 10px; font-weight: 600;
+                            color: root.stroke-pattern-idx > 0 ? KiteTheme.accent : KiteTheme.text-primary;
+                            text: root.stroke-pattern-idx == 1 ? "Dashed" : (root.stroke-pattern-idx == 2 ? "Dotted" : "Solid");
+                        }
+                    }
+                    st-pat-t := TouchArea { mouse-cursor: pointer; clicked => { root.cycle-stroke-pattern(); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                Rectangle {
+                    horizontal-stretch: 1; height: 30px; border-radius: KiteTheme.radius-sm;
+                    background: st-w-t.has-hover ? KiteTheme.hover-bg : KiteTheme.sidebar-bg;
+                    border-width: 1px;
+                    border-color: st-w-t.has-hover ? KiteTheme.accent-border : KiteTheme.hairline;
+                    animate background { duration: 100ms; easing: ease-out; }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 4px;
+                        Text { text: "Width"; font-size: 10px; color: KiteTheme.text-secondary; vertical-alignment: center; }
+                        Text {
+                            horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center;
+                            font-family: KiteTheme.font-mono; font-size: 10px; font-weight: 600;
+                            color: KiteTheme.accent;
+                            text: root.stroke-width-idx == 0 ? "1.5 pt" : (root.stroke-width-idx == 2 ? "4.5 pt" : "2.5 pt");
+                        }
+                    }
+                    st-w-t := TouchArea { mouse-cursor: pointer; clicked => { root.cycle-stroke-width(); } }
+                }
+                Rectangle {
+                    horizontal-stretch: 1; height: 30px; border-radius: KiteTheme.radius-sm;
+                    background: st-op-t.has-hover ? KiteTheme.hover-bg : (root.stroke-opacity-idx == 1 ? KiteTheme.accent-soft : KiteTheme.sidebar-bg);
+                    border-width: 1px;
+                    border-color: st-op-t.has-hover || root.stroke-opacity-idx == 1 ? KiteTheme.accent-border : KiteTheme.hairline;
+                    animate background { duration: 100ms; easing: ease-out; }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 4px;
+                        Text { text: "Opacity"; font-size: 10px; color: KiteTheme.text-secondary; vertical-alignment: center; }
+                        Text {
+                            horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center;
+                            font-family: KiteTheme.font-mono; font-size: 10px; font-weight: 600;
+                            color: root.stroke-opacity-idx == 1 ? KiteTheme.accent : KiteTheme.text-primary;
+                            text: root.stroke-opacity-idx == 1 ? "42%" : "100%";
+                        }
+                    }
+                    st-op-t := TouchArea { mouse-cursor: pointer; clicked => { root.cycle-stroke-opacity(); } }
                 }
             }
         }
+        Rectangle { height: 1px; background: KiteTheme.hairline; }
         Rectangle {
-            height: 26px;
+            height: 30px;
+            vertical-stretch: 0;
             border-radius: KiteTheme.radius-sm;
-            background: KiteTheme.accent-soft;
+            background: seed-t.has-hover ? KiteTheme.hover-bg : KiteTheme.accent-soft;
             border-width: 1px;
-            border-color: KiteTheme.hairline-strong;
-            Text {
-                text: "Reroll Roughness Seed (#" + root.sketch-seed + ")";
-                color: KiteTheme.accent;
-                font-size: 10.5px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                overflow: elide;
+            border-color: KiteTheme.accent-border;
+            animate background { duration: 100ms; easing: ease-out; }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "Reroll Roughness Seed";
+                    color: KiteTheme.accent;
+                    font-size: 10.5px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "#" + root.sketch-seed;
+                    font-family: KiteTheme.font-mono;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    color: KiteTheme.accent;
+                    vertical-alignment: center;
+                }
             }
-            TouchArea { mouse-cursor: pointer; clicked => { root.reroll-seed(); } }
+            seed-t := TouchArea { mouse-cursor: pointer; clicked => { root.reroll-seed(); } }
         }
     }
 

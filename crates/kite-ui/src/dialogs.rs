@@ -7,6 +7,13 @@ use rfd::FileDialog;
 /// Maximum character length allowed for a sanitized dialog filename stem.
 const MAX_DIALOG_STEM_CHARS: usize = 96;
 
+/// Returns a user-facing basename label for `path`, falling back to its full display string.
+pub fn path_display_label(path: &std::path::Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map_or_else(|| path.display().to_string(), ToOwned::to_owned)
+}
+
 /// Opens a native multi-file picker filtered to PDF documents (`*.pdf`).
 ///
 /// Returns an empty vector if the user cancels the dialog.

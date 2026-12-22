@@ -14,33 +14,33 @@ component DockIconPill inherits Rectangle {
     in property <bool> active: false;
     in property <bool> enabled: true;
     in property <bool> primary: false;
-    in property <length> min-w: 28px;
+    in property <length> min-w: 32px;
     callback clicked(length, length, length);
 
-    height: 28px;
+    height: 32px;
     min-width: root.min-w;
     horizontal-stretch: 0;
     border-radius: KiteTheme.radius-sm;
     background: root.primary
         ? (touch.has-hover ? KiteTheme.accent-hover : KiteTheme.accent)
         : (root.active ? KiteTheme.accent-soft : (touch.has-hover && root.enabled ? KiteTheme.hover-bg : transparent));
-    border-width: root.active && !root.primary ? 1px : 0px;
-    border-color: root.active ? KiteTheme.focus-ring : transparent;
+    border-width: (root.active || (touch.has-hover && root.enabled)) && !root.primary ? 1px : 0px;
+    border-color: root.active ? KiteTheme.accent-border : (touch.has-hover ? KiteTheme.accent-border-soft : transparent);
     opacity: root.enabled ? 1.0 : 0.36;
 
     animate background { duration: 120ms; easing: ease-out; }
 
     HorizontalLayout {
-        padding-left: root.label != "" ? 8px : 5px;
-        padding-right: root.label != "" ? 8px : 5px;
-        spacing: 4px;
+        padding-left: root.label != "" ? 10px : 7px;
+        padding-right: root.label != "" ? 10px : 7px;
+        spacing: 5px;
         alignment: center;
 
         if (root.icon-path != ""): VerticalLayout {
             alignment: center;
             KiteIcon {
                 commands: root.icon-path;
-                icon-size: 15px;
+                icon-size: 16px;
                 icon-color: root.primary
                     ? KiteTheme.accent-fg
                     : (root.active ? KiteTheme.accent : KiteTheme.text-primary);
@@ -110,7 +110,7 @@ component DockDivider inherits VerticalLayout {
     horizontal-stretch: 0;
     Rectangle {
         width: 1px;
-        height: 18px;
+        height: 20px;
         background: KiteTheme.hairline;
     }
 }
@@ -199,14 +199,14 @@ export component FloatingToolbar inherits Rectangle {
         root.stroke-color-idx == 4 ? #d97706 :
         root.stroke-color-idx == 5 ? #9333ea : #111827;
 
-    width: min(root.max-bar-width, dock-row.preferred-width + 12px);
-    height: 40px;
-    border-radius: 12px;
+    width: min(root.max-bar-width, dock-row.preferred-width + 16px);
+    height: 44px;
+    border-radius: 13px;
     background: KiteTheme.glass-bg;
     backdrop-blur: KiteTheme.glass-blur;
     border-width: 1px;
-    border-color: KiteTheme.hairline-strong;
-    drop-shadow-blur: 18px;
+    border-color: KiteTheme.accent-border;
+    drop-shadow-blur: 22px;
     drop-shadow-color: KiteTheme.paper-shadow;
 
     opacity: root.visible-bar ? 1.0 : 0.0;
@@ -226,13 +226,30 @@ export component FloatingToolbar inherits Rectangle {
     dock-scroll := Flickable {
         width: 100%;
         height: 100%;
-        interactive: dock-row.preferred-width + 12px > parent.width;
-        content-width: max(parent.width, dock-row.preferred-width + 12px);
+        interactive: dock-row.preferred-width + 16px > parent.width;
+        content-width: max(parent.width, dock-row.preferred-width + 16px);
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            scroll-event(ev) => {
+                let d = ev.delta-x != 0px ? ev.delta-x : ev.delta-y;
+                if (d != 0px && dock-row.preferred-width + 16px > dock-scroll.width) {
+                    dock-scroll.content-x = clamp(
+                        dock-scroll.content-x + d,
+                        min(0px, dock-scroll.width - (dock-row.preferred-width + 16px)),
+                        0px
+                    );
+                    return accept;
+                }
+                reject
+            }
+        }
 
         dock-row := HorizontalLayout {
-            x: 6px;
+            x: 8px;
             height: 100%;
-            spacing: root.max-bar-width < 460px ? 1px : 3px;
+            spacing: root.max-bar-width < 520px ? 2px : 5px;
             alignment: center;
 
             // 1. Pan
@@ -408,7 +425,7 @@ export component FloatingToolbar inherits Rectangle {
                 alignment: center;
                 DockIconPill {
                     icon-path: KiteIcons.save;
-                    label: root.max-bar-width >= 520px ? "Save" : "";
+                    label: root.max-bar-width >= 560px ? "Save" : "";
                     tooltip: "Save Annotated PDF (Ctrl+S)";
                     hover-tip <=> root.hover-tip;
                     hover-tip-x <=> root.hover-tip-x;
