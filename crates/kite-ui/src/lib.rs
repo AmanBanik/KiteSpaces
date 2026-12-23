@@ -179,7 +179,7 @@ pub enum UiError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum LassoMode {
+pub(crate) enum LassoMode {
     #[default]
     None,
     PinSnippet,
@@ -297,7 +297,7 @@ enum PendingAsyncEvent {
     clippy::struct_excessive_bools,
     reason = "independent modal dialog visibility flags"
 )]
-struct AppController {
+pub(crate) struct AppController {
     engine: Option<PdfEngine>,
     dialog_guard: FileDialogGuard,
     pane_loading: PaneLoadingState,
@@ -718,6 +718,7 @@ impl AppController {
             }
             self.tile_image_cache.remove_doc(old_doc_id);
             self.clear_doc_caches(old_doc_id);
+            perf_state::evict_pins_for_doc(&mut self.workspace, &mut self.pin_images, old_doc_id);
         }
 
         let label = output_path
@@ -969,29 +970,19 @@ impl AppController {
 
     fn close_tab_by_id(&mut self, tab_id: TabId) {
         if let Some(doc_id) = self.workspace.close_tab(tab_id) {
-            let still_used = self.workspace.tabs.iter().any(|t| t.doc_id == doc_id);
-            if !still_used {
+            if !self.workspace.tabs.iter().any(|t| t.doc_id == doc_id) {
                 if let Some(ref engine) = self.engine {
                     let _ = engine.close_document(doc_id);
                 }
                 self.tile_image_cache.remove_doc(doc_id);
                 self.clear_doc_caches(doc_id);
-                let removed_ids: Vec<u64> = self
-                    .workspace
-                    .pins
-                    .iter()
-                    .filter(|p| p.spec.doc_id == doc_id)
-                    .map(|p| p.spec.id)
-                    .collect();
-                for id in removed_ids {
-                    self.workspace.remove_pin(id);
-                    self.pin_images.remove(&id);
-                }
+                perf_state::evict_pins_for_doc(&mut self.workspace, &mut self.pin_images, doc_id);
             }
         }
-        self.search_hits.clear();
-        self.search_doc_id = None;
-        self.current_search_hit = 0;
+        perf_state::clear_transient_on_tab_close(self);
+        if self.workspace.tabs.is_empty() {
+            perf_state::purge_controller_on_zero_tabs(self);
+        }
         self.checkpoint_active_session();
     }
 
@@ -1423,6 +1414,9 @@ impl AppController {
 
     fn sync_ui(&mut self, window: &MainWindow) {
         self.tile_damage_pending.store(false, Ordering::Release);
+        if self.workspace.tabs.is_empty() && window.get_active_menu() != 2 {
+            window.set_active_menu(-1);
+        }
         self.sync_tab_bar_and_tools(window);
 
         let primary = self.sync_pane_and_compose(PaneId::Primary);
@@ -5345,6 +5339,13 @@ fn wire_password_and_toolkit_callbacks(
                                 let _ = engine.close_document(old_doc_id);
                             }
                             ctrl.tile_image_cache.remove_doc(old_doc_id);
+                            ctrl.clear_doc_caches(old_doc_id);
+                            let c = &mut *ctrl;
+                            perf_state::evict_pins_for_doc(
+                                &mut c.workspace,
+                                &mut c.pin_images,
+                                old_doc_id,
+                            );
                         }
                     }
                     let label = saved_path

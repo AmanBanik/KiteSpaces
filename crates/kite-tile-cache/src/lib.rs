@@ -330,10 +330,12 @@ impl SlidingWindowTileCache {
         self.retain_where(|key| key.doc_id != doc_id, EvictionAccounting::Skip)
     }
 
-    /// Drops all resident tiles and resets `current_bytes` to zero.
+    /// Drops all resident tiles, shrinks backing allocations, and resets `current_bytes` to zero.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.entries.shrink_to_fit();
         self.fifo_order.clear();
+        self.fifo_order.shrink_to_fit();
         self.current_bytes = 0;
     }
 

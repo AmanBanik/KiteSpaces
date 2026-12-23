@@ -1072,6 +1072,11 @@ impl<'p> WorkerState<'p, '_> {
             .lock()
             .map_err(|_| EngineError::WorkerDisconnected)?;
         let _ = cache.remove_doc(doc_id);
+        if self.docs.is_empty() {
+            self.docs.shrink_to_fit();
+            self.priority_queue.clear();
+            cache.clear();
+        }
         debug!(doc_id, "closed PDF document");
         Ok(())
     }

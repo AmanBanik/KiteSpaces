@@ -684,7 +684,14 @@ pub fn open_possibly_encrypted_pdf_from_bytes(
         }
     }
 
-    match engine.open_bytes(raw_bytes.to_vec(), None) {
+    // Prefer streaming disk-backed `open_file` for local unencrypted PDFs so `PDFium`
+    // does not pin a full duplicate `source_byte_buffer` in RAM for every open tab.
+    let open_res = if path.is_file() {
+        engine.open_file(path, None)
+    } else {
+        engine.open_bytes(raw_bytes.to_vec(), None)
+    };
+    match open_res {
         Ok((doc_id, metadata, pages)) => {
             let annotations = match pdf_export::import_annotations_from_pdf_bytes(raw_bytes) {
                 Ok(annotations) => annotations,

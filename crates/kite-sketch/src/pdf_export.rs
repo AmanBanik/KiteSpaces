@@ -330,12 +330,22 @@ fn write_bytes_atomically(output_path: &Path, bytes: &[u8]) -> std::io::Result<(
     Ok(())
 }
 
+fn bytes_contain(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
 /// Parses `pdf_bytes` and restores every [`SketchElement`] stored under `/KiteMeta`.
+///
+/// Fast-paths normal and large scanned PDFs that contain neither `/KiteMeta` nor
+/// compressed object streams (`/ObjStm`), avoiding a full `lopdf` DOM parse in RAM.
 ///
 /// # Errors
 /// Returns [`SketchError::PdfParse`] if `pdf_bytes` cannot be loaded as a PDF or if
 /// any `/KiteMeta` entry is malformed or contains invalid JSON.
 pub fn import_annotations_from_pdf_bytes(pdf_bytes: &[u8]) -> Result<SketchDocument, SketchError> {
+    if !bytes_contain(pdf_bytes, b"/KiteMeta") && !bytes_contain(pdf_bytes, b"/ObjStm") {
+        return Ok(SketchDocument::new());
+    }
     let pdf_doc =
         Document::load_mem(pdf_bytes).map_err(|err| SketchError::PdfParse(err.to_string()))?;
     import_annotations_from_pdf_document(&pdf_doc)

@@ -335,6 +335,14 @@ impl TileImageCache {
         self.entries.is_empty()
     }
 
+    /// Drops every cached Slint [`Image`] and shrinks backing map/deque allocations.
+    pub fn clear_and_shrink(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+        self.fifo.clear();
+        self.fifo.shrink_to_fit();
+    }
+
     /// Evicts cached images for `doc_id` outside `[min_visible - radius, max_visible + radius]`.
     pub fn evict_outside_window(
         &mut self,

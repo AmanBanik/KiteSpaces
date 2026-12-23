@@ -744,6 +744,13 @@ impl MlBridge {
             .is_some_and(|ocr| ocr.unload_if_idle(now))
     }
 
+    /// Immediately unloads the `ort` selection OCR session (e.g., when all tabs close).
+    pub fn force_unload_ocr(&mut self) -> bool {
+        self.ocr_engine
+            .as_mut()
+            .is_some_and(SelectionOcrEngine::unload)
+    }
+
     fn ensure_math_snap(&mut self) -> Result<&MathSnapEngine, MlError> {
         if self.math_snap.is_none() {
             let engine = if let Some(ref dir) = self.models_dir {

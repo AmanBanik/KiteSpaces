@@ -77,6 +77,66 @@ pub fn enforce_pin_image_cap<S: std::hash::BuildHasher>(
     pin_images.retain(|id, _| kept.contains(id));
 }
 
+/// Removes all pins referencing `doc_id` from `workspace` and their cached GPU textures,
+/// shrinking backing maps when empty.
+pub fn evict_pins_for_doc<S: std::hash::BuildHasher>(
+    ws: &mut crate::workspace::WorkspaceState,
+    pin_images: &mut HashMap<u64, Image, S>,
+    doc_id: DocId,
+) {
+    let removed_ids: Vec<u64> = ws
+        .pins
+        .iter()
+        .filter(|p| p.spec.doc_id == doc_id)
+        .map(|p| p.spec.id)
+        .collect();
+    for id in removed_ids {
+        ws.remove_pin(id);
+        pin_images.remove(&id);
+    }
+    if ws.pins.is_empty() {
+        pin_images.clear();
+        pin_images.shrink_to_fit();
+    }
+}
+
+/// Drops all doc/tab-scoped caches and shrinks backing allocations when 0 tabs remain open.
+pub(crate) fn purge_controller_on_zero_tabs(ctrl: &mut crate::AppController) {
+    ctrl.tile_image_cache.clear_and_shrink();
+    ctrl.page_links_cache.clear();
+    ctrl.page_links_cache.shrink_to_fit();
+    ctrl.page_text_cache.clear();
+    ctrl.page_text_cache.shrink_to_fit();
+    ctrl.pin_images.clear();
+    ctrl.pin_images.shrink_to_fit();
+    ctrl.search_hits.shrink_to_fit();
+    ctrl.pane_layouts = [Vec::new(), Vec::new()];
+    ctrl.pending_loaded_opens.clear();
+    ctrl.pending_loaded_opens.shrink_to_fit();
+    ctrl.ocr_result_text.clear();
+    ctrl.ocr_result_meta.clear();
+    ctrl.workspace.zen_mode = false;
+    ctrl.ml.force_unload_ocr();
+}
+
+/// Clears transient gesture, editor, and undo snapshot state tied to a closing tab.
+pub(crate) fn clear_transient_on_tab_close(ctrl: &mut crate::AppController) {
+    reset_compositor_prefetch_dedup();
+    ctrl.stylus.clear_selection();
+    ctrl.stylus.radial_menu.open = false;
+    ctrl.lasso_mode = crate::LassoMode::None;
+    ctrl.pending_text = None;
+    ctrl.pending_text_needs_prefill = false;
+    ctrl.pre_drag_snapshot = None;
+    ctrl.pre_erase_snapshot = None;
+    ctrl.browse_click = None;
+    ctrl.pan_drag = None;
+    ctrl.last_left_down = None;
+    ctrl.search_hits.clear();
+    ctrl.search_doc_id = None;
+    ctrl.current_search_hit = 0;
+}
+
 /// Installs a one-shot rendering notifier to pinpoint Windows DX12 / `femtovg` shader-compile
 /// vs first-frame paint latency inside `%TEMP%\kitespaces_startup.log`.
 pub fn install_startup_render_notifier(window: &MainWindow, timer: StartupTimer) {
@@ -190,5 +250,38 @@ mod tests {
         assert!(!should_dispatch_compositor_prefetch(pane_b));
         reset_compositor_prefetch_dedup();
         assert!(should_dispatch_compositor_prefetch(pane_a));
+    }
+
+    #[test]
+    fn evict_pins_for_doc_removes_only_target_doc_and_clears_empty() {
+        let mut ws = crate::workspace::WorkspaceState::new();
+        let mk_pin = |id: u64, doc_id: DocId| crate::workspace::PinSnippetItem {
+            spec: kite_core_types::PinSnippetSpec {
+                id,
+                doc_id,
+                page_index: 0,
+                region_pt: kite_core_types::PageRectPt {
+                    left: 0.0,
+                    top: 0.0,
+                    right: 100.0,
+                    bottom: 80.0,
+                },
+                opacity: 1.0,
+            },
+            x_px: 0.0,
+            y_px: 0.0,
+            width_px: 120.0,
+            height_px: 90.0,
+            title: format!("p{id}"),
+        };
+        ws.add_pin(mk_pin(1, 10));
+        ws.add_pin(mk_pin(2, 20));
+        let mut map: HashMap<u64, Image> = [(1, Image::default()), (2, Image::default())].into();
+        evict_pins_for_doc(&mut ws, &mut map, 10);
+        assert_eq!(map.len(), 1);
+        assert!(map.contains_key(&2));
+        evict_pins_for_doc(&mut ws, &mut map, 20);
+        assert!(map.is_empty());
+        assert_eq!(ws.pins.len(), 0);
     }
 }
