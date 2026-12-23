@@ -42,7 +42,9 @@ export component KitePopover inherits Rectangle {
         property <length> max-h: root.anchor-above
             ? max(36px, root.anchor-y - self.above-gap - 8px)
             : max(36px, root.height - root.anchor-y - 16px);
-        property <length> card-h: min(max(36px, body.preferred-height + 16px), self.max-h);
+        // body.preferred-height includes padding-top + padding-bottom; +2px accounts for card 1px top/bottom border.
+        property <length> content-h: max(36px, body.preferred-height + 2px);
+        property <length> card-h: min(self.content-h, self.max-h);
         property <length> target-y: root.anchor-above
             ? max(8px, root.anchor-y - self.card-h - self.above-gap)
             : clamp(root.anchor-y, 8px, max(8px, root.height - self.card-h - 8px));
@@ -80,17 +82,24 @@ export component KitePopover inherits Rectangle {
         }
 
         Flickable {
-            width: 100%;
-            height: 100%;
-            interactive: body.preferred-height + 16px > parent.height;
-            content-height: body.preferred-height + 16px;
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            interactive: card.content-h > card.height;
+            content-height: body.preferred-height;
 
             body := VerticalLayout {
-                x: 6px;
-                y: 6px;
-                width: root.card-width - 12px;
-                padding-bottom: 4px;
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: self.preferred-height;
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 6px;
+                padding-bottom: 8px;
                 spacing: 2px;
+                alignment: start;
                 @children
             }
         }
@@ -126,6 +135,7 @@ export component KiteDropdown inherits Rectangle {
         dismiss => { root.dismiss(); }
 
         for item in root.items: VerticalLayout {
+            vertical-stretch: 0;
             spacing: 2px;
 
             if (item.separator-before): Rectangle {

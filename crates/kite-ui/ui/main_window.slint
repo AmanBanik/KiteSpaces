@@ -1453,8 +1453,8 @@ export component MainWindow inherits Window {
             }
         }
 
-        Rectangle { height: 1px; background: KiteTheme.hairline; }
-        Text { text: "Annotation Font"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
+        Rectangle { height: 1px; vertical-stretch: 0; background: KiteTheme.hairline; }
+        Text { vertical-stretch: 0; text: "Annotation Font"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; overflow: elide; }
         for fitem in [
             { id: 0, label: "Patrick Hand", fam: "Patrick Hand" },
             { id: 1, label: "Virgil", fam: "Virgil" },
@@ -1472,11 +1472,13 @@ export component MainWindow inherits Window {
                 padding-right: 8px;
                 Text {
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     text: fitem.label;
                     font-family: fitem.fam;
                     font-size: 12px;
                     color: root.annotation-font-idx == fitem.id ? KiteTheme.accent : KiteTheme.text-primary;
                     font-weight: root.annotation-font-idx == fitem.id ? 600 : 400;
+                    overflow: elide;
                     vertical-alignment: center;
                 }
                 if (root.annotation-font-idx == fitem.id): VerticalLayout {
@@ -1499,10 +1501,11 @@ export component MainWindow inherits Window {
             }
         }
 
-        Rectangle { height: 1px; background: KiteTheme.hairline; }
-        Text { text: "Font Size"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
+        Rectangle { height: 1px; vertical-stretch: 0; background: KiteTheme.hairline; }
+        Text { vertical-stretch: 0; text: "Font Size"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; overflow: elide; }
         Rectangle {
             height: 32px;
+            vertical-stretch: 0;
             border-radius: KiteTheme.radius-sm;
             background: KiteTheme.sidebar-bg;
             border-width: 1px;
@@ -1568,8 +1571,9 @@ export component MainWindow inherits Window {
         card-width: 268px;
         dismiss => { root.active-menu = -1; }
 
-        Text { text: "Stroke Color"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
+        Text { vertical-stretch: 0; text: "Stroke Color"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; overflow: elide; }
         HorizontalLayout {
+            vertical-stretch: 0;
             spacing: 7px;
             for c[ci] in [#111827, #dc2626, #2563eb, #16a34a, #d97706, #9333ea]: Rectangle {
                 width: 24px; height: 24px; border-radius: 12px;
@@ -1579,8 +1583,9 @@ export component MainWindow inherits Window {
                 TouchArea { mouse-cursor: pointer; clicked => { root.select-color(ci); } }
             }
         }
-        Text { text: "Fill Color (0 = None)"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; }
+        Text { vertical-stretch: 0; text: "Fill Color (0 = None)"; color: KiteTheme.text-secondary; font-size: 10px; font-weight: 600; overflow: elide; }
         HorizontalLayout {
+            vertical-stretch: 0;
             spacing: 7px;
             for fc[fi] in [#00000000, #fef08a, #bae6fd, #bbf7d0, #fecdd3, #e9d5ff]: Rectangle {
                 width: 24px; height: 24px; border-radius: 12px;
@@ -1591,8 +1596,9 @@ export component MainWindow inherits Window {
                 TouchArea { mouse-cursor: pointer; clicked => { root.select-fill-color(fi); } }
             }
         }
-        Rectangle { height: 1px; background: KiteTheme.hairline; }
+        Rectangle { height: 1px; vertical-stretch: 0; background: KiteTheme.hairline; }
         VerticalLayout {
+            vertical-stretch: 0;
             spacing: 5px;
             HorizontalLayout {
                 spacing: 5px;
@@ -1606,9 +1612,10 @@ export component MainWindow inherits Window {
                         padding-left: 8px; padding-right: 8px; spacing: 4px;
                         Text { text: "Fill"; font-size: 10px; color: KiteTheme.text-secondary; vertical-alignment: center; }
                         Text {
-                            horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center;
+                            horizontal-stretch: 1; min-width: 0px; horizontal-alignment: right; vertical-alignment: center;
                             font-family: KiteTheme.font-mono; font-size: 10px; font-weight: 600;
                             color: root.fill-style > 0 ? KiteTheme.accent : KiteTheme.text-primary;
+                            overflow: elide;
                             text: root.fill-style == 1 ? "Solid" : (root.fill-style == 2 ? "Hachure" : (root.fill-style == 3 ? "Cross" : "None"));
                         }
                     }
@@ -1624,9 +1631,10 @@ export component MainWindow inherits Window {
                         padding-left: 8px; padding-right: 8px; spacing: 4px;
                         Text { text: "Line"; font-size: 10px; color: KiteTheme.text-secondary; vertical-alignment: center; }
                         Text {
-                            horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center;
+                            horizontal-stretch: 1; min-width: 0px; horizontal-alignment: right; vertical-alignment: center;
                             font-family: KiteTheme.font-mono; font-size: 10px; font-weight: 600;
                             color: root.stroke-pattern-idx > 0 ? KiteTheme.accent : KiteTheme.text-primary;
+                            overflow: elide;
                             text: root.stroke-pattern-idx == 1 ? "Dashed" : (root.stroke-pattern-idx == 2 ? "Dotted" : "Solid");
                         }
                     }
@@ -1645,9 +1653,10 @@ export component MainWindow inherits Window {
                         padding-left: 8px; padding-right: 8px; spacing: 4px;
                         Text { text: "Width"; font-size: 10px; color: KiteTheme.text-secondary; vertical-alignment: center; }
                         Text {
-                            horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center;
+                            horizontal-stretch: 1; min-width: 0px; horizontal-alignment: right; vertical-alignment: center;
                             font-family: KiteTheme.font-mono; font-size: 10px; font-weight: 600;
                             color: KiteTheme.accent;
+                            overflow: elide;
                             text: root.stroke-width-idx == 0 ? "1.5 pt" : (root.stroke-width-idx == 2 ? "4.5 pt" : "2.5 pt");
                         }
                     }
@@ -1663,9 +1672,10 @@ export component MainWindow inherits Window {
                         padding-left: 8px; padding-right: 8px; spacing: 4px;
                         Text { text: "Opacity"; font-size: 10px; color: KiteTheme.text-secondary; vertical-alignment: center; }
                         Text {
-                            horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center;
+                            horizontal-stretch: 1; min-width: 0px; horizontal-alignment: right; vertical-alignment: center;
                             font-family: KiteTheme.font-mono; font-size: 10px; font-weight: 600;
                             color: root.stroke-opacity-idx == 1 ? KiteTheme.accent : KiteTheme.text-primary;
+                            overflow: elide;
                             text: root.stroke-opacity-idx == 1 ? "42%" : "100%";
                         }
                     }
@@ -1673,7 +1683,7 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        Rectangle { height: 1px; background: KiteTheme.hairline; }
+        Rectangle { height: 1px; vertical-stretch: 0; background: KiteTheme.hairline; }
         Rectangle {
             height: 30px;
             vertical-stretch: 0;

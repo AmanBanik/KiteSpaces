@@ -68,7 +68,6 @@ component DockIconPill inherits Rectangle {
             font-size: 11px;
             font-weight: (root.active || root.primary) ? 600 : 500;
             vertical-alignment: center;
-            overflow: elide;
         }
 
         if (root.show-caret): VerticalLayout {
@@ -199,7 +198,15 @@ export component FloatingToolbar inherits Rectangle {
         root.stroke-color-idx == 4 ? #d97706 :
         root.stroke-color-idx == 5 ? #9333ea : #111827;
 
-    width: min(root.max-bar-width, dock-row.preferred-width + 16px);
+    property <length> dock-content-w: dock-row.preferred-width + 2px;
+
+    changed max-bar-width => {
+        if (dock-row.preferred-width <= self.max-bar-width - 2px) {
+            dock-scroll.content-x = 0px;
+        }
+    }
+
+    width: min(root.max-bar-width, root.dock-content-w);
     height: 44px;
     border-radius: 13px;
     background: KiteTheme.glass-bg;
@@ -224,20 +231,22 @@ export component FloatingToolbar inherits Rectangle {
     }
 
     dock-scroll := Flickable {
-        width: 100%;
-        height: 100%;
-        interactive: dock-row.preferred-width + 16px > parent.width;
-        content-width: max(parent.width, dock-row.preferred-width + 16px);
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        interactive: dock-row.preferred-width > self.width;
+        content-width: max(self.width, dock-row.preferred-width);
 
         TouchArea {
             width: parent.width;
             height: parent.height;
             scroll-event(ev) => {
                 let d = ev.delta-x != 0px ? ev.delta-x : ev.delta-y;
-                if (d != 0px && dock-row.preferred-width + 16px > dock-scroll.width) {
+                if (d != 0px && dock-row.preferred-width > dock-scroll.width) {
                     dock-scroll.content-x = clamp(
                         dock-scroll.content-x + d,
-                        min(0px, dock-scroll.width - (dock-row.preferred-width + 16px)),
+                        min(0px, dock-scroll.width - dock-row.preferred-width),
                         0px
                     );
                     return accept;
@@ -247,8 +256,11 @@ export component FloatingToolbar inherits Rectangle {
         }
 
         dock-row := HorizontalLayout {
-            x: 8px;
+            x: 0px;
+            width: dock-scroll.content-width;
             height: 100%;
+            padding-left: 10px;
+            padding-right: 10px;
             spacing: root.max-bar-width < 520px ? 2px : 5px;
             alignment: center;
 
@@ -431,7 +443,7 @@ export component FloatingToolbar inherits Rectangle {
                     hover-tip-x <=> root.hover-tip-x;
                     hover-tip-top <=> root.hover-tip-top;
                     primary: true;
-                    min-w: root.max-bar-width >= 520px ? 60px : 30px;
+                    min-w: root.max-bar-width >= 560px ? 76px : 32px;
                     clicked(_, _, _) => { root.save-pdf(); }
                 }
             }

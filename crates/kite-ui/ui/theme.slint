@@ -140,7 +140,8 @@ export global KiteTheme {
         (dark-mode ? #111d3ac9 : #f8fcffd1);
 
     out property <color> specular-top: dark-mode ? #ffffff33 : #ffffffd8;
-    out property <length> glass-blur: 14px;
+    out property <length> glass-blur: 14px; // compact floating chrome & pills
+    out property <length> modal-blur: 10px; // large full-modal dialogs (smoother frame pacing)
 
     out property <color> hover-bg: dark-mode ? #ffffff14 : #0000000b;
 
