@@ -39,6 +39,63 @@ static ATOMIC_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// Atomically writes `bytes` to `path` via an exclusive temporary file in `path.parent()`
 /// followed by `flush` and `fs::rename`.
 ///
+/// Releases `PDFium`'s streaming OS `File` handle prior to an atomic in-place overwrite
+/// on Windows (avoids `MoveFileExW` `ERROR_ACCESS_DENIED`). Returns `true` if closed.
+pub(crate) fn release_engine_handle_for_overwrite(
+    engine: Option<&PdfEngine>,
+    tabs: &[crate::workspace::TabDocument],
+    tab: &crate::workspace::TabDocument,
+    output_path: &Path,
+) -> bool {
+    let same_path = tab.path.as_deref().is_some_and(|p| p == output_path);
+    let unique_owner = tabs.iter().filter(|t| t.doc_id == tab.doc_id).count() <= 1;
+    if same_path && unique_owner {
+        if let Some(eng) = engine {
+            let _ = eng.close_document(tab.doc_id);
+            return true;
+        }
+    }
+    false
+}
+
+/// Writes `tab`'s annotated (or re-encrypted) PDF bytes to `output_path` atomically.
+pub(crate) fn write_saved_tab_bytes(
+    tab: &crate::workspace::TabDocument,
+    plaintext_bytes: &[u8],
+    output_path: &Path,
+) -> Result<(), UiError> {
+    if tab.was_encrypted {
+        if let Some(ref secret) = tab.unlocked_passcode {
+            let mode = tab
+                .unlocked_encrypt_mode
+                .unwrap_or(ProtectionMode::StrongPassphrase);
+            let perms = tab.unlocked_permissions.unwrap_or_default();
+            let opts = EncryptOptions {
+                user_passcode: secret.0.clone(),
+                owner_passphrase: None,
+                mode,
+                permissions: perms,
+                encrypt_metadata: true,
+            };
+            protect_and_save_pdf(
+                None,
+                Some(plaintext_bytes),
+                &tab.annotations,
+                output_path,
+                &opts,
+            )?;
+            return Ok(());
+        }
+    }
+    crate::sketch_bridge::save_tab_annotations_to_path(
+        tab.path.as_deref(),
+        tab.source_bytes.as_deref(),
+        output_path,
+        &tab.annotations,
+    )?;
+    Ok(())
+}
+
 /// # Errors
 /// Returns an [`std::io::Error`] if creating, writing, flushing, or renaming the file fails.
 pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

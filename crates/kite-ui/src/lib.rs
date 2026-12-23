@@ -92,9 +92,9 @@ use crate::print::{parse_print_page_range, print_document, PrintError, PrintRequ
 use crate::sketch_bridge::{
     apply_style_to_active_workspace, build_pane_sketch_overlays_2d, build_shape_element,
     collect_text_selection_in_drag, compose_sketch_style_with_opacity, hit_test_editable_text,
-    page_pt_to_viewport_px_2d, save_tab_annotations_to_path, style_indices_from_element,
-    viewport_px_to_page_pt_2d, LiveSketchPreview, StylePatch, SKETCH_FILL_COLORS, SKETCH_OPACITIES,
-    SKETCH_STROKE_COLORS, SKETCH_STROKE_WIDTHS_PT,
+    page_pt_to_viewport_px_2d, style_indices_from_element, viewport_px_to_page_pt_2d,
+    LiveSketchPreview, StylePatch, SKETCH_FILL_COLORS, SKETCH_OPACITIES, SKETCH_STROKE_COLORS,
+    SKETCH_STROKE_WIDTHS_PT,
 };
 use crate::snappy_controller::{
     auto_snappy_if_enabled, format_beautify_banner, resolve_lasso_page_rect, run_snappy_active_tab,
@@ -656,41 +656,28 @@ impl AppController {
         let plaintext_bytes =
             pdf_export::save_annotations_to_pdf_bytes(&base_bytes, &tab.annotations)?;
 
-        if tab.was_encrypted {
-            if let Some(ref secret) = tab.unlocked_passcode {
-                let mode = tab
-                    .unlocked_encrypt_mode
-                    .unwrap_or(ProtectionMode::StrongPassphrase);
-                let perms = tab.unlocked_permissions.unwrap_or_default();
-                let opts = EncryptOptions {
-                    user_passcode: secret.0.clone(),
-                    owner_passphrase: None,
-                    mode,
-                    permissions: perms,
-                    encrypt_metadata: true,
-                };
-                let _ = protect_and_save_pdf(
-                    None,
-                    Some(&plaintext_bytes),
-                    &tab.annotations,
-                    output_path,
-                    &opts,
-                )?;
-            } else {
-                save_tab_annotations_to_path(
-                    tab.path.as_deref(),
-                    tab.source_bytes.as_deref(),
-                    output_path,
-                    &tab.annotations,
-                )?;
+        // Release any streaming PDFium OS File handle before in-place rename (Windows safety).
+        let released_handle = toolkit_bridge::release_engine_handle_for_overwrite(
+            self.engine.as_ref(),
+            &self.workspace.tabs,
+            &tab,
+            output_path,
+        );
+        if let Err(err) = toolkit_bridge::write_saved_tab_bytes(&tab, &plaintext_bytes, output_path)
+        {
+            if released_handle {
+                if let Some(eng) = self.engine.as_ref() {
+                    if let Ok((restored_id, _, _, _)) =
+                        open_pdf_display_in_engine(eng, &base_bytes, &tab.annotations)
+                    {
+                        if let Some(t) = self.workspace.tabs.iter_mut().find(|t| t.tab_id == tab_id)
+                        {
+                            t.doc_id = restored_id;
+                        }
+                    }
+                }
             }
-        } else {
-            save_tab_annotations_to_path(
-                tab.path.as_deref(),
-                tab.source_bytes.as_deref(),
-                output_path,
-                &tab.annotations,
-            )?;
+            return Err(err);
         }
 
         let engine = self.engine_ref()?.clone();
@@ -713,8 +700,10 @@ impl AppController {
         }
 
         if old_doc_id != new_doc_id && !self.workspace.tabs.iter().any(|t| t.doc_id == old_doc_id) {
-            if let Some(ref engine) = self.engine {
-                let _ = engine.close_document(old_doc_id);
+            if !released_handle {
+                if let Some(ref engine) = self.engine {
+                    let _ = engine.close_document(old_doc_id);
+                }
             }
             self.tile_image_cache.remove_doc(old_doc_id);
             self.clear_doc_caches(old_doc_id);
