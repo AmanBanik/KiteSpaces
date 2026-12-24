@@ -20,6 +20,9 @@ __pycache__/
 *.ckpt
 *.safetensors
 *.onnx
+*.npy
+*.npz
+ml-datasets/
 !assets/models/stroke_math_snap.onnx
 # Internal dev/ML-lab READMEs (kept locally, not tracked in repo)
 assets/models/README.md

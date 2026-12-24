@@ -5,6 +5,15 @@ use kite_core_types::{PageRectPt, Point2D};
 
 use crate::{MathSnapEngine, MlError, StrokeSample};
 
+/// Maximum number of raw ink strokes accepted by a single beautify call.
+pub const MAX_BEAUTIFY_ITEMS: usize = 512;
+
+/// Maximum number of sample points accepted per raw ink stroke.
+pub const MAX_BEAUTIFY_POINTS_PER_ITEM: usize = 8_192;
+
+/// Maximum cumulative sample points accepted across one beautify call.
+pub const MAX_BEAUTIFY_TOTAL_POINTS: usize = 65_536;
+
 /// Raw freehand stroke candidate passed into [`beautify_ink_sequence`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct RawInkItem {
@@ -183,8 +192,28 @@ fn find_root(parent: &mut [usize], mut x: usize) -> usize {
 }
 
 fn cluster_ink_items(items: &[RawInkItem]) -> Result<Vec<StrokeCluster>, MlError> {
+    if items.len() > MAX_BEAUTIFY_ITEMS {
+        return Err(MlError::InvalidInput(format!(
+            "beautify input has {} strokes, exceeding limit {MAX_BEAUTIFY_ITEMS}",
+            items.len()
+        )));
+    }
+    let mut total_points: usize = 0;
     let mut valid: Vec<InkBboxItem> = Vec::with_capacity(items.len());
     for item in items {
+        if item.points.len() > MAX_BEAUTIFY_POINTS_PER_ITEM {
+            return Err(MlError::InvalidInput(format!(
+                "ink item {} has {} points, exceeding limit {MAX_BEAUTIFY_POINTS_PER_ITEM}",
+                item.id,
+                item.points.len()
+            )));
+        }
+        total_points = total_points.saturating_add(item.points.len());
+        if total_points > MAX_BEAUTIFY_TOTAL_POINTS {
+            return Err(MlError::InvalidInput(format!(
+                "beautify input exceeds total point limit {MAX_BEAUTIFY_TOTAL_POINTS}"
+            )));
+        }
         let Some(bounds) = compute_points_bbox(&item.points) else {
             return Err(MlError::InvalidInput(format!(
                 "ink item {} has empty or non-finite coordinates",
@@ -752,6 +781,18 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn cluster_ink_items_rejects_excessive_stroke_count() {
+        let items: Vec<RawInkItem> = (0..=MAX_BEAUTIFY_ITEMS)
+            .map(|i| RawInkItem {
+                id: u64::try_from(i).unwrap_or(0),
+                points: vec![Point2D { x: 0.0, y: 0.0 }, Point2D { x: 10.0, y: 10.0 }],
+            })
+            .collect();
+        let err = cluster_ink_items(&items);
+        assert!(matches!(err, Err(MlError::InvalidInput(_))));
     }
 
     #[test]

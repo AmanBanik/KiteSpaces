@@ -274,7 +274,7 @@ def stage_branding_and_icons(repo_root: Path, share_dir: Path) -> None:
 
     shutil.copytree(repo_root / "assets" / "icons", icons_out, dirs_exist_ok=True)
     shutil.copytree(repo_root / "assets" / "branding", branding_out, dirs_exist_ok=True)
-    for doc_file in ("LICENSE-MIT", "LICENSE-APACHE", "README.md"):
+    for doc_file in ("LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md", "README.md"):
         src = repo_root / doc_file
         if src.is_file():
             shutil.copy2(src, share_dir / doc_file)
