@@ -13,8 +13,9 @@ pub mod snappy_2d;
 pub mod stroke_snap;
 
 pub use beautify::{
-    beautify_ink_sequence, BeautifiedItem, BeautifiedTokenKind, BeautifyConfig, BeautifyOutcome,
-    RawInkItem, MAX_BEAUTIFY_ITEMS, MAX_BEAUTIFY_POINTS_PER_ITEM, MAX_BEAUTIFY_TOTAL_POINTS,
+    beautify_ink_sequence, beautify_ink_sequence_2d, should_suppress_live_cluster, BeautifiedItem,
+    BeautifiedTokenKind, BeautifyConfig, BeautifyOutcome, RawInkItem, MAX_BEAUTIFY_ITEMS,
+    MAX_BEAUTIFY_POINTS_PER_ITEM, MAX_BEAUTIFY_TOTAL_POINTS,
 };
 
 pub use cv::{

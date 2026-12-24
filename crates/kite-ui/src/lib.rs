@@ -40,6 +40,7 @@ pub mod perf_state;
 pub mod print;
 pub mod sketch_bridge;
 pub mod snappy_controller;
+pub mod snappy_ghost;
 pub mod split_pane;
 pub mod startup;
 pub mod stylus;
@@ -97,8 +98,8 @@ use crate::sketch_bridge::{
     SKETCH_STROKE_WIDTHS_PT,
 };
 use crate::snappy_controller::{
-    auto_snappy_if_enabled, format_beautify_banner, resolve_lasso_page_rect, run_snappy_active_tab,
-    run_snappy_in_region, AutoSnappyMode, ViewportLassoRect,
+    format_beautify_banner, resolve_lasso_page_rect, run_snappy_active_tab, run_snappy_in_region,
+    ViewportLassoRect,
 };
 use crate::split_pane::{
     close_pane as close_split_pane_in_workspace, header_titles as split_header_titles,
@@ -353,6 +354,7 @@ pub(crate) struct AppController {
     toast_timer: Option<slint::Timer>,
     zen_entry_pill_visible: bool,
     zen_pill_timer: Option<slint::Timer>,
+    ghost: snappy_ghost::GhostUiState,
     tile_image_cache: TileImageCache,
     zoom_debounce: ZoomDebounceState,
     zoom_settle_timer: Option<slint::Timer>,
@@ -449,6 +451,7 @@ impl AppController {
             toast_timer: None,
             zen_entry_pill_visible: false,
             zen_pill_timer: None,
+            ghost: snappy_ghost::GhostUiState::default(),
             tile_image_cache: TileImageCache::default(),
             zoom_debounce: ZoomDebounceState::default(),
             zoom_settle_timer: None,
@@ -1482,6 +1485,7 @@ impl AppController {
         window.set_status_banner(SharedString::from(self.status_banner.as_str()));
         window.set_zen_entry_pill_visible(self.zen_entry_pill_visible);
         self.sync_toast_auto_dismiss(window);
+        snappy_ghost::sync_ghost_to_window(self, window);
         let pane_titles = split_header_titles(&self.workspace);
         window.set_primary_pane_title(SharedString::from(pane_titles.primary_title.as_str()));
         window.set_secondary_pane_title(SharedString::from(pane_titles.secondary_title.as_str()));
@@ -2084,6 +2088,7 @@ fn sync_ctrl_ui(ctrl: &mut AppController, weak: &slint::Weak<MainWindow>) {
 }
 
 fn sync_weak_ui(ctrl_rc: &Rc<RefCell<AppController>>, weak: &slint::Weak<MainWindow>) {
+    snappy_ghost::flush_pending_dwell(ctrl_rc, weak);
     if let Some(win) = weak.upgrade() {
         ctrl_rc.borrow_mut().sync_ui(&win);
     }
@@ -2566,6 +2571,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     setup_dialog_open: ctrl.setup_dialog_open,
                     radial_open: ctrl.stylus.radial_menu.open,
                     text_editor_open: ctrl.pending_text.is_some(),
+                    ghost_suggestion_visible: ctrl.ghost.active.is_some(),
                     lasso_active: ctrl.lasso_mode != LassoMode::None,
                     ocr_result_non_empty: !ctrl.ocr_result_text.is_empty(),
                     zen_mode: ctrl.workspace.zen_mode,
@@ -2602,6 +2608,9 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 EscapeAction::CancelTextEditor => {
                     ctrl_rc.borrow_mut().pending_text = None;
                 }
+                EscapeAction::DismissGhostSuggestion => {
+                    ctrl_rc.borrow_mut().ghost.clear();
+                }
                 EscapeAction::CancelLasso => {
                     let mut ctrl = ctrl_rc.borrow_mut();
                     ctrl.lasso_mode = LassoMode::None;
@@ -2630,6 +2639,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
+    snappy_ghost::wire_ghost_callbacks(window, controller, &weak_win);
 
     {
         let ctrl_rc = Rc::clone(controller);
@@ -4126,6 +4136,9 @@ fn handle_slint_pointer_event(
         ctrl.browse_click = None;
     }
 
+    if phase == PointerPhase::Down {
+        ctrl.ghost.dismiss_active_on_draw();
+    }
     if phase == PointerPhase::Down && kind == PointerKind::PenBarrel {
         ctrl.radial_pane = pane;
     }
@@ -4394,23 +4407,13 @@ fn dispatch_pointer_sample(
 }
 
 fn commit_and_maybe_auto_beautify(ctrl: &mut AppController, pane: PaneId, element: SketchElement) {
-    let committed_id = element.id;
-    commit_sketch_element(ctrl, pane, element);
     let mode = if ctrl.workspace.auto_beautify_writing {
-        AutoSnappyMode::Enabled
+        snappy_controller::AutoSnappyMode::Enabled
     } else {
-        AutoSnappyMode::Disabled
+        snappy_controller::AutoSnappyMode::Disabled
     };
-    let converted_id = ctrl.next_element_id;
-    let Some(mut tab) = ctrl.workspace.tab_for_pane(pane).cloned() else {
-        return;
-    };
-    if auto_snappy_if_enabled(mode, &mut ctrl.ml, &mut tab, committed_id, converted_id).is_some() {
-        ctrl.next_element_id = ctrl.next_element_id.saturating_add(1);
-        if let Some(target_tab) = ctrl.workspace.tab_for_pane_mut(pane) {
-            *target_tab = tab;
-        }
-    }
+    ctrl.ghost.queue_committed_ink(mode, pane, &element);
+    commit_sketch_element(ctrl, pane, element);
 }
 
 fn sync_style_indices_for_selection(

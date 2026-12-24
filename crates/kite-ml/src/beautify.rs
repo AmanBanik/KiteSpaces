@@ -3,7 +3,7 @@
 
 use kite_core_types::{PageRectPt, Point2D};
 
-use crate::{MathSnapEngine, MlError, StrokeSample};
+use crate::{MathSnapEngine, MlError, Snappy2dEngine, StrokeSample};
 
 /// Maximum number of raw ink strokes accepted by a single beautify call.
 pub const MAX_BEAUTIFY_ITEMS: usize = 512;
@@ -706,6 +706,128 @@ fn pack_remaining_rows(
     (row_latex_lines, recognized, preserved)
 }
 
+fn evaluate_clusters_2d(
+    engine: &mut Snappy2dEngine,
+    clusters: Vec<StrokeCluster>,
+) -> Result<(Vec<EvaluatedCluster>, f32), MlError> {
+    let mut evaluated = Vec::with_capacity(clusters.len());
+    let mut latency_ms = 0.0_f32;
+    for cluster in clusters {
+        let strokes: Vec<Vec<(f32, f32)>> = cluster
+            .items
+            .iter()
+            .map(|it| it.points.iter().map(|p| (p.x, p.y)).collect())
+            .collect();
+        let res = engine.predict(&strokes)?;
+        latency_ms += res.infer_ms;
+        let (symbol, latex, confidence) = if res.accepted {
+            if let Some(top) = res.top_k.first() {
+                (top.symbol.clone(), top.latex.clone(), top.probability)
+            } else {
+                (String::new(), String::new(), 0.0)
+            }
+        } else {
+            (String::new(), String::new(), 0.0)
+        };
+        evaluated.push(EvaluatedCluster {
+            cluster,
+            symbol,
+            latex,
+            confidence,
+        });
+    }
+    Ok((evaluated, latency_ms))
+}
+
+/// Returns `true` when a live dwell cluster looks like a long flat underline or multi-character
+/// horizontal word/signature that should NOT trigger an inline Snappy ghost pill.
+///
+/// Deliberately does **not** silence wide 1-2 stroke math symbols (`=`, `≈`, `∞`, `→`).
+#[must_use]
+pub fn should_suppress_live_cluster(strokes: &[Vec<(f32, f32)>]) -> bool {
+    let stroke_count = strokes.iter().filter(|s| !s.is_empty()).count();
+    if stroke_count == 0 {
+        return true;
+    }
+
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for s in strokes {
+        for &(x, y) in s {
+            if x.is_finite() && y.is_finite() {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if !min_x.is_finite() {
+        return true;
+    }
+    let width = (max_x - min_x).max(0.0);
+    let height = (max_y - min_y).max(1.0);
+
+    // Long flat single-stroke underline (keeps short `-` and `→`/`∞` untouched).
+    if stroke_count == 1 && width > 4.5 * height && width > 64.0 {
+        return true;
+    }
+    // Multi-stroke horizontal word/signature (keeps wide 1-2 stroke `=`, `≈`, `→`, `∞` untouched).
+    if stroke_count >= 3 && width > 2.5 * height {
+        return true;
+    }
+    false
+}
+
+/// Variant of [`beautify_ink_sequence`] powered by the `M6.5-D` `32x32` INT8 [`Snappy2dEngine`].
+///
+/// # Errors
+/// Returns [`MlError::InvalidInput`] if any stroke has invalid coordinates, or propagates
+/// [`MlError::Inference`] from `engine`.
+pub fn beautify_ink_sequence_2d(
+    engine: &mut Snappy2dEngine,
+    items: &[RawInkItem],
+    config: BeautifyConfig,
+) -> Result<BeautifyOutcome, MlError> {
+    let clusters = cluster_ink_items(items)?;
+    if clusters.is_empty() {
+        return Ok(BeautifyOutcome {
+            items: Vec::new(),
+            recognized_count: 0,
+            preserved_count: 0,
+            total_latency_ms: 0.0,
+            combined_latex: String::new(),
+        });
+    }
+
+    let (evaluated, total_latency_ms) = evaluate_clusters_2d(engine, clusters)?;
+    let mut packed_items: Vec<BeautifiedItem> = Vec::new();
+    let frac = extract_fraction_groups(&evaluated, config, &mut packed_items);
+
+    let remaining: Vec<EvaluatedCluster> = evaluated
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, ev)| if frac.consumed[i] { None } else { Some(ev) })
+        .collect();
+
+    let (mut row_latex_lines, row_rec, row_pres) = if remaining.is_empty() {
+        (Vec::new(), 0, 0)
+    } else {
+        pack_remaining_rows(remaining, config, &mut packed_items)
+    };
+    row_latex_lines.extend(frac.latex_groups);
+
+    Ok(BeautifyOutcome {
+        items: packed_items,
+        recognized_count: frac.recognized + row_rec,
+        preserved_count: frac.preserved + row_pres,
+        total_latency_ms,
+        combined_latex: row_latex_lines.join("\n"),
+    })
+}
+
 /// Clusters multi-stroke freehand ink into individual glyph candidates, runs pure-Rust
 /// `tract-onnx` recognition on each cluster, detects 2D fraction bars (`\frac{}{}`),
 /// leaves low-confidence glyphs as intact raw ink, and packs all resulting tokens cleanly.
@@ -781,6 +903,32 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn live_word_guard_keeps_wide_math_symbols_and_blocks_underlines_and_words() {
+        // Long flat single-stroke underline -> suppressed
+        let underline = vec![vec![(0.0, 10.0), (180.0, 12.0)]];
+        assert!(should_suppress_live_cluster(&underline));
+
+        // Short minus -> NOT suppressed
+        let minus = vec![vec![(0.0, 10.0), (24.0, 10.0)]];
+        assert!(!should_suppress_live_cluster(&minus));
+
+        // Wide 2-stroke equals `=` and approx `≈` -> NOT suppressed
+        let equals = vec![
+            vec![(0.0, 0.0), (60.0, 0.0)],
+            vec![(0.0, 14.0), (60.0, 14.0)],
+        ];
+        assert!(!should_suppress_live_cluster(&equals));
+
+        // Wide 3+ stroke word/signature `Aman` -> suppressed
+        let word = vec![
+            vec![(0.0, 0.0), (10.0, 20.0)],
+            vec![(40.0, 0.0), (60.0, 20.0)],
+            vec![(90.0, 0.0), (120.0, 20.0)],
+        ];
+        assert!(should_suppress_live_cluster(&word));
     }
 
     #[test]

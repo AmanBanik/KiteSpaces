@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use image::RgbaImage;
 use kite_core_types::{PageRectPt, Point2D};
 use kite_ml::{
-    beautify_ink_sequence, deskew_image, BeautifiedTokenKind, BeautifyConfig, MathSnapEngine,
-    MlError, OcrConfig, OcrRecognition, RawInkItem, SelectionOcrEngine, StrokeSample,
-    DEFAULT_IDLE_UNLOAD_SECS,
+    beautify_ink_sequence, beautify_ink_sequence_2d, deskew_image, BeautifiedTokenKind,
+    BeautifyConfig, MathSnapEngine, MlError, OcrConfig, OcrRecognition, RawInkItem,
+    SelectionOcrEngine, StrokeSample, DEFAULT_IDLE_UNLOAD_SECS,
 };
 use kite_sketch::{ElementId, InkSample, SketchElement, SketchFontFamily, SketchKind};
 
@@ -668,6 +668,64 @@ pub fn beautify_writing_in_tab(
     })
 }
 
+/// Runs `S-Box` / `"Beautify Writing"` using the embedded `M6.5-D` `32x32` INT8 2D-CNN.
+fn beautify_writing_in_tab_2d(
+    tab: &mut TabDocument,
+    region_pt: Option<PageRectPt>,
+    preferred_id: Option<ElementId>,
+    next_element_id: &mut ElementId,
+    config: BeautifyConfig,
+) -> Result<BeautifyTabSummary, MlError> {
+    let target_indices = collect_target_ink_indices(tab, region_pt, preferred_id);
+    if target_indices.is_empty() {
+        return Err(MlError::InvalidInput(
+            "no handwritten ink found in selection to beautify".to_owned(),
+        ));
+    }
+
+    let mut raw_items = Vec::with_capacity(target_indices.len());
+    let mut by_id: HashMap<ElementId, SketchElement> = HashMap::with_capacity(target_indices.len());
+    let mut target_page = tab.current_page;
+
+    for &idx in &target_indices {
+        let el = &tab.annotations.elements[idx];
+        target_page = el.page_index;
+        if let SketchKind::Ink { ref samples } = el.kind {
+            raw_items.push(RawInkItem {
+                id: el.id,
+                points: samples.iter().map(|s| s.point).collect(),
+            });
+            by_id.insert(el.id, el.clone());
+        }
+    }
+
+    let outcome = crate::snappy_ghost::with_snappy_2d_blocking(|engine| {
+        beautify_ink_sequence_2d(engine, &raw_items, config)
+    })
+    .map_err(MlError::Inference)??;
+
+    if outcome.recognized_count == 0 && outcome.preserved_count == 0 {
+        return Err(MlError::InvalidInput(
+            "selected strokes contained no convertible clusters".to_owned(),
+        ));
+    }
+
+    let recognized_count = outcome.recognized_count;
+    let preserved_count = outcome.preserved_count;
+    let total_latency_ms = outcome.total_latency_ms;
+    let combined_latex = outcome.combined_latex.clone();
+
+    tab.undo_redo.push_snapshot(&tab.annotations);
+    apply_beautified_tokens(tab, outcome, &by_id, target_page, next_element_id);
+
+    Ok(BeautifyTabSummary {
+        recognized_count,
+        preserved_count,
+        total_latency_ms,
+        combined_latex,
+    })
+}
+
 /// Lazy controller owning optional `tract-onnx` math snap and `ort` selection OCR runtimes.
 #[derive(Debug)]
 pub struct MlBridge {
@@ -836,20 +894,8 @@ impl MlBridge {
         next_element_id: &mut ElementId,
         config: BeautifyConfig,
     ) -> Result<BeautifyTabSummary, MlError> {
-        let _ = self.ensure_math_snap()?;
-        let Some(ref engine) = self.math_snap else {
-            return Err(MlError::Inference(
-                "math snap engine unavailable".to_owned(),
-            ));
-        };
-        beautify_writing_in_tab(
-            engine,
-            tab,
-            region_pt,
-            preferred_id,
-            next_element_id,
-            config,
-        )
+        // Production S-Box / Beautify Writing runs on the embedded 47.4 KB 2D-CNN.
+        beautify_writing_in_tab_2d(tab, region_pt, preferred_id, next_element_id, config)
     }
 
     /// Auto-converts a single freshly committed stroke ONLY if classifier confidence
@@ -1249,7 +1295,7 @@ mod tests {
         embedded_bridge.models_dir = None;
         embedded_bridge.explicit_models_dir = false;
 
-        let mut tab = sample_tab_with_ink(samples.clone());
+        let mut tab = sample_tab_with_ink(samples);
         let outcome = embedded_bridge
             .snap_tab_ink(&mut tab, Some(42), 99)
             .expect("embedded math snap should succeed without disk models_dir");
@@ -1259,10 +1305,10 @@ mod tests {
             SketchKind::FreeText { ref text, .. } if text == "∑"
         ));
 
-        // Also confirm beautify_tab_writing succeeds using embedded weights on fresh MlBridge::new().
+        // Also confirm beautify_tab_writing succeeds using embedded 2D-CNN weights on fresh MlBridge::new().
         let mut default_bridge = MlBridge::new();
         default_bridge.models_dir = None;
-        let mut beautify_tab = sample_tab_with_ink(samples);
+        let mut beautify_tab = sample_tab_with_ink(sample_delta_ink());
         let mut next_id = 100;
         let summary = default_bridge
             .beautify_tab_writing(
@@ -1277,7 +1323,7 @@ mod tests {
             .expect("embedded beautify should succeed without disk models_dir");
         assert!(
             summary.recognized_count >= 1,
-            "expected at least one decoded symbol via embedded weights"
+            "expected at least one decoded symbol via embedded 2D weights"
         );
 
         // Explicit missing `with_models_dir` still fails with ModelNotFound rather than falling back.
@@ -1294,6 +1340,24 @@ mod tests {
             explicit_missing.snap_tab_ink(&mut missing_tab, Some(42), 101),
             Err(MlError::ModelNotFound(_))
         ));
+    }
+
+    fn sample_delta_ink() -> Vec<InkSample> {
+        // Unambiguous `Delta` (Δ) glyph with exact bbox_h = 40.0 centered at (150.0, 200.0).
+        [
+            (150.0_f32, 180.0_f32),
+            (130.0, 220.0),
+            (170.0, 220.0),
+            (150.0, 180.0),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, y))| InkSample {
+            point: Point2D { x, y },
+            pressure: 0.8,
+            timestamp_ms: u64::try_from(i).unwrap_or(0) * 10,
+        })
+        .collect()
     }
 
     #[test]
@@ -1319,7 +1383,7 @@ mod tests {
         let mut snap_bridge = MlBridge::new();
         snap_bridge.models_dir = None;
         snap_bridge.explicit_models_dir = false;
-        let mut snap_tab = sample_tab_with_ink(samples.clone());
+        let mut snap_tab = sample_tab_with_ink(samples);
         let outcome = snap_bridge
             .snap_tab_ink(&mut snap_tab, Some(42), 99)
             .expect("embedded snap should succeed");
@@ -1348,10 +1412,11 @@ mod tests {
             _ => panic!("expected FreeText after snap"),
         }
 
+        // Test beautify_tab_writing (embedded 2D-CNN) with exact bbox_h = 40.0 centered at (150.0, 200.0).
         let mut beautify_bridge = MlBridge::new();
         beautify_bridge.models_dir = None;
         beautify_bridge.explicit_models_dir = false;
-        let mut beautify_tab = sample_tab_with_ink(samples);
+        let mut beautify_tab = sample_tab_with_ink(sample_delta_ink());
         let mut next_id = 100;
         let summary = beautify_bridge
             .beautify_tab_writing(
@@ -1366,7 +1431,7 @@ mod tests {
             .expect("embedded beautify should succeed");
         assert!(
             summary.recognized_count >= 1,
-            "expected recognized sigma in beautify"
+            "expected recognized Delta in beautify 2D"
         );
         match beautify_tab.annotations.elements[0].kind {
             SketchKind::FreeText {

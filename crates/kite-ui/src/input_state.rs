@@ -25,6 +25,8 @@ pub struct EscapeContext {
     pub radial_open: bool,
     /// Whether the inline `FreeText` / Callout composer is open.
     pub text_editor_open: bool,
+    /// Whether the non-blocking Snappy inline ghost suggestion pill is visible.
+    pub ghost_suggestion_visible: bool,
     /// Whether any rectangular lasso mode (`S-Box`, `OCR`, `Beautify`) is active.
     pub lasso_active: bool,
     /// Whether the Selection OCR result strip currently holds non-empty text.
@@ -55,6 +57,8 @@ pub enum EscapeAction {
     DismissRadialMenu,
     /// Cancel the inline text/callout annotation editor.
     CancelTextEditor,
+    /// Dismiss the inline Snappy ghost suggestion pill without altering ink.
+    DismissGhostSuggestion,
     /// Cancel the active lasso selection and restore `Select/Pan`.
     CancelLasso,
     /// Clear and hide the Selection OCR result strip.
@@ -100,6 +104,9 @@ pub const fn resolve_escape_action(ctx: &EscapeContext) -> EscapeAction {
     }
     if ctx.text_editor_open {
         return EscapeAction::CancelTextEditor;
+    }
+    if ctx.ghost_suggestion_visible {
+        return EscapeAction::DismissGhostSuggestion;
     }
     if ctx.lasso_active {
         return EscapeAction::CancelLasso;
@@ -221,6 +228,7 @@ mod tests {
             setup_dialog_open: true,
             radial_open: true,
             text_editor_open: true,
+            ghost_suggestion_visible: false,
             lasso_active: true,
             ocr_result_non_empty: true,
             zen_mode: true,
@@ -381,6 +389,27 @@ mod tests {
             Some(1),
             "out-of-range current index normalizes modulo total before stepping"
         );
+    }
+
+    #[test]
+    fn escape_dismisses_ghost_pill_before_lasso_zen_and_tool_reset() {
+        let mut ctx = EscapeContext {
+            text_editor_open: true,
+            ghost_suggestion_visible: true,
+            lasso_active: true,
+            ocr_result_non_empty: true,
+            zen_mode: true,
+            non_default_tool_active: true,
+            ..EscapeContext::default()
+        };
+        assert_eq!(resolve_escape_action(&ctx), EscapeAction::CancelTextEditor);
+        ctx.text_editor_open = false;
+        assert_eq!(
+            resolve_escape_action(&ctx),
+            EscapeAction::DismissGhostSuggestion
+        );
+        ctx.ghost_suggestion_visible = false;
+        assert_eq!(resolve_escape_action(&ctx), EscapeAction::CancelLasso);
     }
 
     #[test]

@@ -1,0 +1,98 @@
+import { KiteTheme } from "theme.slint";
+
+/// Non-blocking frosted inline ghost suggestion pill for Snappy v2 (`M6.5-D`).
+/// Shows `[ α ✓ | × ]` normally, or `[ α ✓ | ∝ | × ]` when a valid distinct
+/// secondary candidate is available. Zero idle animations / zero redraw churn.
+export component GhostPill inherits Rectangle {
+    in property <string> primary-symbol: "";
+    in property <string> alt-symbol: "";
+    in property <bool> has-alt: false;
+
+    callback accept-slot(int);
+    callback dismiss();
+
+    height: 30px;
+    width: has-alt ? 116px : 82px;
+    vertical-stretch: 0;
+    horizontal-stretch: 0;
+    border-radius: 15px;
+    background: KiteTheme.glass-bg;
+    backdrop-blur: KiteTheme.glass-blur;
+    border-width: 1px;
+    border-color: KiteTheme.accent-border;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: KiteTheme.paper-shadow;
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 2px;
+        alignment: center;
+
+        primary-btn := Rectangle {
+            width: 44px;
+            height: 22px;
+            border-radius: 11px;
+            background: primary-touch.has-hover ? KiteTheme.accent : KiteTheme.accent-soft;
+
+            Text {
+                text: root.primary-symbol + " ✓";
+                color: primary-touch.has-hover ? KiteTheme.accent-fg : KiteTheme.accent;
+                font-family: KiteTheme.font-sans;
+                font-size: 12px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            primary-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.accept-slot(0); }
+            }
+        }
+
+        if (root.has-alt): alt-btn := Rectangle {
+            width: 30px;
+            height: 22px;
+            border-radius: 11px;
+            background: alt-touch.has-hover ? KiteTheme.hover-bg : transparent;
+
+            Text {
+                text: root.alt-symbol;
+                color: KiteTheme.text-primary;
+                font-family: KiteTheme.font-sans;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            alt-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.accept-slot(1); }
+            }
+        }
+
+        dismiss-btn := Rectangle {
+            width: 24px;
+            height: 22px;
+            border-radius: 11px;
+            background: dismiss-touch.has-hover ? KiteTheme.hover-bg : transparent;
+
+            Text {
+                text: "×";
+                color: KiteTheme.text-secondary;
+                font-family: KiteTheme.font-sans;
+                font-size: 13px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            dismiss-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.dismiss(); }
+            }
+        }
+    }
+}

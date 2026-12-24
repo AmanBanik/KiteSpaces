@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "model_file": "snappy_2d_int8.onnx",
+  "model_bytes": 48559,
+  "temperature": 0.786756,
+  "reject_index": 44,
+  "min_prob": 0.75,
+  "min_margin": 0.25,
+  "num_classes": 45
+}

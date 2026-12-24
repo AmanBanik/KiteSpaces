@@ -1,0 +1,786 @@
+//! `M6.5-D` Snappy v2 (`32x32` INT8 2D-CNN) background engine loader, `800 ms`
+//! hand-resting dwell clusterer, non-blocking inline ghost suggestion state, and
+//! undo-safe candidate acceptance.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use kite_core_types::{PageIndex, PageRectPt};
+use kite_ml::{
+    should_suppress_live_cluster, Snappy2dCalibration, Snappy2dCandidate, Snappy2dEngine,
+};
+use kite_sketch::{ElementId, SketchElement, SketchFontFamily, SketchKind, SketchStyle};
+use serde::Deserialize;
+use slint::{SharedString, Timer, TimerMode};
+
+use crate::compositor::PageLayoutRect;
+use crate::workspace::{PaneId, TabDocument, TabId};
+use crate::{pane_to_index, AppController, MainWindow};
+
+/// Calm desktop mouse/trackpad hand-resting dwell delay before evaluating a stroke cluster.
+pub const SNAPPY_DWELL_MS: u64 = 800;
+
+/// Minimum probability required before displaying a secondary alternative candidate slot.
+pub const ALT_CANDIDATE_MIN_PROB: f32 = 0.08;
+
+/// Embedded `47.4 KB` INT8 `32x32` DS-CNN model (zero external path fragility in production).
+const EMBEDDED_SNAPPY_2D_ONNX: &[u8] = include_bytes!("../../../assets/models/snappy_2d_int8.onnx");
+const EMBEDDED_SNAPPY_2D_CLASSES: &str =
+    include_str!("../../../assets/models/snappy_2d_classes.json");
+const EMBEDDED_SNAPPY_2D_META: &str = include_str!("../../../assets/models/snappy_2d_meta.json");
+
+#[derive(Deserialize)]
+struct EmbeddedMeta {
+    temperature: f32,
+    reject_index: usize,
+    min_prob: f32,
+    min_margin: f32,
+}
+
+static SNAPPY_2D_SLOT: OnceLock<Result<Mutex<Snappy2dEngine>, String>> = OnceLock::new();
+
+fn build_embedded_engine() -> Result<Mutex<Snappy2dEngine>, String> {
+    let meta: EmbeddedMeta =
+        serde_json::from_str(EMBEDDED_SNAPPY_2D_META).map_err(|e| format!("meta json: {e}"))?;
+    let cal = Snappy2dCalibration {
+        temperature: meta.temperature,
+        reject_index: meta.reject_index,
+        min_prob: meta.min_prob,
+        min_margin: meta.min_margin,
+    };
+    let engine =
+        Snappy2dEngine::from_bytes(EMBEDDED_SNAPPY_2D_ONNX, EMBEDDED_SNAPPY_2D_CLASSES, cal)
+            .map_err(|e| format!("snappy 2d init: {e}"))?;
+    Ok(Mutex::new(engine))
+}
+
+/// Spawns lazy background initialization of the `tract-onnx` `Snappy2dEngine` so the
+/// Slint UI thread never stalls on first Snappy use or startup.
+pub fn warm_snappy_2d_async() {
+    if SNAPPY_2D_SLOT.get().is_some() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("snappy-2d-init".to_owned())
+        .spawn(|| {
+            let _ = SNAPPY_2D_SLOT.get_or_init(build_embedded_engine);
+        });
+}
+
+/// Executes `f` against the lazily initialized `Snappy2dEngine` (returns `None` while
+/// still warming up on a background thread so UI input never blocks).
+pub fn try_with_snappy_2d<R>(f: impl FnOnce(&mut Snappy2dEngine) -> R) -> Option<R> {
+    let slot = SNAPPY_2D_SLOT.get()?;
+    let mutex = slot.as_ref().ok()?;
+    let mut guard = mutex.try_lock().ok()?;
+    Some(f(&mut guard))
+}
+
+/// Synchronously runs `f` against the embedded `Snappy2dEngine` (used by explicit
+/// `S-Box` / Beautify clicks and unit tests where waiting ~12 ms is acceptable).
+///
+/// # Errors
+/// Returns an error string if embedded model initialization fails or the engine mutex is poisoned.
+pub fn with_snappy_2d_blocking<R>(f: impl FnOnce(&mut Snappy2dEngine) -> R) -> Result<R, String> {
+    let slot = SNAPPY_2D_SLOT.get_or_init(build_embedded_engine);
+    let mutex = slot.as_ref().map_err(Clone::clone)?;
+    let mut guard = mutex
+        .lock()
+        .map_err(|_| "snappy 2d engine lock poisoned".to_owned())?;
+    Ok(f(&mut guard))
+}
+
+/// Single stroke entry tracked inside [`GhostDwellTracker`].
+#[derive(Debug, Clone)]
+pub struct PendingDwellStroke {
+    /// Element ID in `tab.annotations`.
+    pub element_id: ElementId,
+    /// Polyline points in PDF page points.
+    pub points: Vec<(f32, f32)>,
+    /// Tight PDF-point bounding box.
+    pub bounds: PageRectPt,
+}
+
+/// Accumulates consecutive pen-up strokes within `1.5x` median stroke height during
+/// the `800 ms` hand-resting dwell window.
+#[derive(Debug, Clone)]
+pub struct GhostDwellTracker {
+    /// Target split pane.
+    pub pane: PaneId,
+    /// Target tab ID.
+    pub tab_id: TabId,
+    /// Target page index.
+    pub page_index: PageIndex,
+    /// Pending strokes belonging to the active cluster.
+    pub strokes: Vec<PendingDwellStroke>,
+}
+
+impl Default for GhostDwellTracker {
+    fn default() -> Self {
+        Self {
+            pane: PaneId::Primary,
+            tab_id: 0,
+            page_index: 0,
+            strokes: Vec::new(),
+        }
+    }
+}
+
+impl GhostDwellTracker {
+    /// Clears all buffered dwell strokes.
+    pub fn clear(&mut self) {
+        self.strokes.clear();
+    }
+
+    /// Appends a committed ink stroke; resets the cluster if it belongs to a different
+    /// pane/tab/page or sits farther than `1.5x` median stroke height from the current cluster.
+    pub fn push_stroke(
+        &mut self,
+        pane: PaneId,
+        tab_id: TabId,
+        page_index: PageIndex,
+        element_id: ElementId,
+        points: Vec<(f32, f32)>,
+        bounds: PageRectPt,
+    ) {
+        let same_target = !self.strokes.is_empty()
+            && self.pane == pane
+            && self.tab_id == tab_id
+            && self.page_index == page_index;
+
+        if !same_target || !self.is_within_cluster(bounds) {
+            self.strokes.clear();
+            self.pane = pane;
+            self.tab_id = tab_id;
+            self.page_index = page_index;
+        }
+        self.strokes.push(PendingDwellStroke {
+            element_id,
+            points,
+            bounds,
+        });
+    }
+
+    fn is_within_cluster(&self, candidate: PageRectPt) -> bool {
+        let mut heights: Vec<f32> = self
+            .strokes
+            .iter()
+            .map(|s| (s.bounds.bottom - s.bounds.top).max(1.0))
+            .collect();
+        heights.push((candidate.bottom - candidate.top).max(1.0));
+        heights.sort_by(f32::total_cmp);
+        let median_h = heights[heights.len() / 2].clamp(14.0, 96.0);
+        let max_gap = 1.5 * median_h;
+
+        let mut cluster = self.strokes[0].bounds;
+        for s in self.strokes.iter().skip(1) {
+            cluster = union_rect(cluster, s.bounds);
+        }
+        let gap_x =
+            (candidate.left.max(cluster.left) - candidate.right.min(cluster.right)).max(0.0);
+        let gap_y =
+            (candidate.top.max(cluster.top) - candidate.bottom.min(cluster.bottom)).max(0.0);
+        gap_x <= max_gap && gap_y <= max_gap
+    }
+
+    /// Evaluates the buffered cluster once the `800 ms` dwell timer expires.
+    /// Returns `Some(GhostSuggestion)` only when the word/underline guard passes AND
+    /// the calibrated `Snappy2dEngine` accepts the cluster.
+    pub fn evaluate_if_ready(&mut self) -> Option<GhostSuggestion> {
+        if self.strokes.is_empty() {
+            return None;
+        }
+        let polylines: Vec<Vec<(f32, f32)>> =
+            self.strokes.iter().map(|s| s.points.clone()).collect();
+        if should_suppress_live_cluster(&polylines) {
+            self.strokes.clear();
+            return None;
+        }
+
+        let mut bounds = self.strokes[0].bounds;
+        let mut source_ids = Vec::with_capacity(self.strokes.len());
+        for s in &self.strokes {
+            bounds = union_rect(bounds, s.bounds);
+            source_ids.push(s.element_id);
+        }
+        let pane = self.pane;
+        let tab_id = self.tab_id;
+        let page_index = self.page_index;
+        let style_ref_id = source_ids[0];
+        self.strokes.clear();
+
+        let (result, reject_index) = try_with_snappy_2d(|engine| {
+            (
+                engine.predict(&polylines).ok(),
+                engine.calibration().reject_index,
+            )
+        })?;
+        let result = result?;
+        if !result.accepted {
+            return None;
+        }
+        let top1 = result.top_k.first()?.clone();
+        if top1.symbol.is_empty() {
+            return None;
+        }
+        let alt = result
+            .top_k
+            .get(1)
+            .filter(|c| is_valid_alt_candidate(&top1, c, reject_index))
+            .cloned();
+
+        Some(GhostSuggestion {
+            pane,
+            tab_id,
+            page_index,
+            source_ids,
+            style_ref_id,
+            bounds,
+            primary: top1,
+            alt,
+        })
+    }
+}
+
+/// Returns `true` iff `alt` should be displayed in the optional second pill slot.
+///
+/// Hides `alt` when it is `__reject__`, identical in symbol/ID to `primary`, empty, or
+/// below [`ALT_CANDIDATE_MIN_PROB`].
+#[must_use]
+pub fn is_valid_alt_candidate(
+    primary: &Snappy2dCandidate,
+    alt: &Snappy2dCandidate,
+    reject_index: usize,
+) -> bool {
+    alt.index != reject_index
+        && !alt.symbol.is_empty()
+        && alt.symbol != primary.symbol
+        && alt.id != primary.id
+        && alt.probability >= ALT_CANDIDATE_MIN_PROB
+}
+
+/// Active non-blocking inline ghost suggestion pill state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GhostSuggestion {
+    /// Split pane owning the candidate ink strokes.
+    pub pane: PaneId,
+    /// Tab ID owning the candidate ink strokes.
+    pub tab_id: TabId,
+    /// Page index owning the candidate ink strokes.
+    pub page_index: PageIndex,
+    /// Raw ink element IDs replaced if accepted (restored cleanly by `Ctrl+Z`).
+    pub source_ids: Vec<ElementId>,
+    /// First source stroke ID used to inherit stroke color/opacity.
+    pub style_ref_id: ElementId,
+    /// Tight PDF-point bounding box of the source cluster.
+    pub bounds: PageRectPt,
+    /// Primary top-1 candidate (`Tab` or click `[ α ✓ ]`).
+    pub primary: Snappy2dCandidate,
+    /// Optional secondary candidate (hidden when invalid/redundant/negligible).
+    pub alt: Option<Snappy2dCandidate>,
+}
+
+/// Computes `(x_px, y_px)` inside the canvas viewport for the floating ghost pill.
+#[must_use]
+#[expect(
+    clippy::similar_names,
+    reason = "explicit horizontal and vertical scroll offsets"
+)]
+pub fn project_ghost_pill_pos(
+    suggestion: &GhostSuggestion,
+    layouts: &[PageLayoutRect],
+    scroll_x_px: f32,
+    scroll_y_px: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+) -> Option<(f32, f32)> {
+    let layout = layouts
+        .iter()
+        .find(|l| l.page_index == suggestion.page_index)?;
+    let scale = layout.scale_px_per_pt.max(0.01);
+    let sx = layout.x_px + suggestion.bounds.left * scale - scroll_x_px;
+    let sy = layout.y_px + suggestion.bounds.top * scale - scroll_y_px;
+    let pill_w = if suggestion.alt.is_some() {
+        118.0_f32
+    } else {
+        84.0_f32
+    };
+    let pill_h = 30.0_f32;
+    let x = sx.clamp(12.0, (viewport_w - pill_w - 12.0).max(12.0));
+    let y = (sy - pill_h - 8.0).clamp(12.0, (viewport_h - pill_h - 12.0).max(12.0));
+    Some((x, y))
+}
+
+/// Accepts candidate slot `0` (primary) or `1` (alt), pushing an undo snapshot so
+/// `Ctrl+Z` cleanly restores the exact original raw ink strokes.
+pub fn accept_ghost_suggestion(
+    suggestion: &GhostSuggestion,
+    slot_index: usize,
+    tab: &mut TabDocument,
+    new_element_id: ElementId,
+    font_family: SketchFontFamily,
+) -> bool {
+    let chosen = match slot_index {
+        0 => &suggestion.primary,
+        1 => match suggestion.alt.as_ref() {
+            Some(c) => c,
+            None => return false,
+        },
+        _ => return false,
+    };
+    if tab.tab_id != suggestion.tab_id {
+        return false;
+    }
+
+    let style = tab
+        .annotations
+        .elements
+        .iter()
+        .find(|e| e.id == suggestion.style_ref_id)
+        .map_or_else(SketchStyle::default, |e| e.style.clone());
+
+    let before_count = tab.annotations.elements.len();
+    let snapshot = tab.annotations.clone();
+    tab.annotations
+        .elements
+        .retain(|e| !suggestion.source_ids.contains(&e.id));
+    if tab.annotations.elements.len() == before_count {
+        return false;
+    }
+
+    let bbox_h = (suggestion.bounds.bottom - suggestion.bounds.top).max(12.0);
+    let font_size_pt = (bbox_h * 0.85).clamp(10.0, 96.0);
+    let cx = f32::midpoint(suggestion.bounds.left, suggestion.bounds.right);
+    let cy = f32::midpoint(suggestion.bounds.top, suggestion.bounds.bottom);
+    let approx_w = (font_size_pt * 0.72).max(12.0);
+    let half_h = font_size_pt * 0.55;
+
+    tab.annotations.add_element(SketchElement {
+        id: new_element_id,
+        page_index: suggestion.page_index,
+        seed: new_element_id,
+        kind: SketchKind::FreeText {
+            bounds: PageRectPt {
+                left: cx - approx_w * 0.5,
+                top: cy - half_h,
+                right: cx + approx_w * 0.5,
+                bottom: cy + half_h,
+            },
+            text: chosen.symbol.clone(),
+            font: font_family,
+            font_size_pt,
+        },
+        style,
+    });
+
+    tab.undo_redo.push_snapshot(&snapshot);
+    tab.dirty = true;
+    true
+}
+
+/// Computes the tight PDF-point bounding box of a raw `(x, y)` stroke polyline.
+#[must_use]
+pub fn stroke_bounds(points: &[(f32, f32)]) -> Option<PageRectPt> {
+    let &(fx, fy) = points.first()?;
+    if !fx.is_finite() || !fy.is_finite() {
+        return None;
+    }
+    let mut left = fx;
+    let mut right = fx;
+    let mut top = fy;
+    let mut bottom = fy;
+    for &(x, y) in points.iter().skip(1) {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        left = left.min(x);
+        right = right.max(x);
+        top = top.min(y);
+        bottom = bottom.max(y);
+    }
+    Some(PageRectPt {
+        left,
+        top,
+        right: right.max(left + 1.0),
+        bottom: bottom.max(top + 1.0),
+    })
+}
+
+/// Bundles all runtime UI state for the non-blocking Snappy v2 ghost suggestion pill.
+#[derive(Default)]
+pub struct GhostUiState {
+    /// Active dwell-window stroke accumulator (`800 ms` hand-resting delay).
+    pub dwell: GhostDwellTracker,
+    /// Currently visible ghost suggestion pill, if any.
+    pub active: Option<GhostSuggestion>,
+    /// Resettable single-shot `800 ms` Slint timer driving live evaluation.
+    pub dwell_timer: Option<Timer>,
+    /// Freshly committed ink stroke waiting to arm/reset the dwell timer once `ctrl` borrow drops.
+    pub pending_commit: Option<(PaneId, SketchElement)>,
+}
+
+impl std::fmt::Debug for GhostUiState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GhostUiState")
+            .field("buffered_strokes", &self.dwell.strokes.len())
+            .field("active_visible", &self.active.is_some())
+            .field("timer_armed", &self.dwell_timer.is_some())
+            .field("pending_commit", &self.pending_commit.is_some())
+            .finish()
+    }
+}
+
+impl GhostUiState {
+    /// Dismisses any visible pill silently and cancels pending dwell timer/strokes.
+    pub fn clear(&mut self) {
+        self.active = None;
+        self.dwell.clear();
+        self.dwell_timer = None;
+        self.pending_commit = None;
+    }
+
+    /// Fades any visible pill silently when the user resumes drawing without discarding
+    /// strokes currently being buffered within the active `800 ms` dwell cluster.
+    pub fn dismiss_active_on_draw(&mut self) {
+        self.active = None;
+    }
+
+    /// Queues a committed ink stroke if live Snappy is enabled; returns immediately
+    /// (zero cloning, zero allocation, zero timer) when disabled.
+    pub fn queue_committed_ink(
+        &mut self,
+        mode: crate::snappy_controller::AutoSnappyMode,
+        pane: PaneId,
+        element: &SketchElement,
+    ) {
+        if mode != crate::snappy_controller::AutoSnappyMode::Enabled {
+            self.clear();
+            return;
+        }
+        if matches!(element.kind, SketchKind::Ink { .. }) {
+            self.active = None;
+            self.pending_commit = Some((pane, element.clone()));
+        }
+    }
+}
+
+/// Flushes any queued committed ink stroke into [`GhostDwellTracker`] and arms/resets
+/// the single-shot `800 ms` dwell timer (safe to call outside any `RefCell` borrow).
+pub(crate) fn flush_pending_dwell(
+    ctrl_rc: &Rc<RefCell<AppController>>,
+    weak: &slint::Weak<MainWindow>,
+) {
+    let pending = ctrl_rc.borrow_mut().ghost.pending_commit.take();
+    if let Some((pane, element)) = pending {
+        handle_committed_ink_dwell(ctrl_rc, weak, pane, &element);
+    }
+}
+
+/// Handles a newly committed ink stroke on pen-up.
+///
+/// Early-returns immediately (zero `TabDocument` clone, zero ML warm-up, zero timer)
+/// when `auto_beautify_writing` is disabled.
+pub(crate) fn handle_committed_ink_dwell(
+    ctrl_rc: &Rc<RefCell<AppController>>,
+    weak: &slint::Weak<MainWindow>,
+    pane: PaneId,
+    element: &SketchElement,
+) {
+    let should_arm = {
+        let mut ctrl = ctrl_rc.borrow_mut();
+        if !ctrl.workspace.auto_beautify_writing {
+            ctrl.ghost.clear();
+            return;
+        }
+        let SketchKind::Ink { ref samples } = element.kind else {
+            return;
+        };
+        let Some(tab) = ctrl.workspace.tab_for_pane(pane) else {
+            return;
+        };
+        let tab_id = tab.tab_id;
+        let pts: Vec<(f32, f32)> = samples.iter().map(|s| (s.point.x, s.point.y)).collect();
+        let Some(bounds) = stroke_bounds(&pts) else {
+            return;
+        };
+        warm_snappy_2d_async();
+        ctrl.ghost.active = None;
+        ctrl.ghost
+            .dwell
+            .push_stroke(pane, tab_id, element.page_index, element.id, pts, bounds);
+        true
+    };
+    if !should_arm {
+        return;
+    }
+
+    let timer = Timer::default();
+    let ctrl_cb = Rc::clone(ctrl_rc);
+    let weak_cb = weak.clone();
+    timer.start(
+        TimerMode::SingleShot,
+        Duration::from_millis(SNAPPY_DWELL_MS),
+        move || {
+            let suggestion = {
+                let mut ctrl = ctrl_cb.borrow_mut();
+                ctrl.ghost.dwell_timer = None;
+                if ctrl.workspace.auto_beautify_writing {
+                    ctrl.ghost.dwell.evaluate_if_ready()
+                } else {
+                    ctrl.ghost.clear();
+                    None
+                }
+            };
+            if let Some(s) = suggestion {
+                ctrl_cb.borrow_mut().ghost.active = Some(s);
+            }
+            if let Some(win) = weak_cb.upgrade() {
+                sync_ghost_to_window(&ctrl_cb.borrow(), &win);
+            }
+        },
+    );
+    ctrl_rc.borrow_mut().ghost.dwell_timer = Some(timer);
+}
+
+/// Pushes current ghost pill geometry/labels to Slint (zero redraw when hidden).
+pub(crate) fn sync_ghost_to_window(ctrl: &AppController, window: &MainWindow) {
+    let Some(ref suggestion) = ctrl.ghost.active else {
+        if window.get_ghost_visible() {
+            window.set_ghost_visible(false);
+        }
+        return;
+    };
+    if !ctrl.workspace.auto_beautify_writing {
+        if window.get_ghost_visible() {
+            window.set_ghost_visible(false);
+        }
+        return;
+    }
+    let Some(tab) = ctrl
+        .workspace
+        .tab_for_pane(suggestion.pane)
+        .filter(|t| t.tab_id == suggestion.tab_id && t.current_page == suggestion.page_index)
+    else {
+        window.set_ghost_visible(false);
+        return;
+    };
+    let pane_idx = pane_to_index(suggestion.pane);
+    let (vw, vh) = ctrl.pane_viewports[pane_idx];
+    let Some((x, y)) = project_ghost_pill_pos(
+        suggestion,
+        &ctrl.pane_layouts[pane_idx],
+        tab.scroll_x_px,
+        tab.scroll_y_px,
+        vw,
+        vh,
+    ) else {
+        window.set_ghost_visible(false);
+        return;
+    };
+    window.set_ghost_x(x);
+    window.set_ghost_y(y);
+    window.set_ghost_primary(SharedString::from(suggestion.primary.symbol.as_str()));
+    if let Some(ref alt) = suggestion.alt {
+        window.set_ghost_alt(SharedString::from(alt.symbol.as_str()));
+        window.set_ghost_has_alt(true);
+    } else {
+        window.set_ghost_alt(SharedString::default());
+        window.set_ghost_has_alt(false);
+    }
+    window.set_ghost_visible(true);
+}
+
+/// Wires accept (`Tab`/click) and dismiss (`×`) callbacks for [`GhostPill`].
+pub(crate) fn wire_ghost_callbacks(
+    window: &MainWindow,
+    controller: &Rc<RefCell<AppController>>,
+    weak_win: &slint::Weak<MainWindow>,
+) {
+    {
+        let ctrl_rc = Rc::clone(controller);
+        let weak = weak_win.clone();
+        window.on_accept_ghost_suggestion(move |slot| {
+            let slot_idx = usize::try_from(slot).unwrap_or(usize::MAX);
+            let accepted = {
+                let mut ctrl = ctrl_rc.borrow_mut();
+                let Some(suggestion) = ctrl.ghost.active.take() else {
+                    return;
+                };
+                let new_id = ctrl.next_element_id;
+                let (font_family, _) =
+                    crate::appearance::read_window_annotation_font(weak.upgrade().as_ref());
+                let ok = ctrl
+                    .workspace
+                    .tab_for_pane_mut(suggestion.pane)
+                    .is_some_and(|tab| {
+                        accept_ghost_suggestion(&suggestion, slot_idx, tab, new_id, font_family)
+                    });
+                if ok {
+                    ctrl.next_element_id = ctrl.next_element_id.saturating_add(1);
+                }
+                ok
+            };
+            if accepted {
+                crate::sync_weak_ui(&ctrl_rc, &weak);
+            } else if let Some(win) = weak.upgrade() {
+                sync_ghost_to_window(&ctrl_rc.borrow(), &win);
+            }
+        });
+    }
+    {
+        let ctrl_rc = Rc::clone(controller);
+        let weak = weak_win.clone();
+        window.on_dismiss_ghost_suggestion(move || {
+            ctrl_rc.borrow_mut().ghost.clear();
+            if let Some(win) = weak.upgrade() {
+                sync_ghost_to_window(&ctrl_rc.borrow(), &win);
+            }
+        });
+    }
+}
+
+fn union_rect(a: PageRectPt, b: PageRectPt) -> PageRectPt {
+    PageRectPt {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kite_core_types::{PageMetrics, Point2D, ReadingMode, RenderPreset, ZoomMode};
+    use kite_sketch::{InkSample, SketchDocument};
+
+    use super::*;
+    use crate::sketch_bridge::UndoRedoStack;
+
+    fn cand(index: usize, id: &str, symbol: &str, prob: f32) -> Snappy2dCandidate {
+        Snappy2dCandidate {
+            index,
+            id: id.to_owned(),
+            symbol: symbol.to_owned(),
+            latex: symbol.to_owned(),
+            probability: prob,
+        }
+    }
+
+    #[test]
+    fn alt_candidate_hides_reject_duplicate_and_negligible() {
+        let primary = cand(0, "alpha", "α", 0.80);
+        assert!(!is_valid_alt_candidate(
+            &primary,
+            &cand(44, "__reject__", "", 0.15),
+            44
+        ));
+        assert!(!is_valid_alt_candidate(
+            &primary,
+            &cand(0, "alpha", "α", 0.12),
+            44
+        ));
+        assert!(!is_valid_alt_candidate(
+            &primary,
+            &cand(29, "propto", "∝", 0.03),
+            44
+        ));
+        assert!(is_valid_alt_candidate(
+            &primary,
+            &cand(29, "propto", "∝", 0.14),
+            44
+        ));
+    }
+
+    #[test]
+    fn accept_ghost_replaces_only_cluster_and_ctrl_z_restores_raw_ink() {
+        let mut annotations = SketchDocument::new();
+        for id in [1_u64, 2, 99] {
+            annotations.add_element(SketchElement {
+                id,
+                page_index: 0,
+                seed: id,
+                kind: SketchKind::Ink {
+                    samples: vec![
+                        InkSample {
+                            point: Point2D { x: 10.0, y: 10.0 },
+                            pressure: 0.8,
+                            timestamp_ms: 0,
+                        },
+                        InkSample {
+                            point: Point2D { x: 30.0, y: 30.0 },
+                            pressure: 0.8,
+                            timestamp_ms: 10,
+                        },
+                    ],
+                },
+                style: SketchStyle::default(),
+            });
+        }
+        let mut tab = TabDocument {
+            tab_id: 7,
+            doc_id: 1,
+            path: None,
+            title: "Test".to_owned(),
+            page_count: 1,
+            pages: vec![PageMetrics {
+                page_index: 0,
+                width_pt: 595.0,
+                height_pt: 842.0,
+                rotation_deg: 0,
+            }],
+            outline: Vec::new(),
+            current_page: 0,
+            scroll_x_px: 0.0,
+            scroll_y_px: 0.0,
+            zoom: ZoomMode::default(),
+            effective_zoom_pct: 100,
+            rotation_steps_cw: 0,
+            reading_mode: ReadingMode::Continuous,
+            preset: RenderPreset::ScannedNotes,
+            scan_clean: false,
+            page_dark_mode: false,
+            annotations,
+            undo_redo: UndoRedoStack::new(),
+            source_bytes: None,
+            was_encrypted: false,
+            unlocked_passcode: None,
+            unlocked_encrypt_mode: None,
+            unlocked_permissions: None,
+            dirty: false,
+        };
+        let suggestion = GhostSuggestion {
+            pane: PaneId::Primary,
+            tab_id: 7,
+            page_index: 0,
+            source_ids: vec![1, 2],
+            style_ref_id: 1,
+            bounds: PageRectPt {
+                left: 10.0,
+                top: 10.0,
+                right: 30.0,
+                bottom: 30.0,
+            },
+            primary: cand(0, "alpha", "α", 0.82),
+            alt: None,
+        };
+        assert!(accept_ghost_suggestion(
+            &suggestion,
+            0,
+            &mut tab,
+            100,
+            SketchFontFamily::HandLettered
+        ));
+        assert_eq!(tab.annotations.elements.len(), 2); // id 99 kept + new text 100
+        assert!(tab.annotations.elements.iter().any(|e| e.id == 99));
+        assert!(tab.annotations.elements.iter().any(|e| e.id == 100));
+
+        // Undo restores exact original raw ink strokes 1, 2, 99.
+        assert!(tab.undo_redo.undo(&mut tab.annotations));
+        assert_eq!(tab.annotations.elements.len(), 3);
+        assert!(tab.annotations.elements.iter().any(|e| e.id == 1));
+        assert!(tab.annotations.elements.iter().any(|e| e.id == 2));
+        assert!(tab.annotations.elements.iter().any(|e| e.id == 99));
+    }
+}

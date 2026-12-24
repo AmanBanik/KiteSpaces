@@ -24,6 +24,7 @@ __pycache__/
 *.npz
 ml-datasets/
 !assets/models/stroke_math_snap.onnx
+!assets/models/snappy_2d_int8.onnx
 # Internal dev/ML-lab READMEs (kept locally, not tracked in repo)
 assets/models/README.md
 
