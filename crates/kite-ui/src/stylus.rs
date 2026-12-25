@@ -75,10 +75,13 @@ pub enum SketchTool {
     Select,
     /// Sketchy callout bubble with pointer tail and embedded text.
     Callout,
+    /// Independent multi-stroke group selection tool (Rect Marquee / Freeform Lasso).
+    /// Uses index `12` to avoid colliding with `Line` (`11`) and `Pin/OCR/S-Box Lasso` (`7`).
+    MultiSelect,
 }
 
 impl SketchTool {
-    /// Maps a UI integer tool index (`0..=10`) to a [`SketchTool`].
+    /// Maps a UI integer tool index (`0..=10`, `12`) to a [`SketchTool`].
     pub fn from_index(idx: i32) -> Option<Self> {
         match idx {
             0 => Some(Self::Browse),
@@ -92,6 +95,7 @@ impl SketchTool {
             8 => Some(Self::Eraser),
             9 => Some(Self::Select),
             10 => Some(Self::Callout),
+            12 => Some(Self::MultiSelect),
             _ => None,
         }
     }
@@ -110,6 +114,7 @@ impl SketchTool {
             Self::Eraser => 8,
             Self::Select => 9,
             Self::Callout => 10,
+            Self::MultiSelect => 12,
         }
     }
 
@@ -127,6 +132,7 @@ impl SketchTool {
             Self::Eraser => "Eraser",
             Self::Select => "Select",
             Self::Callout => "Callout",
+            Self::MultiSelect => "MultiSelect",
         }
     }
 }

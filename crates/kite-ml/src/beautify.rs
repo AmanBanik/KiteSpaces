@@ -781,6 +781,138 @@ pub fn should_suppress_live_cluster(strokes: &[Vec<(f32, f32)>]) -> bool {
     false
 }
 
+/// Returns `true` for unambiguous STEM operators, relations, and calculus symbols that
+/// prove a multi-cluster horizontal run is math rather than an English word.
+///
+/// Deliberately excludes `-` (`minus`) because wavy/short strokes frequently collide with
+/// letters such as `r` in handwritten English words.
+fn is_unambiguous_math_op(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "+" | "="
+            | "≠"
+            | "≈"
+            | "≤"
+            | "≥"
+            | "<"
+            | ">"
+            | "×"
+            | "÷"
+            | "±"
+            | "≡"
+            | "→"
+            | "∫"
+            | "∑"
+            | "∏"
+            | "∂"
+            | "∇"
+            | "√"
+            | "∈"
+            | "∉"
+            | "⊂"
+            | "∪"
+            | "∩"
+            | "∀"
+    )
+}
+
+/// Suppresses handwritten English words inside `S-Box` Lasso runs (`October`, `A B D`,
+/// `AMAN`) *before* packing/replacement so isolated letters are never hijacked into
+/// STEM look-alikes (`B -> β`, `r -> -`).
+///
+/// A horizontal baseline run of `>= 3` clusters spaced within `1.25x` median row height
+/// is forced back to raw ink (`confidence = 0.0`) iff it contains **zero** unambiguous
+/// math operators and fewer than `2/3` of its clusters were accepted as STEM symbols.
+fn suppress_word_runs_in_place(evaluated: &mut [EvaluatedCluster], min_conf: f32) {
+    if evaluated.len() < 3 {
+        return;
+    }
+
+    let mut heights: Vec<f32> = evaluated.iter().map(|e| rect_h(e.cluster.bounds)).collect();
+    let global_med_h = median_sorted(&mut heights).clamp(16.0, 48.0);
+
+    // Group indices into horizontal baselines (matching `group_clusters_into_rows`).
+    let mut rows: Vec<(f32, usize, Vec<usize>)> = Vec::new();
+    for (idx, ev) in evaluated.iter().enumerate() {
+        let cy = f32::midpoint(ev.cluster.bounds.top, ev.cluster.bounds.bottom);
+        let is_small = rect_h(ev.cluster.bounds) < 0.72 * global_med_h;
+        let max_dy = if is_small {
+            0.95 * global_med_h
+        } else {
+            0.65 * global_med_h
+        };
+        if let Some((row_cy, base_count, idxs)) = rows
+            .iter_mut()
+            .filter(|(rcy, _, _)| (cy - *rcy).abs() <= max_dy)
+            .min_by(|a, b| (cy - a.0).abs().total_cmp(&(cy - b.0).abs()))
+        {
+            if !is_small {
+                let count = f32::from(u16::try_from(*base_count).unwrap_or(u16::MAX));
+                *row_cy = (*row_cy * count + cy) / (count + 1.0);
+                *base_count += 1;
+            }
+            idxs.push(idx);
+        } else {
+            rows.push((cy, usize::from(!is_small), vec![idx]));
+        }
+    }
+
+    for (_, _, mut row_idxs) in rows {
+        if row_idxs.len() < 3 {
+            continue;
+        }
+        row_idxs.sort_by(|&a, &b| {
+            evaluated[a]
+                .cluster
+                .bounds
+                .left
+                .total_cmp(&evaluated[b].cluster.bounds.left)
+        });
+        let mut row_heights: Vec<f32> = row_idxs
+            .iter()
+            .map(|&i| rect_h(evaluated[i].cluster.bounds))
+            .collect();
+        let row_med_h = median_sorted(&mut row_heights).clamp(16.0, 64.0);
+        let max_gap_x = 1.25 * row_med_h;
+
+        let mut run: Vec<usize> = vec![row_idxs[0]];
+        for &idx in row_idxs.iter().skip(1) {
+            let prev_right = evaluated[*run.last().unwrap_or(&idx)].cluster.bounds.right;
+            let curr_left = evaluated[idx].cluster.bounds.left;
+            if curr_left - prev_right <= max_gap_x {
+                run.push(idx);
+            } else {
+                maybe_suppress_single_run(evaluated, &run, min_conf);
+                run.clear();
+                run.push(idx);
+            }
+        }
+        maybe_suppress_single_run(evaluated, &run, min_conf);
+    }
+}
+
+fn maybe_suppress_single_run(evaluated: &mut [EvaluatedCluster], run: &[usize], min_conf: f32) {
+    if run.len() < 3 {
+        return;
+    }
+    let has_math_op = run.iter().any(|&i| {
+        evaluated[i].confidence >= min_conf && is_unambiguous_math_op(&evaluated[i].symbol)
+    });
+    if has_math_op {
+        return;
+    }
+    let accepted_count = run
+        .iter()
+        .filter(|&&i| evaluated[i].confidence >= min_conf)
+        .count();
+    // Suppress word run when fewer than 2/3 of letter slots matched STEM symbols.
+    if accepted_count * 3 < run.len() * 2 {
+        for &i in run {
+            evaluated[i].confidence = 0.0;
+        }
+    }
+}
+
 /// Variant of [`beautify_ink_sequence`] powered by the `M6.5-D` `32x32` INT8 [`Snappy2dEngine`].
 ///
 /// # Errors
@@ -802,7 +934,8 @@ pub fn beautify_ink_sequence_2d(
         });
     }
 
-    let (evaluated, total_latency_ms) = evaluate_clusters_2d(engine, clusters)?;
+    let (mut evaluated, total_latency_ms) = evaluate_clusters_2d(engine, clusters)?;
+    suppress_word_runs_in_place(&mut evaluated, config.min_confidence);
     let mut packed_items: Vec<BeautifiedItem> = Vec::new();
     let frac = extract_fraction_groups(&evaluated, config, &mut packed_items);
 
@@ -903,6 +1036,69 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn word_run_guard_protects_english_words_and_keeps_math_expressions() {
+        let make_ev = |left: f32, sym: &str, conf: f32| EvaluatedCluster {
+            cluster: StrokeCluster {
+                items: Vec::new(),
+                bounds: PageRectPt {
+                    left,
+                    top: 100.0,
+                    right: left + 18.0,
+                    bottom: 130.0,
+                },
+            },
+            symbol: sym.to_owned(),
+            latex: sym.to_owned(),
+            confidence: conf,
+        };
+
+        // `A B D` where `B` was hijacked into `β` -> entire run forced raw ink!
+        let mut abd = vec![
+            make_ev(10.0, "", 0.0),
+            make_ev(36.0, "β", 0.82),
+            make_ev(62.0, "", 0.0),
+        ];
+        suppress_word_runs_in_place(&mut abd, 0.70);
+        assert!(abd.iter().all(|e| e.confidence == 0.0));
+
+        // `October` where `r` was hijacked into `-` -> entire run forced raw ink!
+        let mut october = vec![
+            make_ev(10.0, "", 0.0),
+            make_ev(34.0, "", 0.0),
+            make_ev(58.0, "", 0.0),
+            make_ev(82.0, "", 0.0),
+            make_ev(106.0, "", 0.0),
+            make_ev(130.0, "", 0.0),
+            make_ev(154.0, "-", 0.80),
+        ];
+        suppress_word_runs_in_place(&mut october, 0.70);
+        assert!(october.iter().all(|e| e.confidence == 0.0));
+
+        // `α + β` -> unambiguous operator `+`, ALL kept!
+        let mut math_expr = vec![
+            make_ev(10.0, "α", 0.88),
+            make_ev(36.0, "+", 0.94),
+            make_ev(62.0, "β", 0.86),
+        ];
+        suppress_word_runs_in_place(&mut math_expr, 0.70);
+        assert!(math_expr.iter().all(|e| e.confidence >= 0.70));
+
+        // `Δ = 0` -> unambiguous operator `=`, `Δ` and `=` stay recognized!
+        let mut eq_expr = vec![
+            make_ev(10.0, "Δ", 0.98),
+            make_ev(36.0, "=", 0.96),
+            make_ev(62.0, "", 0.0),
+        ];
+        suppress_word_runs_in_place(&mut eq_expr, 0.70);
+        assert!(eq_expr[0].confidence >= 0.70 && eq_expr[1].confidence >= 0.70);
+
+        // Single glyph `π` -> untouched!
+        let mut single = vec![make_ev(10.0, "π", 0.92)];
+        suppress_word_runs_in_place(&mut single, 0.70);
+        assert!(single[0].confidence >= 0.70);
     }
 
     #[test]

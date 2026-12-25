@@ -76,6 +76,8 @@ export component MainWindow inherits Window {
     in property <string> ghost-primary: "";
     in property <string> ghost-alt: "";
     in property <bool> ghost-has-alt: false;
+    in property <int> multi-select-mode: 0;
+    in property <bool> multi-select-has-group: false;
     in-out property <bool> annotate-open: false;
     in-out property <bool> space-pan-held: false;
     property <int> prev-tool-before-space: 0;
@@ -250,6 +252,9 @@ export component MainWindow inherits Window {
     callback escape-pressed();
     callback accept-ghost-suggestion(int);
     callback dismiss-ghost-suggestion();
+    callback set-multi-select-mode(int);
+    callback convert-selected-group();
+    callback delete-selected-group();
 
     callback select-sidebar-section(int);
     callback jump-to-page(int);
@@ -648,6 +653,7 @@ export component MainWindow inherits Window {
                 && !root.print-dialog-open
                 && !(root.sidebar-open && root.sidebar-section == 1 && sidebar.search-has-focus))
             {
+                root.radial-dismiss();
                 root.annotate-open = !root.annotate-open;
                 root.active-menu = -1;
                 return accept;
@@ -710,11 +716,13 @@ export component MainWindow inherits Window {
                 toggle-split => { root.toggle-split(); }
                 toggle-sidebar => { root.toggle-sidebar(); }
                 toggle-annotate => {
+                    root.radial-dismiss();
                     root.annotate-open = !root.annotate-open;
                     root.active-menu = -1;
                 }
                 jump-to-page(pg) => { root.jump-to-page(pg); }
                 open-top-menu(id, ax, ay, aw) => {
+                    root.radial-dismiss();
                     if (root.active-menu == id) {
                         root.active-menu = -1;
                     } else {
@@ -1105,6 +1113,7 @@ export component MainWindow inherits Window {
                         hover-tip-x <=> root.hover-tip-x;
                         hover-tip-top <=> root.hover-tip-top;
                         open-dock-menu(id, ax, ay, aw) => {
+                            root.radial-dismiss();
                             if (root.active-menu == id) {
                                 root.active-menu = -1;
                             } else {
@@ -1781,6 +1790,33 @@ export component MainWindow inherits Window {
         item-selected(id) => {
             if (id == 0) { root.toggle-lasso(); }
             else if (id == 1) { root.toggle-ocr-lasso(); }
+        }
+        dismiss => { root.active-menu = -1; }
+    }
+
+    // 8 = Select ▾ (Pointer Select / Rect Marquee / Freeform Lasso + Group Actions)
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 8;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: root.menu-anchor-y;
+        anchor-w: root.menu-anchor-w;
+        anchor-above: true;
+        menu-width: 224px;
+        items: [
+            { id: 0, label: "Pointer Select",    shortcut: "",    active: root.active-tool == 9,                                   enabled: true,                        separator-before: false },
+            { id: 1, label: "Rect Marquee",      shortcut: "",    active: root.active-tool == 12 && root.multi-select-mode == 0,  enabled: true,                        separator-before: false },
+            { id: 2, label: "Freeform Lasso",    shortcut: "",    active: root.active-tool == 12 && root.multi-select-mode == 1,  enabled: true,                        separator-before: false },
+            { id: 3, label: "Convert Selected",  shortcut: "",    active: false,                                                   enabled: root.multi-select-has-group, separator-before: true },
+            { id: 4, label: "Delete Selected",   shortcut: "Del", active: false,                                                   enabled: root.multi-select-has-group, separator-before: false },
+        ];
+        item-selected(id) => {
+            if (id == 0) { root.select-tool(9); }
+            else if (id == 1) { root.set-multi-select-mode(0); }
+            else if (id == 2) { root.set-multi-select-mode(1); }
+            else if (id == 3) { root.convert-selected-group(); }
+            else if (id == 4) { root.delete-selected-group(); }
         }
         dismiss => { root.active-menu = -1; }
     }

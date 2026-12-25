@@ -1,8 +1,13 @@
 import { KiteTheme } from "theme.slint";
+import { KiteIcon, KiteIcons } from "icons.slint";
 
 /// Non-blocking frosted inline ghost suggestion pill for Snappy v2 (`M6.5-D`).
 /// Shows `[ α ✓ | × ]` normally, or `[ α ✓ | ∝ | × ]` when a valid distinct
 /// secondary candidate is available. Zero idle animations / zero redraw churn.
+///
+/// Uses `Fira Code` (43/44 bundled STEM glyph coverage with `system_fonts: false`),
+/// vector `KiteIcons.check` / `KiteIcons.close` (eliminating `☒` tofu), and an
+/// inline vector path for `∝` (`U+221D`), which is absent from all 4 bundled fonts.
 export component GhostPill inherits Rectangle {
     in property <string> primary-symbol: "";
     in property <string> alt-symbol: "";
@@ -12,7 +17,7 @@ export component GhostPill inherits Rectangle {
     callback dismiss();
 
     height: 30px;
-    width: has-alt ? 116px : 82px;
+    width: has-alt ? 118px : 84px;
     vertical-stretch: 0;
     horizontal-stretch: 0;
     border-radius: 15px;
@@ -30,19 +35,50 @@ export component GhostPill inherits Rectangle {
         alignment: center;
 
         primary-btn := Rectangle {
-            width: 44px;
+            width: 46px;
             height: 22px;
             border-radius: 11px;
             background: primary-touch.has-hover ? KiteTheme.accent : KiteTheme.accent-soft;
 
-            Text {
-                text: root.primary-symbol + " ✓";
-                color: primary-touch.has-hover ? KiteTheme.accent-fg : KiteTheme.accent;
-                font-family: KiteTheme.font-sans;
-                font-size: 12px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 3px;
+
+                if (root.primary-symbol != "∝"): Text {
+                    text: root.primary-symbol;
+                    color: primary-touch.has-hover ? KiteTheme.accent-fg : KiteTheme.accent;
+                    font-family: "Fira Code";
+                    font-size: 13px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                if (root.primary-symbol == "∝"): Rectangle {
+                    width: 14px;
+                    height: 22px;
+                    KiteIcon {
+                        x: 0px;
+                        y: 4px;
+                        commands: "M21 6c-3.5 0-6.2 3.4-8.5 6-2.3 2.6-4.4 5-7 5-2.1 0-3.5-1.9-3.5-5s1.4-5 3.5-5c2.6 0 4.7 2.4 7 5 2.3 2.6 5 6 8.5 6";
+                        icon-size: 14px;
+                        stroke-w: 2.1px;
+                        icon-color: primary-touch.has-hover ? KiteTheme.accent-fg : KiteTheme.accent;
+                    }
+                }
+
+                Rectangle {
+                    width: 11px;
+                    height: 22px;
+                    KiteIcon {
+                        x: 0px;
+                        y: 5.5px;
+                        commands: KiteIcons.check;
+                        icon-size: 11px;
+                        stroke-w: 2.3px;
+                        icon-color: primary-touch.has-hover ? KiteTheme.accent-fg : KiteTheme.accent;
+                    }
+                }
             }
 
             primary-touch := TouchArea {
@@ -57,14 +93,23 @@ export component GhostPill inherits Rectangle {
             border-radius: 11px;
             background: alt-touch.has-hover ? KiteTheme.hover-bg : transparent;
 
-            Text {
+            if (root.alt-symbol != "∝"): Text {
                 text: root.alt-symbol;
                 color: KiteTheme.text-primary;
-                font-family: KiteTheme.font-sans;
-                font-size: 12px;
+                font-family: "Fira Code";
+                font-size: 13px;
                 font-weight: 600;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+            }
+
+            if (root.alt-symbol == "∝"): KiteIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                commands: "M21 6c-3.5 0-6.2 3.4-8.5 6-2.3 2.6-4.4 5-7 5-2.1 0-3.5-1.9-3.5-5s1.4-5 3.5-5c2.6 0 4.7 2.4 7 5 2.3 2.6 5 6 8.5 6";
+                icon-size: 13px;
+                stroke-w: 2.0px;
+                icon-color: KiteTheme.text-primary;
             }
 
             alt-touch := TouchArea {
@@ -79,14 +124,13 @@ export component GhostPill inherits Rectangle {
             border-radius: 11px;
             background: dismiss-touch.has-hover ? KiteTheme.hover-bg : transparent;
 
-            Text {
-                text: "×";
-                color: KiteTheme.text-secondary;
-                font-family: KiteTheme.font-sans;
-                font-size: 13px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            KiteIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                commands: KiteIcons.close;
+                icon-size: 11px;
+                stroke-w: 2.0px;
+                icon-color: dismiss-touch.has-hover ? KiteTheme.text-primary : KiteTheme.text-secondary;
             }
 
             dismiss-touch := TouchArea {

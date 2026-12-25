@@ -1263,6 +1263,76 @@ fn fill_rgba_for_style(base: Rgba8, fill_style_idx: usize) -> (FillStyle, Option
     }
 }
 
+/// Applies `patch` in place to `elem`, returning `true` iff any field changed.
+pub(crate) fn apply_style_patch_to_element(elem: &mut SketchElement, patch: StylePatch) -> bool {
+    let before = elem.clone();
+    match patch {
+        StylePatch::StrokeColor(idx) => {
+            elem.style.stroke = SKETCH_STROKE_COLORS[idx % SKETCH_STROKE_COLORS.len()];
+        }
+        StylePatch::FillColor {
+            color_idx,
+            fill_style_idx,
+        } => {
+            let effective_style =
+                if fill_style_idx % 4 == 0 && color_idx % SKETCH_FILL_COLORS.len() != 0 {
+                    1
+                } else {
+                    fill_style_idx % 4
+                };
+            let base = SKETCH_FILL_COLORS[color_idx % SKETCH_FILL_COLORS.len()]
+                .unwrap_or(elem.style.stroke);
+            let (fs, fill) = fill_rgba_for_style(base, effective_style);
+            elem.style.fill_style = fs;
+            elem.style.fill = fill;
+        }
+        StylePatch::FillStyle {
+            fill_style_idx,
+            fill_color_idx,
+        } => {
+            let base = SKETCH_FILL_COLORS[fill_color_idx % SKETCH_FILL_COLORS.len()]
+                .unwrap_or(elem.style.stroke);
+            let (fs, fill) = fill_rgba_for_style(base, fill_style_idx);
+            elem.style.fill_style = fs;
+            elem.style.fill = fill;
+        }
+        StylePatch::StrokePattern(idx) => {
+            elem.style.stroke_pattern = match idx % 3 {
+                1 => StrokePattern::Dashed,
+                2 => StrokePattern::Dotted,
+                _ => StrokePattern::Solid,
+            };
+        }
+        StylePatch::StrokeWidth(idx) => {
+            elem.style.stroke_width_pt =
+                SKETCH_STROKE_WIDTHS_PT[idx % SKETCH_STROKE_WIDTHS_PT.len()];
+        }
+        StylePatch::StrokeOpacity(idx) => {
+            elem.style.opacity = SKETCH_OPACITIES[idx % SKETCH_OPACITIES.len()];
+        }
+        StylePatch::Seed(seed) => {
+            elem.seed = seed.max(1);
+        }
+        StylePatch::FontFamily(font) => match &mut elem.kind {
+            SketchKind::FreeText { font: f, .. } | SketchKind::Callout { font: f, .. } => {
+                *f = font;
+            }
+            _ => return false,
+        },
+        StylePatch::FontSize(size_pt) => {
+            let clamped = crate::appearance::clamp_annotation_font_size(size_pt);
+            match &mut elem.kind {
+                SketchKind::FreeText { font_size_pt, .. }
+                | SketchKind::Callout { font_size_pt, .. } => {
+                    *font_size_pt = clamped;
+                }
+                _ => return false,
+            }
+        }
+    }
+    *elem != before
+}
+
 /// Applies `patch` live to `selected_id` in `tab`, pushing a delta-compressed undo snapshot
 /// and marking `tab.dirty = true` only when the element actually changes.
 pub fn apply_style_patch_to_selected(
@@ -1276,75 +1346,8 @@ pub fn apply_style_patch_to_selected(
     let Some(pos) = tab.annotations.elements.iter().position(|e| e.id == id) else {
         return StyleApplyOutcome::StaleSelection;
     };
-    let before = tab.annotations.elements[pos].clone();
-    let mut after = before.clone();
-
-    match patch {
-        StylePatch::StrokeColor(idx) => {
-            after.style.stroke = SKETCH_STROKE_COLORS[idx % SKETCH_STROKE_COLORS.len()];
-        }
-        StylePatch::FillColor {
-            color_idx,
-            fill_style_idx,
-        } => {
-            let effective_style =
-                if fill_style_idx % 4 == 0 && color_idx % SKETCH_FILL_COLORS.len() != 0 {
-                    1
-                } else {
-                    fill_style_idx % 4
-                };
-            let base = SKETCH_FILL_COLORS[color_idx % SKETCH_FILL_COLORS.len()]
-                .unwrap_or(after.style.stroke);
-            let (fs, fill) = fill_rgba_for_style(base, effective_style);
-            after.style.fill_style = fs;
-            after.style.fill = fill;
-        }
-        StylePatch::FillStyle {
-            fill_style_idx,
-            fill_color_idx,
-        } => {
-            let base = SKETCH_FILL_COLORS[fill_color_idx % SKETCH_FILL_COLORS.len()]
-                .unwrap_or(after.style.stroke);
-            let (fs, fill) = fill_rgba_for_style(base, fill_style_idx);
-            after.style.fill_style = fs;
-            after.style.fill = fill;
-        }
-        StylePatch::StrokePattern(idx) => {
-            after.style.stroke_pattern = match idx % 3 {
-                1 => StrokePattern::Dashed,
-                2 => StrokePattern::Dotted,
-                _ => StrokePattern::Solid,
-            };
-        }
-        StylePatch::StrokeWidth(idx) => {
-            after.style.stroke_width_pt =
-                SKETCH_STROKE_WIDTHS_PT[idx % SKETCH_STROKE_WIDTHS_PT.len()];
-        }
-        StylePatch::StrokeOpacity(idx) => {
-            after.style.opacity = SKETCH_OPACITIES[idx % SKETCH_OPACITIES.len()];
-        }
-        StylePatch::Seed(seed) => {
-            after.seed = seed.max(1);
-        }
-        StylePatch::FontFamily(font) => match &mut after.kind {
-            SketchKind::FreeText { font: f, .. } | SketchKind::Callout { font: f, .. } => {
-                *f = font;
-            }
-            _ => return StyleApplyOutcome::Unchanged,
-        },
-        StylePatch::FontSize(size_pt) => {
-            let clamped = crate::appearance::clamp_annotation_font_size(size_pt);
-            match &mut after.kind {
-                SketchKind::FreeText { font_size_pt, .. }
-                | SketchKind::Callout { font_size_pt, .. } => {
-                    *font_size_pt = clamped;
-                }
-                _ => return StyleApplyOutcome::Unchanged,
-            }
-        }
-    }
-
-    if after == before {
+    let mut after = tab.annotations.elements[pos].clone();
+    if !apply_style_patch_to_element(&mut after, patch) {
         return StyleApplyOutcome::Unchanged;
     }
     tab.undo_redo.push_snapshot(&tab.annotations);

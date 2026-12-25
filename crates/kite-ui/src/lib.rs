@@ -35,6 +35,7 @@ pub mod file_dialog;
 pub mod gpu;
 pub mod input_state;
 pub mod ml_bridge;
+pub mod multi_select;
 pub mod os_integration;
 pub mod perf_state;
 pub mod print;
@@ -91,11 +92,10 @@ use crate::ml_bridge::MlBridge;
 use crate::os_integration::{CliArgs, OsIntegrationError};
 use crate::print::{parse_print_page_range, print_document, PrintError, PrintRequest};
 use crate::sketch_bridge::{
-    apply_style_to_active_workspace, build_pane_sketch_overlays_2d, build_shape_element,
-    collect_text_selection_in_drag, compose_sketch_style_with_opacity, hit_test_editable_text,
-    page_pt_to_viewport_px_2d, style_indices_from_element, viewport_px_to_page_pt_2d,
-    LiveSketchPreview, StylePatch, SKETCH_FILL_COLORS, SKETCH_OPACITIES, SKETCH_STROKE_COLORS,
-    SKETCH_STROKE_WIDTHS_PT,
+    build_pane_sketch_overlays_2d, build_shape_element, collect_text_selection_in_drag,
+    compose_sketch_style_with_opacity, hit_test_editable_text, page_pt_to_viewport_px_2d,
+    style_indices_from_element, viewport_px_to_page_pt_2d, LiveSketchPreview, StylePatch,
+    SKETCH_FILL_COLORS, SKETCH_OPACITIES, SKETCH_STROKE_COLORS, SKETCH_STROKE_WIDTHS_PT,
 };
 use crate::snappy_controller::{
     format_beautify_banner, resolve_lasso_page_rect, run_snappy_active_tab, run_snappy_in_region,
@@ -355,6 +355,8 @@ pub(crate) struct AppController {
     zen_entry_pill_visible: bool,
     zen_pill_timer: Option<slint::Timer>,
     ghost: snappy_ghost::GhostUiState,
+    multi_select: multi_select::MultiSelectState,
+    last_down_pointer_kind: stylus::PointerKind,
     tile_image_cache: TileImageCache,
     zoom_debounce: ZoomDebounceState,
     zoom_settle_timer: Option<slint::Timer>,
@@ -452,6 +454,8 @@ impl AppController {
             zen_entry_pill_visible: false,
             zen_pill_timer: None,
             ghost: snappy_ghost::GhostUiState::default(),
+            multi_select: multi_select::MultiSelectState::default(),
+            last_down_pointer_kind: stylus::PointerKind::Mouse,
             tile_image_cache: TileImageCache::default(),
             zoom_debounce: ZoomDebounceState::default(),
             zoom_settle_timer: None,
@@ -1231,34 +1235,25 @@ impl AppController {
             tab.rotation_steps_cw,
             live_preview,
         );
+        let mut live_ui = live_paths_raw.iter().map(bridge_path_to_ui).collect();
+        multi_select::append_overlay_for_pane(
+            self,
+            pane,
+            &tab.annotations,
+            layouts,
+            viewport,
+            tab.rotation_steps_cw,
+            &mut live_ui,
+        );
         (
             sketch_overlay.paths.iter().map(bridge_path_to_ui).collect(),
             sketch_overlay.texts.iter().map(bridge_text_to_ui).collect(),
-            live_paths_raw.iter().map(bridge_path_to_ui).collect(),
+            live_ui,
         )
     }
 
     fn visible_page_cards(layouts: &[PageLayoutRect], viewport: ViewportWindow) -> Vec<UiPageCard> {
-        let vis_top = (viewport.scroll_y_px - 200.0).max(0.0);
-        let vis_bottom = viewport.scroll_y_px + viewport.height_px + 200.0;
-        let vis_left = (viewport.scroll_x_px - 200.0).max(0.0);
-        let vis_right = viewport.scroll_x_px + viewport.width_px + 200.0;
-        layouts
-            .iter()
-            .filter(|r| {
-                r.y_px + r.height_px > vis_top
-                    && r.y_px < vis_bottom
-                    && r.x_px + r.width_px > vis_left
-                    && r.x_px < vis_right
-            })
-            .map(|r| UiPageCard {
-                page_index: u32_to_i32_saturating(r.page_index),
-                x: r.x_px,
-                y: r.y_px,
-                width: r.width_px,
-                height: r.height_px,
-            })
-            .collect()
+        multi_select::visible_page_cards(layouts, viewport)
     }
 
     fn sync_pane_and_compose(&mut self, pane: PaneId) -> ComposedPaneData {
@@ -1427,6 +1422,8 @@ impl AppController {
         window.set_primary_live_paths(ModelRc::from(Rc::new(VecModel::from(primary.live_paths))));
         window.set_primary_page_dark(primary.page_dark_mode);
         self.sync_secondary_pane_ui(window);
+        snappy_ghost::sync_ghost_to_window(self, window);
+        multi_select::sync_ui_props(self, window);
         self.sync_active_tab_panel(window);
         self.sync_modal_dialogs(window);
         self.checkpoint_active_session_if_needed();
@@ -1485,7 +1482,6 @@ impl AppController {
         window.set_status_banner(SharedString::from(self.status_banner.as_str()));
         window.set_zen_entry_pill_visible(self.zen_entry_pill_visible);
         self.sync_toast_auto_dismiss(window);
-        snappy_ghost::sync_ghost_to_window(self, window);
         let pane_titles = split_header_titles(&self.workspace);
         window.set_primary_pane_title(SharedString::from(pane_titles.primary_title.as_str()));
         window.set_secondary_pane_title(SharedString::from(pane_titles.secondary_title.as_str()));
@@ -1500,6 +1496,9 @@ impl AppController {
         window.set_stroke_width_idx(usize_to_i32_saturating(self.stroke_width_idx));
         window.set_stroke_opacity_idx(usize_to_i32_saturating(self.stroke_opacity_idx));
         window.set_sketch_seed(u64_to_i32_saturating(self.sketch_seed));
+        if self.stylus.radial_menu.open {
+            window.set_active_menu(-1);
+        }
         window.set_radial_open(self.stylus.radial_menu.open);
         let (rx, ry) = self.radial_menu_canvas_coords();
         window.set_radial_center_x(rx);
@@ -1586,19 +1585,21 @@ impl AppController {
     }
 
     fn radial_menu_canvas_coords(&self) -> (f32, f32) {
-        let mut x = self.stylus.radial_menu.center_x_px;
-        let mut y = self.stylus.radial_menu.center_y_px;
-        if self.workspace.split.enabled {
-            y += 28.0; // SplitPaneHeader height
-            if self.radial_pane == PaneId::Secondary {
-                let (pw, ph) = self.pane_viewports[0];
-                match self.workspace.split.orientation {
-                    kite_core_types::SplitOrientation::Horizontal => x += pw + 5.0,
-                    kite_core_types::SplitOrientation::Vertical | _ => y += ph + 5.0,
-                }
-            }
-        }
-        (x, y)
+        let split_mode = if self.workspace.split.enabled {
+            snappy_ghost::SplitLayoutMode::Split
+        } else {
+            snappy_ghost::SplitLayoutMode::Single
+        };
+        let (ox, oy) = snappy_ghost::pane_local_to_canvas_offset(
+            split_mode,
+            self.workspace.split.orientation,
+            self.radial_pane,
+            self.pane_viewports[0],
+        );
+        (
+            self.stylus.radial_menu.center_x_px + ox,
+            self.stylus.radial_menu.center_y_px + oy,
+        )
     }
 
     fn sync_active_tab_panel(&mut self, window: &MainWindow) {
@@ -2053,6 +2054,7 @@ fn apply_bootstrap_payload(
     }
 
     sync_weak_ui(ctrl_rc, weak);
+    snappy_ghost::probe_digitizer_async();
     timer.mark("bootstrap_complete");
 }
 
@@ -2640,6 +2642,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         });
     }
     snappy_ghost::wire_ghost_callbacks(window, controller, &weak_win);
+    multi_select::wire_callbacks(window, controller, &weak_win);
 
     {
         let ctrl_rc = Rc::clone(controller);
@@ -3108,7 +3111,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     let mut guard = ctrl_rc.borrow_mut();
                     let $c = &mut *guard;
                     let patch = $patch;
-                    apply_style_to_active_workspace(&mut $c.workspace, &mut $c.stylus, patch);
+                    multi_select::apply_style_or_single($c, patch);
                 }
                 sync_weak_ui(&ctrl_rc, &weak);
             });
@@ -4018,31 +4021,17 @@ fn redo_active_tab(ctrl_rc: &Rc<RefCell<AppController>>) {
     ctrl.status_banner.clear();
 }
 
-fn delete_selected_from_tab(tab: &mut TabDocument, stylus: &mut StylusRouter) -> bool {
-    let Some(selected_id) = stylus.selected_element_id else {
-        return false;
-    };
-    if !tab.annotations.elements.iter().any(|e| e.id == selected_id) {
-        stylus.clear_selection();
-        return false;
-    }
-    tab.undo_redo.push_snapshot(&tab.annotations);
-    if stylus.delete_selected(&mut tab.annotations).is_some() {
-        tab.dirty = true;
-        true
-    } else {
-        false
-    }
-}
-
 fn delete_selected_active_tab(ctrl_rc: &Rc<RefCell<AppController>>) -> bool {
     let mut ctrl = ctrl_rc.borrow_mut();
+    if multi_select::delete_if_group_selected(&mut ctrl) {
+        return true;
+    }
     let mut stylus = std::mem::take(&mut ctrl.stylus);
     let pane = ctrl.workspace.split.active_pane;
     let deleted = ctrl
         .workspace
         .tab_for_pane_mut(pane)
-        .is_some_and(|tab| delete_selected_from_tab(tab, &mut stylus));
+        .is_some_and(|tab| multi_select::delete_single_from_tab(tab, &mut stylus));
     ctrl.stylus = stylus;
     if deleted {
         ctrl.status_banner.clear();
@@ -4138,6 +4127,15 @@ fn handle_slint_pointer_event(
 
     if phase == PointerPhase::Down {
         ctrl.ghost.dismiss_active_on_draw();
+        ctrl.last_down_pointer_kind = kind;
+    }
+    if ctrl.stylus.active_tool == SketchTool::MultiSelect && kind != PointerKind::PenBarrel {
+        let shift = if event.modifiers.shift {
+            multi_select::ShiftModifier::Held
+        } else {
+            multi_select::ShiftModifier::Up
+        };
+        return multi_select::handle_pointer_event(&mut ctrl, pane, phase, shift, x_px, y_px);
     }
     if phase == PointerPhase::Down && kind == PointerKind::PenBarrel {
         ctrl.radial_pane = pane;
@@ -4316,6 +4314,9 @@ fn handle_slint_pointer_move(
 
     let kind = ctrl.last_pointer_kind;
     ctrl.active_pointer_pane = pane;
+    if multi_select::handle_move_if_active(&mut ctrl, pane, x_px, y_px) {
+        return true;
+    }
     let _ = dispatch_pointer_sample(&mut ctrl, pane, kind, PointerPhase::Move, x_px, y_px);
     true
 }
@@ -4412,7 +4413,8 @@ fn commit_and_maybe_auto_beautify(ctrl: &mut AppController, pane: PaneId, elemen
     } else {
         snappy_controller::AutoSnappyMode::Disabled
     };
-    ctrl.ghost.queue_committed_ink(mode, pane, &element);
+    let kind = ctrl.last_down_pointer_kind;
+    ctrl.ghost.queue_committed_ink(mode, pane, kind, &element);
     commit_sketch_element(ctrl, pane, element);
 }
 
@@ -5971,6 +5973,9 @@ fn install_hardware_touch_hook(window: &MainWindow, controller: &Rc<RefCell<AppC
                             active_tool: ctrl.stylus.active_tool,
                         };
                         if let Some(win) = weak_win.upgrade() {
+                            if opening {
+                                win.set_active_menu(-1);
+                            }
                             ctrl.sync_ui(&win);
                         }
                     }
@@ -6077,7 +6082,7 @@ mod tests {
         stylus.set_active_tool(SketchTool::Select);
         stylus.selected_element_id = Some(99);
 
-        assert!(delete_selected_from_tab(tab, &mut stylus));
+        assert!(multi_select::delete_single_from_tab(tab, &mut stylus));
         assert_eq!(tab.annotations.elements.len(), 0);
         assert!(tab.dirty);
         assert!(stylus.selected_element_id.is_none());

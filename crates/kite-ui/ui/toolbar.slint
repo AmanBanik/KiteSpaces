@@ -278,17 +278,18 @@ export component FloatingToolbar inherits Rectangle {
                 }
             }
 
-            // 2. Select
+            // 2. Select ▾ (Pointer Select / Rect Marquee / Freeform Lasso)
             VerticalLayout {
                 alignment: center;
                 DockIconPill {
-                    icon-path: KiteIcons.cursor;
-                    tooltip: "Select Text & Sketch Elements";
+                    icon-path: root.active-tool == 12 ? KiteIcons.lasso : KiteIcons.cursor;
+                    show-caret: true;
+                    tooltip: "Select / Multi-Select Lasso";
                     hover-tip <=> root.hover-tip;
                     hover-tip-x <=> root.hover-tip-x;
                     hover-tip-top <=> root.hover-tip-top;
-                    active: root.active-tool == 9;
-                    clicked(_, _, _) => { root.select-tool(9); }
+                    active: root.active-tool == 9 || root.active-tool == 12 || root.active-menu == 8;
+                    clicked(ax, ay, aw) => { root.open-dock-menu(8, ax, ay, aw); }
                 }
             }
 

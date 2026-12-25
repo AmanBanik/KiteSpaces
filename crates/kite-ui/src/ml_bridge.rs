@@ -515,6 +515,17 @@ fn try_append_contiguous_word(
     true
 }
 
+/// Crate-visible wrapper around [`apply_beautified_tokens`] used by `multi_select`.
+pub(crate) fn apply_beautified_tokens_pub(
+    tab: &mut TabDocument,
+    outcome: kite_ml::BeautifyOutcome,
+    by_id: &HashMap<ElementId, SketchElement>,
+    target_page: kite_core_types::PageIndex,
+    next_element_id: &mut ElementId,
+) {
+    apply_beautified_tokens(tab, outcome, by_id, target_page, next_element_id);
+}
+
 fn apply_beautified_tokens(
     tab: &mut TabDocument,
     outcome: kite_ml::BeautifyOutcome,

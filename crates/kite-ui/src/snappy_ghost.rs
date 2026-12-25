@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -16,11 +17,98 @@ use serde::Deserialize;
 use slint::{SharedString, Timer, TimerMode};
 
 use crate::compositor::PageLayoutRect;
+use crate::stylus::PointerKind;
 use crate::workspace::{PaneId, TabDocument, TabId};
 use crate::{pane_to_index, AppController, MainWindow};
 
 /// Calm desktop mouse/trackpad hand-resting dwell delay before evaluating a stroke cluster.
-pub const SNAPPY_DWELL_MS: u64 = 800;
+pub const SNAPPY_DWELL_MOUSE_MS: u64 = 1_250;
+
+/// Faster stylus/touch hand-resting dwell delay for pen/tablet writing.
+pub const SNAPPY_DWELL_PEN_MS: u64 = 750;
+
+/// Default fallback dwell delay (non-touch mouse/trackpad profile).
+pub const SNAPPY_DWELL_MS: u64 = SNAPPY_DWELL_MOUSE_MS;
+
+/// Set asynchronously post-bootstrap via Windows `GetSystemMetrics(SM_DIGITIZER)`.
+static HAS_HARDWARE_DIGITIZER: AtomicBool = AtomicBool::new(false);
+static DIGITIZER_PROBED: OnceLock<()> = OnceLock::new();
+
+/// Hardware pen digitizer detection state reported asynchronously post-bootstrap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DigitizerPresence {
+    /// No integrated or external pen digitizer reported.
+    Absent,
+    /// Pen digitizer reported ready by the OS.
+    Present,
+}
+
+/// Split-view layout mode used for pane-to-canvas coordinate translation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SplitLayoutMode {
+    /// Single full-canvas pane (no `SplitPaneHeader`).
+    Single,
+    /// Dual-pane Split View (`28px` header + `5px` divider).
+    Split,
+}
+
+/// Computes the per-stroke dwell timeout strictly from input modality.
+#[must_use]
+pub const fn dwell_ms_for_pointer(kind: PointerKind, _digitizer: DigitizerPresence) -> u64 {
+    match kind {
+        PointerKind::PenNib | PointerKind::Touch => SNAPPY_DWELL_PEN_MS,
+        PointerKind::Mouse | PointerKind::PenBarrel | PointerKind::PenEraser => {
+            SNAPPY_DWELL_MOUSE_MS
+        }
+    }
+}
+
+/// Returns whether a hardware pen digitizer was detected asynchronously post-bootstrap.
+#[must_use]
+pub fn has_hardware_digitizer() -> DigitizerPresence {
+    if HAS_HARDWARE_DIGITIZER.load(Ordering::Relaxed) {
+        DigitizerPresence::Present
+    } else {
+        DigitizerPresence::Absent
+    }
+}
+
+/// Runs a zero-startup-impact post-bootstrap async check for pen digitizer hardware.
+pub fn probe_digitizer_async() {
+    if DIGITIZER_PROBED.get().is_some() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("digitizer-probe".to_owned())
+        .spawn(|| {
+            let () = DIGITIZER_PROBED.get_or_init(|| {
+                let detected = probe_digitizer_os();
+                HAS_HARDWARE_DIGITIZER.store(detected, Ordering::Relaxed);
+            });
+        });
+}
+
+#[cfg(target_os = "windows")]
+fn probe_digitizer_os() -> bool {
+    const SM_DIGITIZER: i32 = 94;
+    const NID_INTEGRATED_PEN: i32 = 0x04;
+    const NID_EXTERNAL_PEN: i32 = 0x08;
+    const NID_READY: i32 = 0x80;
+    // SAFETY: GetSystemMetrics(SM_DIGITIZER) is a thread-safe Win32 query taking a plain i32.
+    unsafe extern "system" {
+        fn GetSystemMetrics(n_index: i32) -> i32;
+    }
+    // SAFETY: Passing constant SM_DIGITIZER index to standard user32 GetSystemMetrics.
+    let flags = unsafe { GetSystemMetrics(SM_DIGITIZER) };
+    (flags & NID_READY) != 0 && (flags & (NID_INTEGRATED_PEN | NID_EXTERNAL_PEN)) != 0
+}
+
+#[cfg(not(target_os = "windows"))]
+fn probe_digitizer_os() -> bool {
+    false
+}
 
 /// Minimum probability required before displaying a secondary alternative candidate slot.
 pub const ALT_CANDIDATE_MIN_PROB: f32 = 0.08;
@@ -415,10 +503,10 @@ pub struct GhostUiState {
     pub dwell: GhostDwellTracker,
     /// Currently visible ghost suggestion pill, if any.
     pub active: Option<GhostSuggestion>,
-    /// Resettable single-shot `800 ms` Slint timer driving live evaluation.
+    /// Resettable single-shot adaptive Slint timer driving live evaluation.
     pub dwell_timer: Option<Timer>,
     /// Freshly committed ink stroke waiting to arm/reset the dwell timer once `ctrl` borrow drops.
-    pub pending_commit: Option<(PaneId, SketchElement)>,
+    pub pending_commit: Option<(PaneId, SketchElement, u64)>,
 }
 
 impl std::fmt::Debug for GhostUiState {
@@ -442,7 +530,7 @@ impl GhostUiState {
     }
 
     /// Fades any visible pill silently when the user resumes drawing without discarding
-    /// strokes currently being buffered within the active `800 ms` dwell cluster.
+    /// strokes currently being buffered within the active dwell cluster.
     pub fn dismiss_active_on_draw(&mut self) {
         self.active = None;
     }
@@ -453,6 +541,7 @@ impl GhostUiState {
         &mut self,
         mode: crate::snappy_controller::AutoSnappyMode,
         pane: PaneId,
+        pointer_kind: PointerKind,
         element: &SketchElement,
     ) {
         if mode != crate::snappy_controller::AutoSnappyMode::Enabled {
@@ -460,21 +549,22 @@ impl GhostUiState {
             return;
         }
         if matches!(element.kind, SketchKind::Ink { .. }) {
+            let dwell_ms = dwell_ms_for_pointer(pointer_kind, has_hardware_digitizer());
             self.active = None;
-            self.pending_commit = Some((pane, element.clone()));
+            self.pending_commit = Some((pane, element.clone(), dwell_ms));
         }
     }
 }
 
 /// Flushes any queued committed ink stroke into [`GhostDwellTracker`] and arms/resets
-/// the single-shot `800 ms` dwell timer (safe to call outside any `RefCell` borrow).
+/// the single-shot adaptive dwell timer (safe to call outside any `RefCell` borrow).
 pub(crate) fn flush_pending_dwell(
     ctrl_rc: &Rc<RefCell<AppController>>,
     weak: &slint::Weak<MainWindow>,
 ) {
     let pending = ctrl_rc.borrow_mut().ghost.pending_commit.take();
-    if let Some((pane, element)) = pending {
-        handle_committed_ink_dwell(ctrl_rc, weak, pane, &element);
+    if let Some((pane, element, dwell_ms)) = pending {
+        handle_committed_ink_dwell(ctrl_rc, weak, pane, &element, dwell_ms);
     }
 }
 
@@ -487,6 +577,7 @@ pub(crate) fn handle_committed_ink_dwell(
     weak: &slint::Weak<MainWindow>,
     pane: PaneId,
     element: &SketchElement,
+    dwell_ms: u64,
 ) {
     let should_arm = {
         let mut ctrl = ctrl_rc.borrow_mut();
@@ -521,7 +612,7 @@ pub(crate) fn handle_committed_ink_dwell(
     let weak_cb = weak.clone();
     timer.start(
         TimerMode::SingleShot,
-        Duration::from_millis(SNAPPY_DWELL_MS),
+        Duration::from_millis(dwell_ms),
         move || {
             let suggestion = {
                 let mut ctrl = ctrl_cb.borrow_mut();
@@ -544,6 +635,30 @@ pub(crate) fn handle_committed_ink_dwell(
     ctrl_rc.borrow_mut().ghost.dwell_timer = Some(timer);
 }
 
+/// Translates pane-local `(x_px, y_px)` into `canvas-area` coordinates accounting for
+/// `SplitPaneHeader` (`28px`) and secondary pane offset in both Horizontal & Vertical Split View.
+#[must_use]
+pub fn pane_local_to_canvas_offset(
+    split_mode: SplitLayoutMode,
+    orientation: kite_core_types::SplitOrientation,
+    pane: PaneId,
+    primary_vp_wh: (f32, f32),
+) -> (f32, f32) {
+    if split_mode == SplitLayoutMode::Single {
+        return (0.0, 0.0);
+    }
+    let mut ox = 0.0_f32;
+    let mut oy = 28.0_f32; // SplitPaneHeader height for P1 and P2
+    if pane == PaneId::Secondary {
+        let (pw, ph) = primary_vp_wh;
+        match orientation {
+            kite_core_types::SplitOrientation::Horizontal => ox += pw + 5.0,
+            kite_core_types::SplitOrientation::Vertical | _ => oy += ph + 5.0 + 28.0,
+        }
+    }
+    (ox, oy)
+}
+
 /// Pushes current ghost pill geometry/labels to Slint (zero redraw when hidden).
 pub(crate) fn sync_ghost_to_window(ctrl: &AppController, window: &MainWindow) {
     let Some(ref suggestion) = ctrl.ghost.active else {
@@ -561,16 +676,30 @@ pub(crate) fn sync_ghost_to_window(ctrl: &AppController, window: &MainWindow) {
     let Some(tab) = ctrl
         .workspace
         .tab_for_pane(suggestion.pane)
-        .filter(|t| t.tab_id == suggestion.tab_id && t.current_page == suggestion.page_index)
+        .filter(|t| t.tab_id == suggestion.tab_id)
     else {
         window.set_ghost_visible(false);
         return;
     };
     let pane_idx = pane_to_index(suggestion.pane);
     let (vw, vh) = ctrl.pane_viewports[pane_idx];
-    let Some((x, y)) = project_ghost_pill_pos(
+    let layouts = &ctrl.pane_layouts[pane_idx];
+    // Verify the suggestion's page actually overlaps the visible viewport (avoids hiding
+    // on continuous-scroll pages above/below the 35% `current_page` anchor line).
+    let page_visible = layouts.iter().any(|l| {
+        l.page_index == suggestion.page_index
+            && l.x_px + l.width_px > tab.scroll_x_px
+            && l.x_px < tab.scroll_x_px + vw
+            && l.y_px + l.height_px > tab.scroll_y_px
+            && l.y_px < tab.scroll_y_px + vh
+    });
+    if !page_visible {
+        window.set_ghost_visible(false);
+        return;
+    }
+    let Some((local_x, local_y)) = project_ghost_pill_pos(
         suggestion,
-        &ctrl.pane_layouts[pane_idx],
+        layouts,
         tab.scroll_x_px,
         tab.scroll_y_px,
         vw,
@@ -579,8 +708,19 @@ pub(crate) fn sync_ghost_to_window(ctrl: &AppController, window: &MainWindow) {
         window.set_ghost_visible(false);
         return;
     };
-    window.set_ghost_x(x);
-    window.set_ghost_y(y);
+    let split_mode = if ctrl.workspace.split.enabled {
+        SplitLayoutMode::Split
+    } else {
+        SplitLayoutMode::Single
+    };
+    let (ox, oy) = pane_local_to_canvas_offset(
+        split_mode,
+        ctrl.workspace.split.orientation,
+        suggestion.pane,
+        ctrl.pane_viewports[0],
+    );
+    window.set_ghost_x(local_x + ox);
+    window.set_ghost_y(local_y + oy);
     window.set_ghost_primary(SharedString::from(suggestion.primary.symbol.as_str()));
     if let Some(ref alt) = suggestion.alt {
         window.set_ghost_alt(SharedString::from(alt.symbol.as_str()));
@@ -666,6 +806,67 @@ mod tests {
             latex: symbol.to_owned(),
             probability: prob,
         }
+    }
+
+    #[test]
+    fn adaptive_dwell_uses_750ms_pen_touch_and_1250ms_mouse() {
+        assert_eq!(
+            dwell_ms_for_pointer(PointerKind::PenNib, DigitizerPresence::Present),
+            750
+        );
+        assert_eq!(
+            dwell_ms_for_pointer(PointerKind::Touch, DigitizerPresence::Absent),
+            750
+        );
+        assert_eq!(
+            dwell_ms_for_pointer(PointerKind::Mouse, DigitizerPresence::Present),
+            1_250
+        );
+        assert_eq!(
+            dwell_ms_for_pointer(PointerKind::Mouse, DigitizerPresence::Absent),
+            1_250
+        );
+    }
+
+    #[test]
+    fn split_view_p2_offsets_match_horizontal_and_vertical_layout() {
+        use kite_core_types::SplitOrientation;
+        assert_eq!(
+            pane_local_to_canvas_offset(
+                SplitLayoutMode::Single,
+                SplitOrientation::Horizontal,
+                PaneId::Secondary,
+                (500.0, 600.0)
+            ),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            pane_local_to_canvas_offset(
+                SplitLayoutMode::Split,
+                SplitOrientation::Horizontal,
+                PaneId::Primary,
+                (500.0, 600.0)
+            ),
+            (0.0, 28.0)
+        );
+        assert_eq!(
+            pane_local_to_canvas_offset(
+                SplitLayoutMode::Split,
+                SplitOrientation::Horizontal,
+                PaneId::Secondary,
+                (500.0, 600.0)
+            ),
+            (505.0, 28.0)
+        );
+        assert_eq!(
+            pane_local_to_canvas_offset(
+                SplitLayoutMode::Split,
+                SplitOrientation::Vertical,
+                PaneId::Secondary,
+                (500.0, 600.0)
+            ),
+            (0.0, 661.0)
+        );
     }
 
     #[test]
