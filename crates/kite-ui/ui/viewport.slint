@@ -65,6 +65,7 @@ export component Viewport inherits Rectangle {
     in property <[UiSketchPath]> live-sketch-paths;
     in property <bool> lasso-active: false;
     in property <int> active-tool: 0;
+    in property <int> selection-cursor-mode: 0;
     in property <bool> page-dark-mode: false;
     in property <[string]> recent-files;
     in property <image> welcome-bg-image;
@@ -88,6 +89,7 @@ export component Viewport inherits Rectangle {
     callback lasso-completed(int, length, length, length, length);
     callback pointer-input(int, PointerEvent, length, length);
     callback pointer-moved(int, length, length, bool);
+    callback pointer-exited(int);
     callback commit-text-annotation(int, string);
     callback cancel-text-annotation();
     callback open-pdf-requested();
@@ -418,7 +420,14 @@ export component Viewport inherits Rectangle {
                     ? crosshair
                     : (root.active-tool == 6 || root.active-tool == 10
                         ? text
-                        : (root.active-tool == 9 ? pointer : (root.active-tool != 0 ? crosshair : (self.pressed ? grabbing : text))));
+                        : (root.active-tool == 9 || root.active-tool == 12
+                            ? (root.selection-cursor-mode == 1 ? move
+                                : (root.selection-cursor-mode == 2 ? nwse-resize
+                                : (root.selection-cursor-mode == 3 ? nesw-resize
+                                : (root.selection-cursor-mode == 4 ? grab
+                                : (root.selection-cursor-mode == 5 ? grabbing
+                                : (root.active-tool == 9 ? pointer : crosshair))))))
+                            : (root.active-tool != 0 ? crosshair : (self.pressed ? grabbing : text))));
 
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.down) {
@@ -444,6 +453,12 @@ export component Viewport inherits Rectangle {
                     }
 
                     root.pointer-input(root.pane-id, event, self.mouse-x, self.mouse-y);
+                }
+
+                changed has-hover => {
+                    if (!self.has-hover) {
+                        root.pointer-exited(root.pane-id);
+                    }
                 }
 
                 moved => {
@@ -531,7 +546,13 @@ export component Viewport inherits Rectangle {
                             }
                         }
                     }
-                    moved => {
+                    changed has-hover => {
+                    if (!self.has-hover) {
+                        root.pointer-exited(root.pane-id);
+                    }
+                }
+
+                moved => {
                         if (self.pressed) {
                             let target-y = clamp(self.mouse-y - vscroll-track.grab-offset, 0px, vscroll-track.track-travel);
                             let next-sy = (target-y / vscroll-track.track-travel) * vscroll-track.max-scroll;
@@ -583,7 +604,13 @@ export component Viewport inherits Rectangle {
                             }
                         }
                     }
-                    moved => {
+                    changed has-hover => {
+                    if (!self.has-hover) {
+                        root.pointer-exited(root.pane-id);
+                    }
+                }
+
+                moved => {
                         if (self.pressed) {
                             let target-x = clamp(self.mouse-x - hscroll-track.grab-offset, 0px, hscroll-track.track-travel-x);
                             let next-sx = (target-x / hscroll-track.track-travel-x) * hscroll-track.max-scroll-x;
@@ -599,10 +626,11 @@ export component Viewport inherits Rectangle {
     // Inline FreeText annotation composer card
     Rectangle {
         visible: root.has-doc && root.text-editor-open && root.is-active;
-        x: clamp(root.text-editor-x, 12px, max(12px, root.width - 252px));
-        y: clamp(root.text-editor-y, 12px, max(12px, root.height - 64px));
-        width: 240px;
-        height: 44px;
+        x: clamp(root.text-editor-x, 12px, max(12px, root.width - self.width - 12px));
+        y: clamp(root.text-editor-y, 12px, max(12px, root.height - self.height - 16px));
+        width: clamp(root.width - 40px, 240px, 340px);
+        height: clamp(inline-text-input.preferred-height + 24px, 48px, 180px);
+        clip: true;
         border-radius: KiteTheme.radius-md;
         background: KiteTheme.glass-bg;
         backdrop-blur: KiteTheme.glass-blur;
@@ -613,74 +641,93 @@ export component Viewport inherits Rectangle {
 
         HorizontalLayout {
             padding-left: 10px;
-            padding-right: 6px;
-            spacing: 6px;
-            alignment: center;
+            padding-right: 8px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            alignment: stretch;
 
-            inline-text-input := TextInput {
+            Flickable {
                 horizontal-stretch: 1;
-                text <=> root.text-editor-value;
-                color: KiteTheme.text-primary;
-                font-family: KiteTheme.font-sketch;
-                font-size: 14px;
-                vertical-alignment: center;
-                single-line: true;
+                min-width: 0px;
+                interactive: inline-text-input.preferred-height > self.height;
+                content-height: max(self.height, inline-text-input.preferred-height);
 
-                accepted => {
-                    root.commit-text-annotation(root.pane-id, self.text);
-                }
+                inline-text-input := TextInput {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: max(parent.height, self.preferred-height);
+                    text <=> root.text-editor-value;
+                    color: KiteTheme.text-primary;
+                    font-family: KiteTheme.font-sketch;
+                    font-size: 14px;
+                    vertical-alignment: top;
+                    single-line: false;
+                    wrap: word-wrap;
 
-                key-pressed(ev) => {
-                    if (ev.text == Key.Escape) {
-                        root.cancel-text-annotation();
-                        return accept;
-                    }
-                    reject
-                }
-            }
-
-            Rectangle {
-                width: 40px;
-                height: 26px;
-                border-radius: KiteTheme.radius-sm;
-                background: commit-txt-touch.has-hover ? KiteTheme.accent-hover : KiteTheme.accent;
-
-                Text {
-                    text: "Add";
-                    color: KiteTheme.accent-fg;
-                    font-family: KiteTheme.font-sans;
-                    font-size: 11px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                commit-txt-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.commit-text-annotation(root.pane-id, root.text-editor-value);
+                    key-pressed(ev) => {
+                        if (ev.text == Key.Escape) {
+                            root.cancel-text-annotation();
+                            return accept;
+                        }
+                        if (ev.modifiers.control && (ev.text == Key.Return || ev.text == "\n")) {
+                            root.commit-text-annotation(root.pane-id, self.text);
+                            return accept;
+                        }
+                        reject
                     }
                 }
             }
 
-            Rectangle {
-                width: 22px;
-                height: 26px;
-                border-radius: KiteTheme.radius-sm;
-                background: cancel-txt-touch.has-hover ? KiteTheme.hover-bg : transparent;
+            VerticalLayout {
+                alignment: start;
+                spacing: 4px;
+                horizontal-stretch: 0;
 
-                KiteIcon {
-                    x: 6px;
-                    y: 8px;
-                    commands: KiteIcons.close;
-                    icon-size: 10px;
-                    stroke-w: 2.0px;
-                    icon-color: cancel-txt-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
+                Rectangle {
+                    width: 44px;
+                    height: 26px;
+                    border-radius: KiteTheme.radius-sm;
+                    background: commit-txt-touch.has-hover ? KiteTheme.accent-hover : KiteTheme.accent;
+
+                    Text {
+                        text: "Add";
+                        color: KiteTheme.accent-fg;
+                        font-family: KiteTheme.font-sans;
+                        font-size: 11px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    commit-txt-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.commit-text-annotation(root.pane-id, root.text-editor-value);
+                        }
+                    }
                 }
 
-                cancel-txt-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.cancel-text-annotation(); }
+                Rectangle {
+                    width: 44px;
+                    height: 22px;
+                    border-radius: KiteTheme.radius-sm;
+                    background: cancel-txt-touch.has-hover ? KiteTheme.hover-bg : transparent;
+
+                    KiteIcon {
+                        x: 17px;
+                        y: 6px;
+                        commands: KiteIcons.close;
+                        icon-size: 10px;
+                        stroke-w: 2.0px;
+                        icon-color: cancel-txt-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
+                    }
+
+                    cancel-txt-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.cancel-text-annotation(); }
+                    }
                 }
             }
         }

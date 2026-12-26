@@ -321,23 +321,22 @@ fn ink_bounding_box(samples: &[InkSample]) -> Option<(f32, f32, f32, f32)> {
     Some((min_x, min_y, max_x, max_y))
 }
 
-fn tight_freetext_geometry(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> (PageRectPt, f32) {
-    let raw_width = (max_x - min_x).max(2.0);
-    let raw_height = (max_y - min_y).max(2.0);
-    let center_x = f32::midpoint(min_x, max_x);
-    let center_y = f32::midpoint(min_y, max_y);
-    let font_size_pt = (raw_height * 0.85).clamp(6.0, 256.0);
-    let target_w = raw_width.max(font_size_pt * 0.85);
-    let target_h = raw_height.max(font_size_pt);
-    let left = (center_x - target_w * 0.5).max(0.0);
-    let top = (center_y - target_h * 0.5).max(0.0);
-    let bounds = PageRectPt {
-        left,
-        top,
-        right: left + target_w,
-        bottom: top + target_h,
+fn tight_freetext_geometry(
+    symbol: &str,
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+) -> (SketchFontFamily, PageRectPt, f32) {
+    let source = PageRectPt {
+        left: min_x,
+        top: min_y,
+        right: max_x,
+        bottom: max_y,
     };
-    (bounds, font_size_pt)
+    let (font, font_size_pt, bounds) =
+        kite_sketch::fit_stem_glyph_box(SketchFontFamily::FiraCode, symbol, source, 6.0, 256.0);
+    (font, bounds, font_size_pt)
 }
 
 fn union_source_ink_bbox(
@@ -404,7 +403,8 @@ pub fn snap_ink_element_in_tab(
 
     let (min_x, min_y, max_x, max_y) = ink_bounding_box(samples)
         .ok_or_else(|| MlError::InvalidInput("ink stroke has zero coordinates".to_owned()))?;
-    let (bounds, font_size_pt) = tight_freetext_geometry(min_x, min_y, max_x, max_y);
+    let (font, bounds, font_size_pt) =
+        tight_freetext_geometry(&snapped.symbol, min_x, min_y, max_x, max_y);
 
     let mut text_style = target_el.style;
     text_style.fill = None;
@@ -416,7 +416,7 @@ pub fn snap_ink_element_in_tab(
         kind: SketchKind::FreeText {
             bounds,
             text: snapped.symbol.clone(),
-            font: SketchFontFamily::Roboto,
+            font,
             font_size_pt,
         },
         style: text_style,
@@ -554,12 +554,19 @@ fn apply_beautified_tokens(
                 font_size_pt,
                 ..
             } => {
-                let (effective_bounds, effective_font_size_pt) =
+                let (effective_font, effective_bounds, effective_font_size_pt) =
                     match union_source_ink_bbox(&token.source_ids, by_id) {
                         Some((min_x, min_y, max_x, max_y)) => {
-                            tight_freetext_geometry(min_x, min_y, max_x, max_y)
+                            tight_freetext_geometry(&symbol, min_x, min_y, max_x, max_y)
                         }
-                        None => (token.bounds, font_size_pt),
+                        None => (
+                            kite_sketch::select_stem_font_family(
+                                SketchFontFamily::FiraCode,
+                                &symbol,
+                            ),
+                            token.bounds,
+                            font_size_pt,
+                        ),
                     };
                 for id in token.source_ids {
                     ids_to_remove.insert(id);
@@ -584,7 +591,7 @@ fn apply_beautified_tokens(
                     kind: SketchKind::FreeText {
                         bounds: effective_bounds,
                         text: symbol,
-                        font: SketchFontFamily::Roboto,
+                        font: effective_font,
                         font_size_pt: effective_font_size_pt,
                     },
                     style: text_style,
@@ -1408,23 +1415,22 @@ mod tests {
         match snap_tab.annotations.elements[0].kind {
             SketchKind::FreeText {
                 bounds,
+                font,
                 font_size_pt,
                 ..
             } => {
+                assert_eq!(font, SketchFontFamily::FiraCode);
+                let ink = kite_sketch::glyph_ink_bounds_em(font, '∑').expect("sigma ink");
+                let ink_h = (ink.y_max - ink.y_min) * font_size_pt;
                 assert!(
-                    (font_size_pt - 34.0).abs() < 0.01,
-                    "expected font_size_pt == 34.0 (40.0 * 0.85), got {font_size_pt}"
+                    ink_h <= 40.5,
+                    "snapped glyph ink height {ink_h} must fit 40pt"
                 );
-                let cx = f32::midpoint(bounds.left, bounds.right);
-                let cy = f32::midpoint(bounds.top, bounds.bottom);
-                assert!(
-                    (cx - 150.0).abs() < 0.01,
-                    "expected bounds center x == 150.0, got {cx}"
-                );
-                assert!(
-                    (cy - 200.0).abs() < 0.01,
-                    "expected bounds center y == 200.0, got {cy}"
-                );
+                let center_x = bounds.left + f32::midpoint(ink.x_min, ink.x_max) * font_size_pt;
+                let center_y = bounds.top
+                    + (ink.ascent_em - f32::midpoint(ink.y_min, ink.y_max)) * font_size_pt;
+                assert!((center_x - 150.0).abs() < 0.5, "cx={center_x}");
+                assert!((center_y - 200.0).abs() < 0.5, "cy={center_y}");
             }
             _ => panic!("expected FreeText after snap"),
         }
@@ -1453,23 +1459,21 @@ mod tests {
         match beautify_tab.annotations.elements[0].kind {
             SketchKind::FreeText {
                 bounds,
+                ref text,
+                font,
                 font_size_pt,
                 ..
             } => {
-                assert!(
-                    (font_size_pt - 34.0).abs() < 0.01,
-                    "expected beautified font_size_pt == 34.0, got {font_size_pt}"
-                );
-                let cx = f32::midpoint(bounds.left, bounds.right);
-                let cy = f32::midpoint(bounds.top, bounds.bottom);
-                assert!(
-                    (cx - 150.0).abs() < 0.01,
-                    "expected beautified center x == 150.0, got {cx}"
-                );
-                assert!(
-                    (cy - 200.0).abs() < 0.01,
-                    "expected beautified center y == 200.0, got {cy}"
-                );
+                assert_eq!(font, SketchFontFamily::FiraCode);
+                let ch = text.chars().next().expect("symbol char");
+                let ink = kite_sketch::glyph_ink_bounds_em(font, ch).expect("glyph ink");
+                let ink_h = (ink.y_max - ink.y_min) * font_size_pt;
+                assert!(ink_h <= 40.5, "beautified ink height {ink_h} must fit 40pt");
+                let center_x = bounds.left + f32::midpoint(ink.x_min, ink.x_max) * font_size_pt;
+                let center_y = bounds.top
+                    + (ink.ascent_em - f32::midpoint(ink.y_min, ink.y_max)) * font_size_pt;
+                assert!((center_x - 150.0).abs() < 0.5, "cx={center_x}");
+                assert!((center_y - 200.0).abs() < 0.5, "cy={center_y}");
             }
             _ => panic!("expected FreeText after beautify"),
         }

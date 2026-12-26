@@ -86,6 +86,8 @@ export component MainWindow inherits Window {
     in property <float> eraser-cursor-x: 0;
     in property <float> eraser-cursor-y: 0;
     in property <float> eraser-cursor-size: 16;
+    in property <int> selection-cursor-mode: 0;
+    property <bool> shift-down: false;
     in-out property <bool> annotate-open: false;
     in-out property <bool> space-pan-held: false;
     property <int> prev-tool-before-space: 0;
@@ -265,6 +267,9 @@ export component MainWindow inherits Window {
     callback delete-selected-group();
     callback sel-menu-action(int);
     callback set-eraser-mode(int);
+    callback pointer-exited(int);
+    callback step-selected-font-size(float);
+    callback shift-modifier-changed(bool);
 
     callback select-sidebar-section(int);
     callback jump-to-page(int);
@@ -628,6 +633,29 @@ export component MainWindow inherits Window {
                 root.shortcuts-dialog-open = !root.shortcuts-dialog-open;
                 return accept;
             }
+            if (event.text == Key.Shift && !root.shift-down) {
+                root.shift-down = true;
+                root.shift-modifier-changed(true);
+            }
+            if (event.modifiers.control && event.modifiers.shift
+                && !root.text-editor-open
+                && !root.password-dialog-open
+                && !root.toolkit-dialog-open
+                && !root.setup-dialog-open
+                && !root.shortcuts-dialog-open
+                && !root.confirm-dialog-open
+                && !root.print-dialog-open
+                && !(root.sidebar-open && !root.zen-mode && root.sidebar-section == 1 && sidebar.search-has-focus))
+            {
+                if (event.text == ">" || event.text == ".") {
+                    root.step-selected-font-size(2.0);
+                    return accept;
+                }
+                if (event.text == "<" || event.text == ",") {
+                    root.step-selected-font-size(-2.0);
+                    return accept;
+                }
+            }
             if (event.text == Key.Tab
                 && !root.text-editor-open
                 && !root.password-dialog-open
@@ -690,6 +718,10 @@ export component MainWindow inherits Window {
         }
 
         key-released(event) => {
+            if (event.text == Key.Shift && root.shift-down) {
+                root.shift-down = false;
+                root.shift-modifier-changed(false);
+            }
             if (event.text == " " && root.space-pan-held) {
                 root.space-pan-held = false;
                 root.select-tool(root.prev-tool-before-space);
@@ -792,6 +824,7 @@ export component MainWindow inherits Window {
                         lasso-active: root.lasso-active || root.ocr-lasso-active || root.beautify-lasso-active;
                         annotate-open: root.annotate-open;
                         active-tool: root.active-tool;
+                        selection-cursor-mode: root.selection-cursor-mode;
                         text-editor-open: root.text-editor-open;
                         text-editor-x: root.text-editor-x;
                         text-editor-y: root.text-editor-y;
@@ -856,6 +889,7 @@ export component MainWindow inherits Window {
                         lasso-completed(id, x, y, w, h) => { root.lasso-completed(id, x, y, w, h); }
                         pointer-input(id, ev, x, y) => { root.pointer-input(id, ev, x, y); }
                         pointer-moved(id, x, y, p) => { root.pointer-moved(id, x, y, p); }
+                        pointer-exited(id) => { root.pointer-exited(id); }
                         commit-text-annotation(id, txt) => { root.commit-text-annotation(id, txt); }
                         cancel-text-annotation => { root.cancel-text-annotation(); }
                         open-pdf-requested => { root.open-pdf(); }
@@ -1175,7 +1209,10 @@ export component MainWindow inherits Window {
                         toggle-zen => { root.toggle-zen(); }
                         open-protect-dialog => { root.open-protect-dialog(); }
                         open-toolkit-dialog => { root.open-toolkit-dialog(); }
-                        select-tool(t) => { root.select-tool(t); }
+                        select-tool(t) => {
+                            root.active-menu = -1;
+                            root.select-tool(t);
+                        }
                         select-color(c) => { root.select-color(c); }
                         select-fill-color(fc) => { root.select-fill-color(fc); }
                         cycle-fill-style => { root.cycle-fill-style(); }
@@ -1188,13 +1225,13 @@ export component MainWindow inherits Window {
                         save-pdf => { root.save-pdf(); }
                     }
 
-                    // Point Eraser rectangular block cursor overlay (Track B #9)
+                    // Point Eraser circular cursor overlay (Track B.2 #7)
                     if (root.eraser-cursor-visible && root.active-tool == 8 && root.eraser-mode == 1): Rectangle {
                         x: root.eraser-cursor-x * 1px;
                         y: root.eraser-cursor-y * 1px;
                         width: root.eraser-cursor-size * 1px;
                         height: root.eraser-cursor-size * 1px;
-                        border-radius: 2px;
+                        border-radius: self.width / 2;
                         background: KiteTheme.glass-bg;
                         opacity: 0.65;
                         border-width: 1.5px;

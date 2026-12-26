@@ -130,6 +130,7 @@ export component SplitPane inherits Rectangle {
     in property <bool> lasso-active: false;
     in property <bool> annotate-open: false;
     in property <int> active-tool: 0;
+    in property <int> selection-cursor-mode: 0;
     in property <bool> primary-page-dark: false;
     in property <bool> secondary-page-dark: false;
     in property <[string]> recent-files;
@@ -183,6 +184,7 @@ export component SplitPane inherits Rectangle {
     callback lasso-completed(int, length, length, length, length);
     callback pointer-input(int, PointerEvent, length, length);
     callback pointer-moved(int, length, length, bool);
+    callback pointer-exited(int);
     callback commit-text-annotation(int, string);
     callback cancel-text-annotation();
     callback open-pdf-requested();
@@ -237,6 +239,7 @@ export component SplitPane inherits Rectangle {
         live-sketch-paths: root.primary-live-paths;
         lasso-active: root.lasso-active;
         active-tool: root.active-tool;
+        selection-cursor-mode: root.active-pane-id == 0 ? root.selection-cursor-mode : 0;
         page-dark-mode: root.primary-page-dark;
         recent-files: root.recent-files;
         welcome-bg-image: root.welcome-bg-image;
@@ -264,6 +267,7 @@ export component SplitPane inherits Rectangle {
         lasso-completed(id, x, y, w, h) => { root.lasso-completed(id, x, y, w, h); }
         pointer-input(id, ev, x, y) => { root.pointer-input(id, ev, x, y); }
         pointer-moved(id, x, y, p) => { root.pointer-moved(id, x, y, p); }
+        pointer-exited(id) => { root.pointer-exited(id); }
         commit-text-annotation(id, txt) => { root.commit-text-annotation(id, txt); }
         cancel-text-annotation => { root.cancel-text-annotation(); }
         open-pdf-requested => { root.open-pdf-requested(); }
@@ -322,6 +326,7 @@ export component SplitPane inherits Rectangle {
         live-sketch-paths: root.secondary-live-paths;
         lasso-active: root.lasso-active;
         active-tool: root.active-tool;
+        selection-cursor-mode: root.active-pane-id == 1 ? root.selection-cursor-mode : 0;
         page-dark-mode: root.secondary-page-dark;
         recent-files: root.recent-files;
         welcome-bg-image: root.welcome-bg-image;
@@ -349,6 +354,7 @@ export component SplitPane inherits Rectangle {
         lasso-completed(id, x, y, w, h) => { root.lasso-completed(id, x, y, w, h); }
         pointer-input(id, ev, x, y) => { root.pointer-input(id, ev, x, y); }
         pointer-moved(id, x, y, p) => { root.pointer-moved(id, x, y, p); }
+        pointer-exited(id) => { root.pointer-exited(id); }
         commit-text-annotation(id, txt) => { root.commit-text-annotation(id, txt); }
         cancel-text-annotation => { root.cancel-text-annotation(); }
         open-pdf-requested => { root.open-pdf-requested(); }

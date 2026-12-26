@@ -511,6 +511,7 @@ pub(crate) fn wire_callbacks(
         window.on_set_multi_select_mode(move |idx| {
             {
                 let mut ctrl = ctrl_rc.borrow_mut();
+                crate::point_eraser::clear_session_and_cursor(&mut ctrl);
                 ctrl.multi_select.set_mode_from_index(idx);
                 ctrl.lasso_mode = crate::LassoMode::None;
                 ctrl.stylus.set_active_tool(SketchTool::MultiSelect);

@@ -4,18 +4,92 @@
 //! Operates in PDF page coordinates so hit-testing and scaling remain 1:1 across zoom
 //! levels, page rotations, and Split View `P2`, with single-step `Ctrl+Z` undo.
 
-use kite_core_types::{PageIndex, PageRectPt, Point2D, Rgba8};
+use kite_core_types::{OutlineNode, PageIndex, PageRectPt, Point2D, Rgba8, ZoomMode};
 use kite_sketch::{ElementId, SketchDocument, SketchElement, SketchFontFamily, SketchKind};
 use slint::{Color, SharedString};
 
 use crate::compositor::{PageLayoutRect, ViewportWindow};
 use crate::multi_select::{element_bbox, union_selection_bounds};
 use crate::sketch_bridge::{page_pt_to_viewport_px_2d, viewport_px_to_page_pt_2d};
-use crate::slint_generated::{UiHighlightRect, UiSketchPath, UiSketchText};
+use crate::slint_generated::{UiHighlightRect, UiOutlineItem, UiSketchPath, UiSketchText};
 use crate::stylus::{PointerKind, PointerPhase, SketchTool};
-use crate::workspace::{PaneId, TabId};
-use crate::{pane_to_index, AppController};
+use crate::workspace::{PaneId, TabDocument, TabId};
+use crate::AppController;
 use slint::language::{PointerEvent, PointerEventButton};
+
+/// Flattens a PDF outline tree into Slint sidebar rows.
+pub(crate) fn flatten_outline(nodes: &[OutlineNode], depth: i32, out: &mut Vec<UiOutlineItem>) {
+    for node in nodes {
+        out.push(UiOutlineItem {
+            title: SharedString::from(node.title.as_str()),
+            page_index: node.page_index.map_or(-1, u32_to_i32_saturating),
+            depth,
+        });
+        flatten_outline(&node.children, depth.saturating_add(1), out);
+    }
+}
+
+/// Returns the page index visible near the upper third of the viewport scroll offset.
+#[must_use]
+pub(crate) fn page_at_scroll(
+    layouts: &[PageLayoutRect],
+    scroll_y_px: f32,
+    viewport_h_px: f32,
+) -> Option<PageIndex> {
+    let mid_y = scroll_y_px + viewport_h_px * 0.35;
+    layouts
+        .iter()
+        .find(|r| r.y_px + r.height_px >= mid_y)
+        .or_else(|| layouts.last())
+        .map(|r| r.page_index)
+}
+
+/// Formats the zoom pill label for a tab.
+#[must_use]
+pub(crate) fn format_zoom_label(tab: &TabDocument) -> String {
+    match tab.zoom {
+        ZoomMode::FitWidth => format!("Fit W ({}%)", tab.effective_zoom_pct),
+        ZoomMode::FitPage => format!("Fit P ({}%)", tab.effective_zoom_pct),
+        ZoomMode::CustomPct(_) | _ => format!("{}%", tab.effective_zoom_pct),
+    }
+}
+
+/// Converts a [`PaneId`] to its array slot index (`0` or `1`).
+#[must_use]
+pub(crate) const fn pane_to_index(pane: PaneId) -> usize {
+    match pane {
+        PaneId::Primary => 0,
+        PaneId::Secondary => 1,
+    }
+}
+
+/// Converts a Slint pane ID (`0` or `1`) back to a [`PaneId`].
+#[must_use]
+pub(crate) const fn index_to_pane(id: i32) -> PaneId {
+    if id == 1 {
+        PaneId::Secondary
+    } else {
+        PaneId::Primary
+    }
+}
+
+/// Saturating conversion from `u32` to `i32`.
+#[must_use]
+pub(crate) fn u32_to_i32_saturating(val: u32) -> i32 {
+    i32::try_from(val).unwrap_or(i32::MAX)
+}
+
+/// Saturating conversion from `u64` to `i32`.
+#[must_use]
+pub(crate) fn u64_to_i32_saturating(val: u64) -> i32 {
+    i32::try_from(val).unwrap_or(i32::MAX)
+}
+
+/// Saturating conversion from `usize` to `i32`.
+#[must_use]
+pub(crate) fn usize_to_i32_saturating(val: usize) -> i32 {
+    i32::try_from(val).unwrap_or(i32::MAX)
+}
 
 /// Converts [`Rgba8`] to a Slint [`Color`].
 #[must_use]
@@ -152,32 +226,293 @@ pub enum CornerHandle {
     Se,
 }
 
-/// Active interactive corner resize drag session.
+/// Vertical stem height (in screen pixels) above the top edge for the rotation handle.
+pub const ROTATE_HANDLE_OFFSET_PX: f32 = 22.0;
+
+/// Radius of the circular top-center rotation handle in screen pixels.
+pub const ROTATE_HANDLE_RADIUS_PX: f32 = 6.0;
+
+/// Dynamic OS cursor shape synced to Slint only on state transitions (zero idle redraws).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(i32)]
+#[non_exhaustive]
+pub enum SelectionCursorMode {
+    /// Default tool cursor.
+    #[default]
+    Default = 0,
+    /// Selection interior move cursor.
+    Move = 1,
+    /// NW / SE diagonal resize cursor.
+    NwSeResize = 2,
+    /// NE / SW diagonal resize cursor.
+    NeSwResize = 3,
+    /// Hovering over the top-center rotation handle.
+    Grab = 4,
+    /// Actively rotating with the rotation handle.
+    Grabbing = 5,
+}
+
+/// Active interactive transform gesture (corner resize OR top-center rotation).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum TransformMode {
+    /// Dragging a corner resize handle.
+    Resize(CornerHandle),
+    /// Dragging the top-center rotation handle around `center`.
+    Rotate {
+        /// Bounding-box center pivot in PDF page points.
+        center: Point2D,
+        /// Initial pointer angle from `center` in radians.
+        start_angle_rad: f32,
+    },
+}
+
+/// Active interactive transform drag session.
 #[derive(Debug, Clone)]
 pub struct ActiveResize {
-    /// Pane owning the resized selection.
+    /// Pane owning the transformed selection.
     pub pane: PaneId,
-    /// Tab ID owning the resized selection.
+    /// Tab ID owning the transformed selection.
     pub tab_id: TabId,
-    /// Page index of the resized elements.
+    /// Page index of the transformed elements.
     pub page_index: PageIndex,
-    /// Dragged corner handle.
-    pub handle: CornerHandle,
+    /// Active resize or rotate mode.
+    pub mode: TransformMode,
     /// Target element IDs (1 for single selection, `>= 1` for lasso group).
     pub ids: Vec<ElementId>,
     /// Original unpadded PDF-point union bounding box at pointer-down.
     pub initial_bbox: PageRectPt,
     /// Full pre-drag document snapshot (zero cumulative drift + single-step undo).
     pub snapshot: SketchDocument,
-    /// Whether the drag moved any handle enough to modify the document.
+    /// Whether the drag moved enough to modify the document.
     pub moved: bool,
 }
 
-/// State stored on `AppController` for corner resize handles.
+/// State stored on `AppController` for corner resize & top-center rotation handles.
 #[derive(Debug, Clone, Default)]
 pub struct TransformState {
-    /// Active drag session, if currently resizing.
+    /// Active drag session, if currently resizing or rotating.
     pub active: Option<ActiveResize>,
+    /// Whether `Shift` is held (snaps rotation to `15°` increments).
+    pub shift_held: bool,
+    /// Last synced OS cursor mode to avoid redundant Slint updates.
+    pub last_cursor_mode: SelectionCursorMode,
+}
+
+/// Returns `true` if `doc` contains at least one lossless point-based rotatable element
+/// (`Ink` or `Line`) among `ids` so single axis-aligned shapes never show a fake handle.
+#[must_use]
+pub fn has_rotatable_element(doc: &SketchDocument, ids: &[ElementId]) -> bool {
+    doc.elements.iter().any(|e| {
+        ids.contains(&e.id) && matches!(e.kind, SketchKind::Ink { .. } | SketchKind::Line { .. })
+    })
+}
+
+/// Computes the top-center rotation handle position in PDF points.
+#[must_use]
+pub fn rotation_handle_point(bbox: PageRectPt, pad_pt: f32, scale_px_per_pt: f32) -> Point2D {
+    let offset_pt = ROTATE_HANDLE_OFFSET_PX / scale_px_per_pt.max(0.25);
+    Point2D {
+        x: f32::midpoint(bbox.left, bbox.right),
+        y: (bbox.top - pad_pt) - offset_pt,
+    }
+}
+
+/// Whether rotation snaps to `15°` increments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AngleSnap {
+    /// Free continuous rotation.
+    Free,
+    /// Snap to `15°` (`π/12`) steps (`Shift` held).
+    Step15Deg,
+}
+
+/// Snaps `delta_rad` to `15°` (`π/12`) increments when `snap == AngleSnap::Step15Deg`.
+#[must_use]
+pub fn snap_angle_rad(delta_rad: f32, snap: AngleSnap) -> f32 {
+    if snap == AngleSnap::Free {
+        return delta_rad;
+    }
+    let step = std::f32::consts::PI / 12.0;
+    (delta_rad / step).round() * step
+}
+
+fn rotate_pt(pt: Point2D, center: Point2D, cos_a: f32, sin_a: f32) -> Point2D {
+    let dx = pt.x - center.x;
+    let dy = pt.y - center.y;
+    Point2D {
+        x: center.x + dx * cos_a - dy * sin_a,
+        y: center.y + dx * sin_a + dy * cos_a,
+    }
+}
+
+/// Rotates `elem` around `center` by `angle_rad`. Point-based `Ink` and `Line` rotate
+/// losslessly; axis-aligned shapes/text in mixed groups orbit their center honestly
+/// without faking unsupported box rotation angles.
+pub fn rotate_element_around(elem: &mut SketchElement, center: Point2D, angle_rad: f32) {
+    let (sin_a, cos_a) = angle_rad.sin_cos();
+    let orbit_rect = |r: &mut PageRectPt| {
+        let rc = Point2D {
+            x: f32::midpoint(r.left, r.right),
+            y: f32::midpoint(r.top, r.bottom),
+        };
+        let nr = rotate_pt(rc, center, cos_a, sin_a);
+        let dx = nr.x - rc.x;
+        let dy = nr.y - rc.y;
+        r.left += dx;
+        r.right += dx;
+        r.top += dy;
+        r.bottom += dy;
+    };
+    match &mut elem.kind {
+        SketchKind::Ink { samples } => {
+            for s in samples {
+                s.point = rotate_pt(s.point, center, cos_a, sin_a);
+            }
+        }
+        SketchKind::Line { start, end, .. } => {
+            *start = rotate_pt(*start, center, cos_a, sin_a);
+            *end = rotate_pt(*end, center, cos_a, sin_a);
+        }
+        SketchKind::Rectangle { bounds, .. }
+        | SketchKind::Ellipse { bounds }
+        | SketchKind::Diamond { bounds }
+        | SketchKind::FreeText { bounds, .. } => orbit_rect(bounds),
+        SketchKind::Callout { bounds, tail, .. } => {
+            orbit_rect(bounds);
+            if let Some(t) = tail {
+                *t = rotate_pt(*t, center, cos_a, sin_a);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Cancels any active resize/rotation drag cleanly and restores the pre-drag snapshot
+/// (prevents invisible transforms if user presses Spacebar or switches tools mid-drag).
+pub(crate) fn cancel_active(ctrl: &mut AppController) {
+    if let Some(session) = ctrl.transform.active.take() {
+        if let Some(tab) = ctrl.workspace.tab_for_pane_mut(session.pane) {
+            if tab.tab_id == session.tab_id {
+                tab.annotations = session.snapshot;
+            }
+        }
+    }
+    ctrl.transform.last_cursor_mode = SelectionCursorMode::Default;
+}
+
+/// Resolves the dynamic OS cursor mode for a hovering pointer on `pane`.
+#[must_use]
+pub(crate) fn resolve_hover_cursor_mode(
+    ctrl: &AppController,
+    pane: PaneId,
+    x_px: f32,
+    y_px: f32,
+) -> SelectionCursorMode {
+    if let Some(active) = &ctrl.transform.active {
+        return match active.mode {
+            TransformMode::Resize(CornerHandle::Nw | CornerHandle::Se) => {
+                SelectionCursorMode::NwSeResize
+            }
+            TransformMode::Resize(CornerHandle::Ne | CornerHandle::Sw) => {
+                SelectionCursorMode::NeSwResize
+            }
+            TransformMode::Rotate { .. } => SelectionCursorMode::Grabbing,
+        };
+    }
+    if !matches!(
+        ctrl.stylus.active_tool,
+        SketchTool::Select | SketchTool::MultiSelect
+    ) {
+        return SelectionCursorMode::Default;
+    }
+    let pane_idx = pane_to_index(pane);
+    let Some((scroll_x, scroll_y, rot, info, scale, rotatable)) =
+        ctrl.workspace.tab_for_pane(pane).and_then(|t| {
+            let info = selection_bbox_and_ids(ctrl, pane, &t.annotations)?;
+            let scale = ctrl.pane_layouts[pane_idx]
+                .iter()
+                .find(|l| l.page_index == info.0)
+                .map_or(1.0, |l| l.scale_px_per_pt.max(0.25));
+            let rotatable = has_rotatable_element(&t.annotations, &info.1);
+            Some((
+                t.scroll_x_px,
+                t.scroll_y_px,
+                t.rotation_steps_cw,
+                info,
+                scale,
+                rotatable,
+            ))
+        })
+    else {
+        return SelectionCursorMode::Default;
+    };
+    let (page_index, _ids, bbox) = info;
+    let Some((hit_page, pt)) = viewport_px_to_page_pt_2d(
+        &ctrl.pane_layouts[pane_idx],
+        scroll_x,
+        scroll_y,
+        rot,
+        x_px,
+        y_px,
+    ) else {
+        return SelectionCursorMode::Default;
+    };
+    if hit_page != page_index {
+        return SelectionCursorMode::Default;
+    }
+    let tol_pt = 9.0 / scale;
+    if rotatable {
+        let rh = rotation_handle_point(bbox, HANDLE_PAD_PT, scale);
+        if (pt.x - rh.x).hypot(pt.y - rh.y) <= (ROTATE_HANDLE_RADIUS_PX + 5.0) / scale {
+            return SelectionCursorMode::Grab;
+        }
+    }
+    if let Some(corner) = hit_test_corner_handle(bbox, HANDLE_PAD_PT, pt, tol_pt) {
+        let diag_swapped = rot % 2 == 1;
+        return match (corner, diag_swapped) {
+            (CornerHandle::Nw | CornerHandle::Se, false)
+            | (CornerHandle::Ne | CornerHandle::Sw, true) => SelectionCursorMode::NwSeResize,
+            (CornerHandle::Ne | CornerHandle::Sw, false)
+            | (CornerHandle::Nw | CornerHandle::Se, true) => SelectionCursorMode::NeSwResize,
+        };
+    }
+    let pad = HANDLE_PAD_PT;
+    if pt.x >= bbox.left - pad
+        && pt.x <= bbox.right + pad
+        && pt.y >= bbox.top - pad
+        && pt.y <= bbox.bottom + pad
+    {
+        return SelectionCursorMode::Move;
+    }
+    SelectionCursorMode::Default
+}
+
+/// Syncs `ctrl.transform.last_cursor_mode` to Slint when `sync_ui` runs so cancellations
+/// (`Spacebar`, `Esc`, `Up`) never leave a stale OS cursor behind.
+pub(crate) fn sync_cursor_mode(ctrl: &AppController, window: &crate::MainWindow) {
+    let want = ctrl.transform.last_cursor_mode as i32;
+    if window.get_selection_cursor_mode() != want {
+        window.set_selection_cursor_mode(want);
+    }
+}
+
+/// Syncs `selection-cursor-mode` to Slint ONLY when it changes (zero idle redraw loops).
+pub(crate) fn update_hover_cursor(
+    ctrl: &mut AppController,
+    window: Option<&crate::MainWindow>,
+    pane: PaneId,
+    x_px: f32,
+    y_px: f32,
+) {
+    let next = resolve_hover_cursor_mode(ctrl, pane, x_px, y_px);
+    if next != ctrl.transform.last_cursor_mode {
+        ctrl.transform.last_cursor_mode = next;
+        if let Some(win) = window {
+            win.set_selection_cursor_mode(next as i32);
+        }
+    }
 }
 
 /// Whether corner resize preserves the original aspect ratio.
@@ -332,35 +667,49 @@ pub fn scale_element_in_bbox(elem: &mut SketchElement, old_bbox: PageRectPt, new
             *bounds = map_rect(*bounds);
             *corner_radius_pt = (*corner_radius_pt * sx.min(sy)).clamp(0.0, 48.0);
         }
-        SketchKind::Ellipse { bounds } | SketchKind::Diamond { bounds } => {
+        SketchKind::Ellipse { bounds }
+        | SketchKind::Diamond { bounds }
+        | SketchKind::FreeText { bounds, .. } => {
             *bounds = map_rect(*bounds);
         }
-        SketchKind::Callout {
-            bounds,
-            tail,
-            font_size_pt,
-            ..
-        } => {
+        SketchKind::Callout { bounds, tail, .. } => {
             *bounds = map_rect(*bounds);
             if let Some(t) = tail {
                 *t = map_pt(*t);
             }
-            *font_size_pt = (*font_size_pt * f32::midpoint(sx, sy)).clamp(8.0, 96.0);
-        }
-        SketchKind::FreeText {
-            bounds,
-            font_size_pt,
-            ..
-        } => {
-            *bounds = map_rect(*bounds);
-            *font_size_pt = (*font_size_pt * sy).clamp(8.0, 96.0);
         }
         _ => {}
     }
 }
 
-/// Handles pointer `Down` / `Up` / `Cancel` for corner resize handles.
-/// Returns `true` when the event was consumed by an active or newly started resize drag.
+fn resolve_handle_mode(
+    ctrl: &AppController,
+    pane: PaneId,
+    ids: &[ElementId],
+    bbox: PageRectPt,
+    pt: Point2D,
+    scale: f32,
+) -> Option<TransformMode> {
+    let rotatable = ctrl
+        .workspace
+        .tab_for_pane(pane)
+        .is_some_and(|t| has_rotatable_element(&t.annotations, ids));
+    let rh = rotation_handle_point(bbox, HANDLE_PAD_PT, scale);
+    if rotatable && (pt.x - rh.x).hypot(pt.y - rh.y) <= (ROTATE_HANDLE_RADIUS_PX + 5.0) / scale {
+        let center = Point2D {
+            x: f32::midpoint(bbox.left, bbox.right),
+            y: f32::midpoint(bbox.top, bbox.bottom),
+        };
+        return Some(TransformMode::Rotate {
+            center,
+            start_angle_rad: (pt.y - center.y).atan2(pt.x - center.x),
+        });
+    }
+    hit_test_corner_handle(bbox, HANDLE_PAD_PT, pt, 9.0 / scale).map(TransformMode::Resize)
+}
+
+/// Handles pointer `Down` / `Up` / `Cancel` for corner resize & top-center rotation handles.
+/// Returns `true` when the event was consumed by an active or newly started transform drag.
 pub(crate) fn handle_pointer_event(
     ctrl: &mut AppController,
     pane: PaneId,
@@ -410,8 +759,7 @@ pub(crate) fn handle_pointer_event(
             if hit_page != page_index {
                 return false;
             }
-            let tol_pt = 9.0 / scale;
-            let Some(handle) = hit_test_corner_handle(bbox, HANDLE_PAD_PT, pt, tol_pt) else {
+            let Some(mode) = resolve_handle_mode(ctrl, pane, &ids, bbox, pt, scale) else {
                 return false;
             };
             let Some(snapshot) = ctrl
@@ -425,7 +773,7 @@ pub(crate) fn handle_pointer_event(
                 pane,
                 tab_id,
                 page_index,
-                handle,
+                mode,
                 ids,
                 initial_bbox: bbox,
                 snapshot,
@@ -437,6 +785,7 @@ pub(crate) fn handle_pointer_event(
             let Some(session) = ctrl.transform.active.take() else {
                 return false;
             };
+            ctrl.transform.last_cursor_mode = SelectionCursorMode::Default;
             if session.moved {
                 if let Some(tab) = ctrl.workspace.tab_for_pane_mut(session.pane) {
                     if tab.tab_id == session.tab_id {
@@ -451,6 +800,7 @@ pub(crate) fn handle_pointer_event(
             let Some(session) = ctrl.transform.active.take() else {
                 return false;
             };
+            ctrl.transform.last_cursor_mode = SelectionCursorMode::Default;
             if let Some(tab) = ctrl.workspace.tab_for_pane_mut(session.pane) {
                 if tab.tab_id == session.tab_id {
                     tab.annotations = session.snapshot;
@@ -494,40 +844,60 @@ pub(crate) fn handle_move_if_active(
         return true;
     };
 
-    let (handle, init_bbox, ids, snapshot, tab_id) = (
-        session.handle,
+    let (mode, init_bbox, ids, snapshot, tab_id) = (
+        session.mode,
         session.initial_bbox,
         session.ids.clone(),
         session.snapshot.clone(),
         session.tab_id,
     );
-    let aspect = if ids.len() == 1
-        && snapshot
-            .elements
-            .iter()
-            .any(|e| e.id == ids[0] && matches!(e.kind, SketchKind::FreeText { .. }))
-    {
-        AspectLock::Locked
+    let snap_15 = if ctrl.transform.shift_held {
+        AngleSnap::Step15Deg
     } else {
-        AspectLock::Free
+        AngleSnap::Free
     };
-    let new_bbox = resize_bbox_for_drag(init_bbox, handle, cursor_pt, aspect);
-
-    if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
-        if tab.tab_id == tab_id {
-            for id in &ids {
-                if let (Some(orig), Some(dst)) = (
-                    snapshot.elements.iter().find(|e| e.id == *id),
-                    tab.annotations.elements.iter_mut().find(|e| e.id == *id),
-                ) {
-                    *dst = orig.clone();
-                    scale_element_in_bbox(dst, init_bbox, new_bbox);
+    let moved_now = match mode {
+        TransformMode::Resize(handle) => {
+            let new_bbox = resize_bbox_for_drag(init_bbox, handle, cursor_pt, AspectLock::Free);
+            if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
+                if tab.tab_id == tab_id {
+                    for id in &ids {
+                        if let (Some(orig), Some(dst)) = (
+                            snapshot.elements.iter().find(|e| e.id == *id),
+                            tab.annotations.elements.iter_mut().find(|e| e.id == *id),
+                        ) {
+                            *dst = orig.clone();
+                            scale_element_in_bbox(dst, init_bbox, new_bbox);
+                        }
+                    }
                 }
             }
+            new_bbox != init_bbox
         }
-    }
+        TransformMode::Rotate {
+            center,
+            start_angle_rad,
+        } => {
+            let curr_angle = (cursor_pt.y - center.y).atan2(cursor_pt.x - center.x);
+            let delta = snap_angle_rad(curr_angle - start_angle_rad, snap_15);
+            if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
+                if tab.tab_id == tab_id {
+                    for id in &ids {
+                        if let (Some(orig), Some(dst)) = (
+                            snapshot.elements.iter().find(|e| e.id == *id),
+                            tab.annotations.elements.iter_mut().find(|e| e.id == *id),
+                        ) {
+                            *dst = orig.clone();
+                            rotate_element_around(dst, center, delta);
+                        }
+                    }
+                }
+            }
+            delta.abs() > 1e-4
+        }
+    };
     if let Some(active) = ctrl.transform.active.as_mut() {
-        active.moved |= new_bbox != init_bbox;
+        active.moved |= moved_now;
     }
     true
 }
@@ -549,7 +919,7 @@ pub(crate) fn append_handles_for_pane(
     ) {
         return;
     }
-    let Some((page_index, _, bbox)) = selection_bbox_and_ids(ctrl, pane, doc) else {
+    let Some((page_index, ids, bbox)) = selection_bbox_and_ids(ctrl, pane, doc) else {
         return;
     };
     let Some(layout) = layouts.iter().find(|l| l.page_index == page_index) else {
@@ -574,6 +944,58 @@ pub(crate) fn append_handles_for_pane(
         );
         out.push(UiSketchPath {
             commands: cmd.into(),
+            stroke_color: stroke,
+            stroke_width: 1.5,
+            fill_color: fill,
+            has_fill: true,
+            has_stroke: true,
+        });
+    }
+    // OneNote-style top-center circular rotation handle (only when selection contains rotatable ink/line).
+    if has_rotatable_element(doc, &ids) {
+        let top_mid = Point2D {
+            x: f32::midpoint(bbox.left, bbox.right),
+            y: bbox.top - HANDLE_PAD_PT,
+        };
+        let rot_pt = rotation_handle_point(bbox, HANDLE_PAD_PT, layout.scale_px_per_pt);
+        let p_top = page_pt_to_viewport_px_2d(
+            layout,
+            viewport.scroll_x_px,
+            viewport.scroll_y_px,
+            rot,
+            top_mid,
+        );
+        let p_rot = page_pt_to_viewport_px_2d(
+            layout,
+            viewport.scroll_x_px,
+            viewport.scroll_y_px,
+            rot,
+            rot_pt,
+        );
+        let stem = format!(
+            "M {:.1} {:.1} L {:.1} {:.1}",
+            p_top.x, p_top.y, p_rot.x, p_rot.y
+        );
+        out.push(UiSketchPath {
+            commands: stem.into(),
+            stroke_color: stroke,
+            stroke_width: 1.3,
+            fill_color: fill,
+            has_fill: false,
+            has_stroke: true,
+        });
+        let r = ROTATE_HANDLE_RADIUS_PX;
+        let k = r * 0.5523;
+        let circle = format!(
+            "M {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1} Z",
+            p_rot.x, p_rot.y - r,
+            p_rot.x + k, p_rot.y - r, p_rot.x + r, p_rot.y - k, p_rot.x + r, p_rot.y,
+            p_rot.x + r, p_rot.y + k, p_rot.x + k, p_rot.y + r, p_rot.x, p_rot.y + r,
+            p_rot.x - k, p_rot.y + r, p_rot.x - r, p_rot.y + k, p_rot.x - r, p_rot.y,
+            p_rot.x - r, p_rot.y - k, p_rot.x - k, p_rot.y - r, p_rot.x, p_rot.y - r,
+        );
+        out.push(UiSketchPath {
+            commands: circle.into(),
             stroke_color: stroke,
             stroke_width: 1.5,
             fill_color: fill,
@@ -651,7 +1073,7 @@ mod tests {
             panic!("expected ink element");
         }
 
-        // FreeText font size scales proportionally with height.
+        // FreeText resizing reflows bounds cleanly without erratic font-size jumps.
         let mut txt = SketchElement {
             id: 2,
             page_index: 0,
@@ -665,10 +1087,42 @@ mod tests {
             style: SketchStyle::default(),
         };
         scale_element_in_bbox(&mut txt, bbox, new_bbox);
-        if let SketchKind::FreeText { font_size_pt, .. } = txt.kind {
-            assert!((font_size_pt - 40.0).abs() < 1e-3);
+        if let SketchKind::FreeText {
+            bounds,
+            font_size_pt,
+            ..
+        } = txt.kind
+        {
+            assert!((font_size_pt - 20.0).abs() < 1e-3);
+            assert!((bounds.right - 200.0).abs() < 1e-3);
+            assert!((bounds.bottom - 180.0).abs() < 1e-3);
         } else {
             panic!("expected freetext element");
+        }
+    }
+
+    #[test]
+    fn rotate_line_90deg_and_shift_15deg_snap_work_accurately() {
+        let center = Point2D { x: 100.0, y: 100.0 };
+        let mut line = SketchElement {
+            id: 5,
+            page_index: 0,
+            seed: 1,
+            kind: SketchKind::Line {
+                start: Point2D { x: 50.0, y: 100.0 },
+                end: Point2D { x: 150.0, y: 100.0 },
+                arrow: kite_sketch::ArrowHeadStyle::None,
+            },
+            style: SketchStyle::default(),
+        };
+        let snapped = snap_angle_rad(17.0_f32.to_radians(), AngleSnap::Step15Deg);
+        assert!((snapped.to_degrees() - 15.0).abs() < 1e-3);
+        rotate_element_around(&mut line, center, std::f32::consts::FRAC_PI_2);
+        if let SketchKind::Line { start, end, .. } = line.kind {
+            assert!((start.x - 100.0).abs() < 1e-3 && (start.y - 50.0).abs() < 1e-3);
+            assert!((end.x - 100.0).abs() < 1e-3 && (end.y - 150.0).abs() < 1e-3);
+        } else {
+            panic!("expected line");
         }
     }
 

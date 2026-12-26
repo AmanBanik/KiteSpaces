@@ -1441,6 +1441,7 @@ impl AppController {
         snappy_ghost::sync_ghost_to_window(self, window);
         multi_select::sync_ui_props(self, window);
         point_eraser::sync_ui_props(self, window);
+        transform::sync_cursor_mode(self, window);
         self.sync_active_tab_panel(window);
         self.sync_modal_dialogs(window);
         self.checkpoint_active_session_if_needed();
@@ -2633,6 +2634,8 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 EscapeAction::CancelLasso => {
                     let mut ctrl = ctrl_rc.borrow_mut();
                     ctrl.lasso_mode = LassoMode::None;
+                    transform::cancel_active(&mut ctrl);
+                    point_eraser::clear_session_and_cursor(&mut ctrl);
                     if ctrl.stylus.active_tool == SketchTool::Lasso {
                         ctrl.stylus.set_active_tool(SketchTool::Browse);
                     }
@@ -2648,10 +2651,10 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     return;
                 }
                 EscapeAction::ResetToolToSelectPan => {
-                    ctrl_rc
-                        .borrow_mut()
-                        .stylus
-                        .set_active_tool(SketchTool::Browse);
+                    let mut ctrl = ctrl_rc.borrow_mut();
+                    transform::cancel_active(&mut ctrl);
+                    point_eraser::clear_session_and_cursor(&mut ctrl);
+                    ctrl.stylus.set_active_tool(SketchTool::Browse);
                 }
                 EscapeAction::None => return,
             }
@@ -2662,6 +2665,23 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     multi_select::wire_callbacks(window, controller, &weak_win);
     selection_menu::wire_callbacks(window, controller, &weak_win);
     point_eraser::wire_callbacks(window, controller, &weak_win);
+    appearance::wire_font_shortcut_callback(window, controller, &weak_win);
+    {
+        let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
+        window.on_pointer_exited(move |_| {
+            let mut ctrl = ctrl_rc.borrow_mut();
+            point_eraser::clear_cursor_on_exit(&mut ctrl);
+            if let Some(win) = weak.upgrade() {
+                point_eraser::sync_ui_props(&ctrl, &win);
+            }
+        });
+    }
+    {
+        let ctrl_rc = Rc::clone(controller);
+        window.on_shift_modifier_changed(move |down| {
+            ctrl_rc.borrow_mut().transform.shift_held = down;
+        });
+    }
 
     {
         let ctrl_rc = Rc::clone(controller);
@@ -2672,6 +2692,8 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                 let mut ctrl = ctrl_rc.borrow_mut();
                 if ctrl.workspace.split.active_pane != pane {
                     ctrl.stylus.clear_selection();
+                    ctrl.multi_select.clear();
+                    transform::cancel_active(&mut ctrl);
                 }
                 ctrl.workspace.split.active_pane = pane;
                 if let Some(tab_id) = ctrl.workspace.tab_for_pane(pane).map(|t| t.tab_id) {
@@ -3108,6 +3130,12 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         window.on_select_tool(move |tool_id| {
             if let Some(tool) = SketchTool::from_index(tool_id) {
                 let mut ctrl = ctrl_rc.borrow_mut();
+                if !matches!(tool, SketchTool::Select | SketchTool::MultiSelect) {
+                    transform::cancel_active(&mut ctrl);
+                }
+                if tool != SketchTool::Eraser {
+                    point_eraser::clear_session_and_cursor(&mut ctrl);
+                }
                 ctrl.stylus.set_active_tool(tool);
                 ctrl.lasso_mode = if tool == SketchTool::Lasso {
                     LassoMode::PinSnippet
@@ -3217,6 +3245,12 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         window.on_radial_select_tool(move |tool_id| {
             if let Some(tool) = SketchTool::from_index(tool_id) {
                 let mut ctrl = ctrl_rc.borrow_mut();
+                if !matches!(tool, SketchTool::Select | SketchTool::MultiSelect) {
+                    transform::cancel_active(&mut ctrl);
+                }
+                if tool != SketchTool::Eraser {
+                    point_eraser::clear_session_and_cursor(&mut ctrl);
+                }
                 ctrl.stylus.set_active_tool(tool);
                 ctrl.stylus.close_radial_menu();
                 ctrl.lasso_mode = if tool == SketchTool::Lasso {
@@ -3276,11 +3310,15 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             let pane = index_to_pane(pane_id);
             if handle_slint_pointer_move(&ctrl_rc, pane, x_px, y_px, state) {
                 sync_weak_ui(&ctrl_rc, &weak);
-            } else if state == MoveButtonState::Hovering
-                && point_eraser::update_hover_cursor(&mut ctrl_rc.borrow_mut(), pane, x_px, y_px)
-            {
-                if let Some(win) = weak.upgrade() {
-                    point_eraser::sync_ui_props(&ctrl_rc.borrow(), &win);
+            } else if state == MoveButtonState::Hovering {
+                let win_opt = weak.upgrade();
+                let mut ctrl = ctrl_rc.borrow_mut();
+                if point_eraser::update_hover_cursor(&mut ctrl, pane, x_px, y_px) {
+                    if let Some(win) = win_opt.as_ref() {
+                        point_eraser::sync_ui_props(&ctrl, win);
+                    }
+                } else {
+                    transform::update_hover_cursor(&mut ctrl, win_opt.as_ref(), pane, x_px, y_px);
                 }
             }
         });
@@ -3874,68 +3912,11 @@ fn create_pin_from_lasso(
     }
 }
 
-fn flatten_outline(nodes: &[OutlineNode], depth: i32, out: &mut Vec<UiOutlineItem>) {
-    for node in nodes {
-        out.push(UiOutlineItem {
-            title: SharedString::from(node.title.as_str()),
-            page_index: node.page_index.map_or(-1, u32_to_i32_saturating),
-            depth,
-        });
-        flatten_outline(&node.children, depth.saturating_add(1), out);
-    }
-}
-
-fn page_at_scroll(
-    layouts: &[PageLayoutRect],
-    scroll_y_px: f32,
-    viewport_h_px: f32,
-) -> Option<PageIndex> {
-    let mid_y = scroll_y_px + viewport_h_px * 0.35;
-    layouts
-        .iter()
-        .find(|r| r.y_px + r.height_px >= mid_y)
-        .or_else(|| layouts.last())
-        .map(|r| r.page_index)
-}
-
-fn format_zoom_label(tab: &TabDocument) -> String {
-    match tab.zoom {
-        ZoomMode::FitWidth => format!("Fit W ({}%)", tab.effective_zoom_pct),
-        ZoomMode::FitPage => format!("Fit P ({}%)", tab.effective_zoom_pct),
-        ZoomMode::CustomPct(_) | _ => format!("{}%", tab.effective_zoom_pct),
-    }
-}
-
-fn pane_to_index(pane: PaneId) -> usize {
-    match pane {
-        PaneId::Primary => 0,
-        PaneId::Secondary => 1,
-    }
-}
-
-fn index_to_pane(id: i32) -> PaneId {
-    if id == 1 {
-        PaneId::Secondary
-    } else {
-        PaneId::Primary
-    }
-}
-
-fn u32_to_i32_saturating(val: u32) -> i32 {
-    i32::try_from(val).unwrap_or(i32::MAX)
-}
-
-fn u64_to_i32_saturating(val: u64) -> i32 {
-    i32::try_from(val).unwrap_or(i32::MAX)
-}
-
-fn usize_to_i32_saturating(val: usize) -> i32 {
-    i32::try_from(val).unwrap_or(i32::MAX)
-}
-
 use transform::{
     bridge_path_to_ui, bridge_text_to_ui, classify_slint_pointer_kind,
-    convert_page_rect_to_highlight, HardwareNibState,
+    convert_page_rect_to_highlight, flatten_outline, format_zoom_label, index_to_pane,
+    page_at_scroll, pane_to_index, u32_to_i32_saturating, u64_to_i32_saturating,
+    usize_to_i32_saturating, HardwareNibState,
 };
 
 fn save_active_tab_pdf(ctrl_rc: &Rc<RefCell<AppController>>, target: SaveTarget) {
@@ -4117,6 +4098,7 @@ fn handle_slint_pointer_event(
     }
 
     if phase == PointerPhase::Down {
+        ctrl.transform.shift_held = event.modifiers.shift;
         ctrl.ghost.dismiss_active_on_draw();
         ctrl.last_down_pointer_kind = kind;
     }
@@ -4674,35 +4656,8 @@ fn commit_pending_text_styled(
     let _ = pane;
 
     if let Some(edit_id) = pending.edit_element_id {
-        let char_count = u16::try_from(trimmed.chars().count().min(200)).unwrap_or(200);
-        let est_width = (f32::from(char_count) * 9.5).clamp(96.0, 320.0);
         if let Some(tab) = ctrl.workspace.tab_for_pane_mut(target_pane) {
-            let pre_doc = tab.annotations.clone();
-            let mut updated = false;
-            if let Some(el) = tab
-                .annotations
-                .elements
-                .iter_mut()
-                .find(|e| e.id == edit_id)
-            {
-                match &mut el.kind {
-                    SketchKind::FreeText { bounds, text, .. } => {
-                        trimmed.clone_into(text);
-                        bounds.right = bounds.right.max(bounds.left + est_width);
-                        updated = true;
-                    }
-                    SketchKind::Callout { bounds, text, .. } => {
-                        trimmed.clone_into(text);
-                        bounds.right = bounds.right.max(bounds.left + est_width.min(260.0));
-                        updated = true;
-                    }
-                    _ => {}
-                }
-            }
-            if updated {
-                tab.undo_redo.push_snapshot(&pre_doc);
-                tab.dirty = true;
-            }
+            sketch_bridge::apply_inline_text_edit(tab, edit_id, trimmed);
         }
         return;
     }
@@ -4737,14 +4692,13 @@ fn commit_pending_text_styled(
         return;
     }
 
-    let char_count = u16::try_from(trimmed.chars().count().min(200)).unwrap_or(200);
-    let est_width = (f32::from(char_count) * 9.5).clamp(96.0, 320.0);
-    let bounds = PageRectPt {
-        left: pending.anchor_pt.x,
-        top: pending.anchor_pt.y,
-        right: pending.anchor_pt.x + est_width,
-        bottom: pending.anchor_pt.y + 44.0,
-    };
+    let bounds = crate::sketch_bridge::compute_wrapped_text_bounds(
+        pending.anchor_pt,
+        trimmed,
+        font,
+        font_size_pt,
+        320.0,
+    );
 
     let mut text_style = style;
     text_style.fill = None;

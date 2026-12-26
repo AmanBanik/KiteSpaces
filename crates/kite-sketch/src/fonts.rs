@@ -699,7 +699,7 @@ mod tests {
             + (ink_int.ascent_em - f32::midpoint(ink_int.y_min, ink_int.y_max)) * size_int;
         assert!((ink_cy - f32::midpoint(src.top, src.bottom)).abs() < 0.5);
 
-        for sym in ["γ", "μ"] {
+        for sym in ["α", "γ", "μ"] {
             let (fam, sz, b) = fit_stem_glyph_box(SketchFontFamily::FiraCode, sym, src, 6.0, 256.0);
             let ch = sym.chars().next().expect("single char");
             let ink = glyph_ink_bounds_em(fam, ch).expect("glyph ink bounds");

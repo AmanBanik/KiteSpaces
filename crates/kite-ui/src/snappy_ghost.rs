@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kite_core_types::{PageIndex, PageRectPt};
 use kite_ml::{
@@ -189,6 +189,8 @@ pub struct PendingDwellStroke {
     pub points: Vec<(f32, f32)>,
     /// Tight PDF-point bounding box.
     pub bounds: PageRectPt,
+    /// Monotonic commit time for temporal separation between symbols (`α` vs `m`).
+    pub committed_at: Instant,
 }
 
 /// Accumulates consecutive pen-up strokes within `1.5x` median stroke height during
@@ -233,12 +235,19 @@ impl GhostDwellTracker {
         points: Vec<(f32, f32)>,
         bounds: PageRectPt,
     ) {
+        let now = Instant::now();
         let same_target = !self.strokes.is_empty()
             && self.pane == pane
             && self.tab_id == tab_id
             && self.page_index == page_index;
+        let temporal_ok = self.strokes.last().is_some_and(|prev| {
+            now.duration_since(prev.committed_at) <= Duration::from_millis(900)
+        });
 
-        if !same_target || !self.is_within_cluster(bounds) {
+        if !same_target
+            || (!temporal_ok && !self.overlaps_any_stroke(bounds))
+            || !self.is_within_cluster(bounds)
+        {
             self.strokes.clear();
             self.pane = pane;
             self.tab_id = tab_id;
@@ -248,7 +257,18 @@ impl GhostDwellTracker {
             element_id,
             points,
             bounds,
+            committed_at: now,
         });
+    }
+
+    fn overlaps_any_stroke(&self, candidate: PageRectPt) -> bool {
+        self.strokes.iter().any(|s| {
+            let ox =
+                (candidate.right.min(s.bounds.right) - candidate.left.max(s.bounds.left)).max(0.0);
+            let oy =
+                (candidate.bottom.min(s.bounds.bottom) - candidate.top.max(s.bounds.top)).max(0.0);
+            ox > 0.0 && oy > 0.0
+        })
     }
 
     fn is_within_cluster(&self, candidate: PageRectPt) -> bool {
@@ -275,20 +295,42 @@ impl GhostDwellTracker {
         }
         let overlap_x =
             (candidate.right.min(cluster.right) - candidate.left.max(cluster.left)).max(0.0);
-        let min_w = (candidate.right - candidate.left)
-            .min(cluster.right - cluster.left)
-            .max(1.0);
+        let overlap_y =
+            (candidate.bottom.min(cluster.bottom) - candidate.top.max(cluster.top)).max(0.0);
+        let cw = (candidate.right - candidate.left).max(1.0);
+        let ch = (candidate.bottom - candidate.top).max(1.0);
+        let clw = (cluster.right - cluster.left).max(1.0);
+        let clh = (cluster.bottom - cluster.top).max(1.0);
+        let min_w = cw.min(clw);
         let gap_x =
             (candidate.left.max(cluster.left) - candidate.right.min(cluster.right)).max(0.0);
         let gap_y =
             (candidate.top.max(cluster.top) - candidate.bottom.min(cluster.bottom)).max(0.0);
 
         // 1. Touching / intersecting strokes (`π`, `τ`, `≠`, `+`, `×`, `θ`, `φ`)
-        if gap_x <= 0.10 * ref_span && gap_y <= 0.10 * ref_span {
+        //    Ignore narrow side-by-side grazing so tightly written `α` + `m` never chain.
+        let both_tall = ch > cw * 0.7 && clh > clw * 0.7;
+        let min_h = ch.min(clh);
+        let corner_graze = both_tall
+            && (overlap_x <= 0.10 * min_w
+                || (overlap_x <= 0.20 * min_w && overlap_y <= 0.25 * min_h));
+        if overlap_x > 0.0 && overlap_y > 0.0 && !corner_graze {
             return true;
         }
-        // 2. Vertically stacked with shared horizontal footprint (`=`, `≤`, `≥`, `≈`, `÷`, gapped `π`/`τ`)
-        if overlap_x / min_w >= 0.35 && gap_y <= 0.50 * ref_span {
+        if gap_x <= 0.03 * ref_span && gap_y <= 0.08 * ref_span && !both_tall {
+            return true;
+        }
+        // 2. Vertically stacked with shared horizontal footprint (`=`, `≡`, `≤`, `≥`, `≈`, `÷`, gapped `π`/`τ`).
+        //    Check individual stroke flatness (not union height!) so the 3rd bar of `≡`
+        //    still merges cleanly onto an existing 2-bar `=` cluster.
+        let all_existing_flat = self.strokes.iter().all(|s| {
+            let sw = (s.bounds.right - s.bounds.left).max(1.0);
+            let sh = (s.bounds.bottom - s.bounds.top).max(1.0);
+            sh <= 0.45 * sw
+        });
+        let both_flat = ch <= 0.45 * cw && all_existing_flat;
+        let stacked_limit = if both_flat { 0.60 } else { 0.35 } * ref_span;
+        if overlap_x / min_w >= 0.35 && gap_y <= stacked_limit {
             return true;
         }
         // Non-overlapping horizontal neighbors (`α` followed by `m`/`a`/`n`) stay isolated!
@@ -463,26 +505,17 @@ pub fn accept_ghost_suggestion(
         return false;
     }
 
-    let bbox_h = (suggestion.bounds.bottom - suggestion.bounds.top).max(12.0);
-    let font_size_pt = (bbox_h * 0.85).clamp(10.0, 96.0);
-    let cx = f32::midpoint(suggestion.bounds.left, suggestion.bounds.right);
-    let cy = f32::midpoint(suggestion.bounds.top, suggestion.bounds.bottom);
-    let approx_w = (font_size_pt * 0.72).max(12.0);
-    let half_h = font_size_pt * 0.55;
+    let (resolved_font, font_size_pt, bounds) =
+        kite_sketch::fit_stem_glyph_box(font_family, &chosen.symbol, suggestion.bounds, 10.0, 96.0);
 
     tab.annotations.add_element(SketchElement {
         id: new_element_id,
         page_index: suggestion.page_index,
         seed: new_element_id,
         kind: SketchKind::FreeText {
-            bounds: PageRectPt {
-                left: cx - approx_w * 0.5,
-                top: cy - half_h,
-                right: cx + approx_w * 0.5,
-                bottom: cy + half_h,
-            },
+            bounds,
             text: chosen.symbol.clone(),
-            font: font_family,
+            font: resolved_font,
             font_size_pt,
         },
         style,
@@ -1074,5 +1107,71 @@ mod tests {
         assert!(tab.annotations.elements.iter().any(|e| e.id == 1));
         assert!(tab.annotations.elements.iter().any(|e| e.id == 2));
         assert!(tab.annotations.elements.iter().any(|e| e.id == 99));
+    }
+
+    #[test]
+    fn tight_alpha_and_m_stay_isolated_while_equiv_three_bars_cluster_and_use_firacode() {
+        let mut tracker = GhostDwellTracker::default();
+        // Tall α stroke followed immediately by tightly adjacent tall m stroke (1pt grazing).
+        tracker.push_stroke(
+            PaneId::Primary,
+            1,
+            0,
+            1,
+            vec![(100.0, 100.0), (124.0, 132.0)],
+            PageRectPt {
+                left: 100.0,
+                top: 100.0,
+                right: 124.0,
+                bottom: 132.0,
+            },
+        );
+        tracker.push_stroke(
+            PaneId::Primary,
+            1,
+            0,
+            2,
+            vec![(123.0, 102.0), (155.0, 132.0)],
+            PageRectPt {
+                left: 123.0,
+                top: 102.0,
+                right: 155.0,
+                bottom: 132.0,
+            },
+        );
+        assert_eq!(
+            tracker.strokes.len(),
+            1,
+            "tightly written α + m must reset cluster instead of pulling m into α"
+        );
+        assert_eq!(tracker.strokes[0].element_id, 2);
+
+        // Three stacked horizontal bars forming ≡ with 18pt vertical gap.
+        let mut eq_tracker = GhostDwellTracker::default();
+        for (i, y) in [(10_u64, 100.0_f32), (11, 118.0), (12, 136.0)] {
+            eq_tracker.push_stroke(
+                PaneId::Primary,
+                1,
+                0,
+                i,
+                vec![(50.0, y), (90.0, y)],
+                PageRectPt {
+                    left: 50.0,
+                    top: y,
+                    right: 90.0,
+                    bottom: y + 1.0,
+                },
+            );
+        }
+        assert_eq!(
+            eq_tracker.strokes.len(),
+            3,
+            "all 3 bars of ≡ must remain clustered together"
+        );
+        // Accepting ≡ with HandLettered default must auto-select FiraCode so live overlay never shows tofu.
+        assert_eq!(
+            kite_sketch::select_stem_font_family(SketchFontFamily::HandLettered, "≡"),
+            SketchFontFamily::FiraCode
+        );
     }
 }

@@ -110,20 +110,27 @@ fn lerp_sample(a: &InkSample, b: &InkSample, t: f32) -> InkSample {
     }
 }
 
-/// Solves parameter interval `[t0, t1] ⊆ [0, 1]` where segment `a -> b` lies inside circle `(c, r)`.
+/// Maximum segment length (PDF points) before pre-subdividing for exact edge splitting.
+const MAX_SPLIT_SEG_LEN_PT: f32 = 2.0;
+
+/// Absolute endpoint tolerance in PDF points so long segments never lose slivers.
+const SPLIT_EPS_PT: f32 = 0.05;
+
+/// Solves parameter interval `[t0, t1] ⊆ [0, 1]` where segment `a -> b` lies inside circle `(c, r)`
+/// using `f64` math to eliminate cancellation on long straight segments.
 fn segment_circle_inside_interval(
     a: Point2D,
     b: Point2D,
     c: Point2D,
     r: f32,
 ) -> Option<(f32, f32)> {
-    let dx = b.x - a.x;
-    let dy = b.y - a.y;
-    let fx = a.x - c.x;
-    let fy = a.y - c.y;
+    let dx = f64::from(b.x) - f64::from(a.x);
+    let dy = f64::from(b.y) - f64::from(a.y);
+    let fx = f64::from(a.x) - f64::from(c.x);
+    let fy = f64::from(a.y) - f64::from(c.y);
     let aa = dx * dx + dy * dy;
-    let r_sq = r * r;
-    if aa <= 1.0e-8 {
+    let r_sq = f64::from(r) * f64::from(r);
+    if aa <= 1.0e-12 {
         return if fx * fx + fy * fy <= r_sq {
             Some((0.0, 1.0))
         } else {
@@ -137,13 +144,56 @@ fn segment_circle_inside_interval(
         return None;
     }
     let sqrt_d = disc.sqrt();
-    let t0 = ((-bb - sqrt_d) / (2.0 * aa)).max(0.0);
-    let t1 = ((-bb + sqrt_d) / (2.0 * aa)).min(1.0);
+    let raw_t0 = (-bb - sqrt_d) / (2.0 * aa);
+    let raw_t1 = (-bb + sqrt_d) / (2.0 * aa);
+    if raw_t1 < 0.0 || raw_t0 > 1.0 {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "t0/t1 are explicitly clamped to [0.0, 1.0] before casting to f32"
+    )]
+    let t0 = raw_t0.clamp(0.0, 1.0) as f32;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "t0/t1 are explicitly clamped to [0.0, 1.0] before casting to f32"
+    )]
+    let t1 = raw_t1.clamp(0.0, 1.0) as f32;
     if t0 <= t1 {
         Some((t0, t1))
     } else {
         None
     }
+}
+
+/// Pre-subdivides long straight ink segments so Catmull-Rom smoothing stays tight right
+/// up to the erased circle edge instead of distorting/deleting oversized chunks.
+fn subdivide_long_segments(samples: &[InkSample]) -> Vec<InkSample> {
+    let mut out = Vec::with_capacity(samples.len());
+    let Some(first) = samples.first() else {
+        return out;
+    };
+    out.push(*first);
+    for pair in samples.windows(2) {
+        let a = &pair[0];
+        let b = &pair[1];
+        let len = (b.point.x - a.point.x).hypot(b.point.y - a.point.y);
+        if len > MAX_SPLIT_SEG_LEN_PT {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "steps is explicitly clamped to 2.0..=256.0"
+            )]
+            let steps = (len / MAX_SPLIT_SEG_LEN_PT).ceil().clamp(2.0, 256.0) as u32;
+            for i in 1..steps {
+                let t = f32::from(u16::try_from(i).unwrap_or(1))
+                    / f32::from(u16::try_from(steps).unwrap_or(1));
+                out.push(lerp_sample(a, b, t));
+            }
+        }
+        out.push(*b);
+    }
+    out
 }
 
 fn polyline_arc_len(samples: &[InkSample]) -> f32 {
@@ -174,12 +224,19 @@ pub fn split_ink_by_circle(
         };
     }
 
-    let eps = 1.0e-3_f32;
+    // Fast-path: check raw segments first so untouched strokes incur zero allocations.
+    let any_hit = samples.windows(2).any(|p| {
+        segment_circle_inside_interval(p[0].point, p[1].point, center, radius_pt).is_some()
+    });
+    if !any_hit {
+        return None;
+    }
+
+    let dense = subdivide_long_segments(samples);
     let mut pieces: Vec<Vec<InkSample>> = Vec::new();
     let mut current: Vec<InkSample> = Vec::new();
-    let mut changed = false;
 
-    for pair in samples.windows(2) {
+    for pair in dense.windows(2) {
         let a = &pair[0];
         let b = &pair[1];
         let Some((t0, t1)) = segment_circle_inside_interval(a.point, b.point, center, radius_pt)
@@ -191,8 +248,11 @@ pub fn split_ink_by_circle(
             continue;
         };
 
-        changed = true;
-        // Left kept prefix before entry point `t0`.
+        let seg_len = (b.point.x - a.point.x)
+            .hypot(b.point.y - a.point.y)
+            .max(1.0e-3);
+        let eps = (SPLIT_EPS_PT / seg_len).min(0.25);
+
         if t0 > eps {
             if current.is_empty() {
                 current.push(*a);
@@ -202,7 +262,6 @@ pub fn split_ink_by_circle(
         if !current.is_empty() {
             pieces.push(std::mem::take(&mut current));
         }
-        // Right kept suffix starting at exit point `t1`.
         if t1 < 1.0 - eps {
             current.push(lerp_sample(a, b, t1));
             current.push(*b);
@@ -210,10 +269,6 @@ pub fn split_ink_by_circle(
     }
     if !current.is_empty() {
         pieces.push(current);
-    }
-
-    if !changed {
-        return None;
     }
 
     let cleaned: Vec<Vec<InkSample>> = pieces
@@ -292,11 +347,11 @@ pub fn apply_point_erase_sweep(
 ) -> bool {
     let dist = (b.x - a.x).hypot(b.y - a.y);
     let step = (radius_pt * 0.5).max(2.0);
-    let steps = (dist / step).ceil().clamp(1.0, 64.0);
+    let steps = (dist / step).ceil().clamp(1.0, 256.0);
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "steps is clamped to 1.0..=64.0 before rounding to u32"
+        reason = "steps is clamped to 1.0..=256.0 before rounding to u32"
     )]
     let steps_u32 = (steps.round() as u32).max(1);
     let mut changed = false;
@@ -334,10 +389,29 @@ pub(crate) fn sync_ui_props(ctrl: &AppController, window: &MainWindow) {
     };
     let pane = ctrl.point_eraser.cursor_pane;
     let pane_idx = pane_to_index(pane);
-    let scale = ctrl.pane_layouts[pane_idx]
-        .first()
+    let scale = ctrl
+        .workspace
+        .tab_for_pane(pane)
+        .and_then(|t| {
+            viewport_px_to_page_pt_2d(
+                &ctrl.pane_layouts[pane_idx],
+                t.scroll_x_px,
+                t.scroll_y_px,
+                t.rotation_steps_cw,
+                cpx.x,
+                cpx.y,
+            )
+        })
+        .map(|(pg, _)| pg)
+        .or(ctrl.point_eraser.active_page)
+        .and_then(|pg| {
+            ctrl.pane_layouts[pane_idx]
+                .iter()
+                .find(|l| l.page_index == pg)
+        })
+        .or_else(|| ctrl.pane_layouts[pane_idx].first())
         .map_or(1.0, |l| l.scale_px_per_pt.max(0.25));
-    let size_px = (ctrl.point_eraser.radius_pt * 2.0 * scale).clamp(10.0, 44.0);
+    let size_px = (ctrl.point_eraser.radius_pt * 2.0 * scale).clamp(8.0, 96.0);
     let split_mode = if ctrl.workspace.split.enabled {
         SplitLayoutMode::Split
     } else {
@@ -365,6 +439,7 @@ pub(crate) fn wire_callbacks(
     window.on_set_eraser_mode(move |idx| {
         {
             let mut ctrl = ctrl_rc.borrow_mut();
+            crate::transform::cancel_active(&mut ctrl);
             finalize_active_session(&mut ctrl);
             ctrl.point_eraser.set_mode_from_index(idx);
             ctrl.lasso_mode = crate::LassoMode::None;
@@ -398,6 +473,27 @@ fn finalize_active_session(ctrl: &mut AppController) {
     } else {
         ctrl.point_eraser.pre_drag_snapshot = None;
     }
+}
+
+/// Clears any active point-eraser drag (finalizing undo if mutated) and hides the cursor overlay.
+pub(crate) fn clear_session_and_cursor(ctrl: &mut AppController) {
+    finalize_active_session(ctrl);
+    ctrl.point_eraser.cursor_px = None;
+}
+
+/// Hides the floating cursor when the pointer leaves the canvas (unless actively dragging).
+pub(crate) fn clear_cursor_on_exit(ctrl: &mut AppController) {
+    if !ctrl.point_eraser.erasing {
+        ctrl.point_eraser.cursor_px = None;
+    }
+}
+
+/// Computes the exact effective erase radius in PDF points matching the rendered cursor diameter.
+#[must_use]
+pub fn effective_radius_pt_for_scale(base_radius_pt: f32, scale_px_per_pt: f32) -> f32 {
+    let scale = scale_px_per_pt.max(0.25);
+    let diameter_px = (base_radius_pt * 2.0 * scale).clamp(8.0, 96.0);
+    diameter_px / (2.0 * scale)
 }
 
 /// Updates the hovering rectangular block cursor inside `handle_slint_pointer_move`.
@@ -452,7 +548,11 @@ pub(crate) fn handle_pointer_event(
             ) else {
                 return true;
             };
-            let radius = ctrl.point_eraser.radius_pt;
+            let scale = ctrl.pane_layouts[pane_idx]
+                .iter()
+                .find(|l| l.page_index == pg_idx)
+                .map_or(1.0, |l| l.scale_px_per_pt.max(0.25));
+            let radius = effective_radius_pt_for_scale(ctrl.point_eraser.radius_pt, scale);
             let snapshot = ctrl
                 .workspace
                 .tab_for_pane(pane)
@@ -479,15 +579,23 @@ pub(crate) fn handle_pointer_event(
                 return false;
             }
             finalize_active_session(ctrl);
+            if matches!(
+                ctrl.last_pointer_kind,
+                crate::stylus::PointerKind::Touch | crate::stylus::PointerKind::PenEraser
+            ) {
+                ctrl.point_eraser.cursor_px = None;
+            }
             true
         }
         PointerPhase::Cancel => {
             if !ctrl.point_eraser.erasing {
+                ctrl.point_eraser.cursor_px = None;
                 return false;
             }
             ctrl.point_eraser.erasing = false;
             ctrl.point_eraser.last_pt = None;
             ctrl.point_eraser.active_page = None;
+            ctrl.point_eraser.cursor_px = None;
             let session_pane = ctrl.point_eraser.session_pane.take();
             ctrl.point_eraser.mutated = false;
             if let (Some(target_pane), Some((snap_tab_id, snapshot))) =
@@ -546,7 +654,11 @@ pub(crate) fn handle_move_if_active(
     ) else {
         return true;
     };
-    let radius = ctrl.point_eraser.radius_pt;
+    let scale = ctrl.pane_layouts[pane_idx]
+        .iter()
+        .find(|l| l.page_index == pg_idx)
+        .map_or(1.0, |l| l.scale_px_per_pt.max(0.25));
+    let radius = effective_radius_pt_for_scale(ctrl.point_eraser.radius_pt, scale);
     let mut next_id = ctrl.next_element_id;
     let changed = ctrl.workspace.tab_for_pane_mut(pane).is_some_and(|tab| {
         apply_point_erase_sweep(
@@ -685,5 +797,69 @@ mod tests {
             &mut next_id
         ));
         assert_eq!(doc.elements.len(), 2);
+    }
+
+    #[test]
+    fn long_straight_segment_bites_exact_circle_edge_and_matches_zoom_radius() {
+        let mut doc = SketchDocument::new();
+        doc.add_element(line_ink(20, 0.0, 50.0, 400.0));
+        let mut next_id = 100;
+        assert!(apply_point_erase_stamp(
+            &mut doc,
+            0,
+            Point2D { x: 200.0, y: 50.0 },
+            8.0,
+            &mut next_id
+        ));
+        assert_eq!(doc.elements.len(), 2);
+        if let SketchKind::Ink { samples } = &doc.elements[0].kind {
+            let max_x = samples.iter().map(|s| s.point.x).fold(f32::MIN, f32::max);
+            assert!(
+                (max_x - 192.0).abs() < 0.25,
+                "left edge must stop cleanly at 192.0, got {max_x}"
+            );
+            assert!(
+                samples.len() > 4,
+                "long straight segment must be subdivided for crisp Catmull-Rom cut"
+            );
+        } else {
+            panic!("expected ink left piece");
+        }
+        if let SketchKind::Ink { samples } = &doc.elements[1].kind {
+            let min_x = samples.iter().map(|s| s.point.x).fold(f32::MAX, f32::min);
+            assert!(
+                (min_x - 208.0).abs() < 0.25,
+                "right edge must start cleanly at 208.0, got {min_x}"
+            );
+        } else {
+            panic!("expected ink right piece");
+        }
+        // High-zoom parity: at scale 3.5, 16pt diameter = 56px <= 96px cap -> exact 8.0pt radius.
+        assert!((effective_radius_pt_for_scale(8.0, 3.5) - 8.0).abs() < 1e-3);
+        // Very high zoom clamped to 96px keeps effective radius == 96 / (2 * scale).
+        assert!((effective_radius_pt_for_scale(8.0, 10.0) - 4.8).abs() < 1e-3);
+    }
+
+    #[test]
+    fn grazing_long_segment_keeps_surviving_endpoint_sliver() {
+        let mut doc = SketchDocument::new();
+        doc.add_element(line_ink(21, 0.0, 50.0, 500.0));
+        let mut next_id = 120;
+        assert!(apply_point_erase_stamp(
+            &mut doc,
+            0,
+            Point2D { x: 0.0, y: 50.0 },
+            8.0,
+            &mut next_id
+        ));
+        assert_eq!(doc.elements.len(), 1);
+        if let SketchKind::Ink { samples } = &doc.elements[0].kind {
+            let min_x = samples.iter().map(|s| s.point.x).fold(f32::MAX, f32::min);
+            let max_x = samples.iter().map(|s| s.point.x).fold(f32::MIN, f32::max);
+            assert!((min_x - 8.0).abs() < 0.25);
+            assert!((max_x - 500.0).abs() < 0.25);
+        } else {
+            panic!("expected surviving ink");
+        }
     }
 }

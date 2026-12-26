@@ -290,6 +290,75 @@ pub fn wire_custom_bg_callbacks(window: &crate::MainWindow) {
     });
 }
 
+/// Steps each targeted `FreeText` or `Callout` element's own `font_size_pt` inside `tab`
+/// by `delta_pt` (clamped to `10..=48 pt`) with a single `Ctrl+Z` undo snapshot.
+pub(crate) fn step_text_font_size_in_tab(
+    tab: &mut crate::workspace::TabDocument,
+    target_ids: &[kite_sketch::ElementId],
+    delta_pt: f32,
+) -> bool {
+    let snapshot = tab.annotations.clone();
+    let mut changed = false;
+    for el in &mut tab.annotations.elements {
+        if !target_ids.contains(&el.id) {
+            continue;
+        }
+        match &mut el.kind {
+            kite_sketch::SketchKind::FreeText { font_size_pt, .. }
+            | kite_sketch::SketchKind::Callout { font_size_pt, .. } => {
+                let next = clamp_annotation_font_size(*font_size_pt + delta_pt);
+                if (next - *font_size_pt).abs() > 1e-3 {
+                    *font_size_pt = next;
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if changed {
+        tab.undo_redo.push_snapshot(&snapshot);
+        tab.dirty = true;
+    }
+    changed
+}
+
+/// Steps each currently selected `FreeText` or `Callout` annotation's own font size by
+/// `delta_pt` (clamped to `10..=48 pt`) with a single `Ctrl+Z` undo snapshot.
+/// Returns `true` if at least one selected text annotation changed (zero global mutation).
+pub(crate) fn step_selected_text_font_size(ctrl: &mut crate::AppController, delta_pt: f32) -> bool {
+    let pane = if ctrl.multi_select.has_selection() {
+        ctrl.multi_select.pane
+    } else {
+        ctrl.workspace.split.active_pane
+    };
+    let target_ids: Vec<kite_sketch::ElementId> = if ctrl.multi_select.has_selection() {
+        ctrl.multi_select.ids.clone()
+    } else if let Some(id) = ctrl.stylus.selected_element_id {
+        vec![id]
+    } else {
+        return false;
+    };
+    let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) else {
+        return false;
+    };
+    step_text_font_size_in_tab(tab, &target_ids, delta_pt)
+}
+
+/// Wires `Ctrl+Shift+>` / `<` font-size delta shortcuts to step only selected text elements.
+pub(crate) fn wire_font_shortcut_callback(
+    window: &crate::MainWindow,
+    controller: &std::rc::Rc<std::cell::RefCell<crate::AppController>>,
+    weak_win: &slint::Weak<crate::MainWindow>,
+) {
+    let (ctrl_rc, weak) = (std::rc::Rc::clone(controller), weak_win.clone());
+    window.on_step_selected_font_size(move |delta_pt| {
+        let changed = step_selected_text_font_size(&mut ctrl_rc.borrow_mut(), delta_pt);
+        if changed {
+            crate::sync_weak_ui(&ctrl_rc, &weak);
+        }
+    });
+}
+
 /// Applies the selected `OBS-126` font family & size from `window` onto a newly committed element.
 pub fn read_window_annotation_font(window: Option<&crate::MainWindow>) -> (SketchFontFamily, f32) {
     let Some(win) = window else {
@@ -303,6 +372,83 @@ pub fn read_window_annotation_font(window: Option<&crate::MainWindow>) -> (Sketc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn step_selected_text_font_size_updates_only_selected_with_single_undo() {
+        let mut doc = kite_sketch::SketchDocument::new();
+        for (id, sz) in [(1_u64, 14.0_f32), (2_u64, 20.0_f32)] {
+            doc.add_element(kite_sketch::SketchElement {
+                id,
+                page_index: 0,
+                seed: id,
+                kind: kite_sketch::SketchKind::FreeText {
+                    bounds: kite_core_types::PageRectPt {
+                        left: 10.0,
+                        top: 10.0,
+                        right: 100.0,
+                        bottom: 40.0,
+                    },
+                    text: "Hi".to_owned(),
+                    font: SketchFontFamily::Roboto,
+                    font_size_pt: sz,
+                },
+                style: kite_sketch::SketchStyle::default(),
+            });
+        }
+        let mut tab = crate::workspace::TabDocument {
+            tab_id: 1,
+            doc_id: 1,
+            path: None,
+            title: "t.pdf".to_owned(),
+            page_count: 1,
+            pages: vec![kite_core_types::PageMetrics {
+                page_index: 0,
+                width_pt: 612.0,
+                height_pt: 792.0,
+                rotation_deg: 0,
+            }],
+            outline: Vec::new(),
+            current_page: 0,
+            scroll_x_px: 0.0,
+            scroll_y_px: 0.0,
+            zoom: kite_core_types::ZoomMode::default(),
+            effective_zoom_pct: 100,
+            rotation_steps_cw: 0,
+            reading_mode: kite_core_types::ReadingMode::Continuous,
+            preset: kite_core_types::RenderPreset::ScannedNotes,
+            scan_clean: false,
+            page_dark_mode: false,
+            annotations: doc,
+            undo_redo: crate::sketch_bridge::UndoRedoStack::new(),
+            source_bytes: None,
+            was_encrypted: false,
+            unlocked_passcode: None,
+            unlocked_encrypt_mode: None,
+            unlocked_permissions: None,
+            dirty: false,
+        };
+        assert!(!step_text_font_size_in_tab(&mut tab, &[], 2.0));
+        assert!(step_text_font_size_in_tab(&mut tab, &[1], 2.0));
+        if let kite_sketch::SketchKind::FreeText { font_size_pt, .. } =
+            tab.annotations.elements[0].kind
+        {
+            assert!((font_size_pt - 16.0).abs() < 1e-4);
+        }
+        if let kite_sketch::SketchKind::FreeText { font_size_pt, .. } =
+            tab.annotations.elements[1].kind
+        {
+            assert!(
+                (font_size_pt - 20.0).abs() < 1e-4,
+                "unselected must not change"
+            );
+        }
+        assert!(tab.undo_redo.undo(&mut tab.annotations));
+        if let kite_sketch::SketchKind::FreeText { font_size_pt, .. } =
+            tab.annotations.elements[0].kind
+        {
+            assert!((font_size_pt - 14.0).abs() < 1e-4);
+        }
+    }
 
     #[test]
     fn annotation_font_mapping_and_size_clamping_work() {

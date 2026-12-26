@@ -5,6 +5,7 @@ component DockIconPill inherits Rectangle {
     in property <string> icon-path: "";
     in property <string> label: "";
     in property <bool> show-caret: false;
+    in property <bool> split-caret: false;
     in property <bool> show-dot: false;
     in property <color> dot-color: KiteTheme.accent;
     in property <string> tooltip: "";
@@ -16,6 +17,7 @@ component DockIconPill inherits Rectangle {
     in property <bool> primary: false;
     in property <length> min-w: 32px;
     callback clicked(length, length, length);
+    callback caret-clicked(length, length, length);
 
     height: 32px;
     min-width: root.min-w;
@@ -70,7 +72,7 @@ component DockIconPill inherits Rectangle {
             vertical-alignment: center;
         }
 
-        if (root.show-caret): VerticalLayout {
+        if (root.show-caret && !root.split-caret): VerticalLayout {
             alignment: center;
             KiteIcon {
                 commands: KiteIcons.chevron-down;
@@ -79,9 +81,44 @@ component DockIconPill inherits Rectangle {
                 icon-color: root.active ? KiteTheme.accent : KiteTheme.text-muted;
             }
         }
+        if (root.show-caret && root.split-caret): Rectangle {
+            width: 15px;
+            height: 22px;
+            border-radius: 4px;
+            background: caret-touch.has-hover && root.enabled ? KiteTheme.hover-bg : transparent;
+            Rectangle {
+                x: 0px;
+                y: 3px;
+                width: 1px;
+                height: parent.height - 6px;
+                background: KiteTheme.hairline;
+            }
+            KiteIcon {
+                x: 3.5px;
+                y: 6.5px;
+                commands: KiteIcons.chevron-down;
+                icon-size: 9px;
+                stroke-w: 2.2px;
+                icon-color: root.active ? KiteTheme.accent : KiteTheme.text-muted;
+            }
+            caret-touch := TouchArea {
+                mouse-cursor: root.enabled ? pointer : default;
+                clicked => {
+                    if (root.enabled) {
+                        root.caret-clicked(
+                            root.absolute-position.x,
+                            root.absolute-position.y,
+                            root.width
+                        );
+                    }
+                }
+            }
+        }
     }
 
     touch := TouchArea {
+        x: 0px;
+        width: root.show-caret && root.split-caret ? max(0px, root.width - 22px) : root.width;
         mouse-cursor: root.enabled ? pointer : default;
         changed has-hover => {
             if (self.has-hover && root.tooltip != "") {
@@ -278,18 +315,21 @@ export component FloatingToolbar inherits Rectangle {
                 }
             }
 
-            // 2. Select ▾ (Pointer Select / Rect Marquee / Freeform Lasso)
+            // 2. Select ▾ (Direct Pointer Select on icon click; Marquee/Lasso on ▾ chevron)
             VerticalLayout {
                 alignment: center;
                 DockIconPill {
                     icon-path: root.active-tool == 12 ? KiteIcons.lasso : KiteIcons.cursor;
                     show-caret: true;
-                    tooltip: "Select / Multi-Select Lasso";
+                    split-caret: true;
+                    min-w: 44px;
+                    tooltip: "Pointer Select (click) / Marquee & Lasso (▾)";
                     hover-tip <=> root.hover-tip;
                     hover-tip-x <=> root.hover-tip-x;
                     hover-tip-top <=> root.hover-tip-top;
                     active: root.active-tool == 9 || root.active-tool == 12 || root.active-menu == 8;
-                    clicked(ax, ay, aw) => { root.open-dock-menu(8, ax, ay, aw); }
+                    clicked(_, _, _) => { root.select-tool(9); }
+                    caret-clicked(ax, ay, aw) => { root.open-dock-menu(8, ax, ay, aw); }
                 }
             }
 

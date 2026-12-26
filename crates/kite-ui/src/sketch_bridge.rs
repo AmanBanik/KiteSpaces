@@ -103,6 +103,111 @@ pub fn compose_sketch_style(
     }
 }
 
+/// Computes accurate multi-line `FreeText`/`Callout` bounds using wrapped line count and
+/// font size so committed multi-line text never overflows or clips behind adjacent chrome.
+#[must_use]
+pub fn compute_wrapped_text_bounds(
+    anchor_pt: Point2D,
+    text: &str,
+    font: SketchFontFamily,
+    font_size_pt: f32,
+    max_width_pt: f32,
+) -> PageRectPt {
+    let size = font_size_pt.max(8.0);
+    let est_chars = text
+        .lines()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(1)
+        .min(200);
+    let width = (f32::from(u16::try_from(est_chars).unwrap_or(200)) * size * 0.58)
+        .clamp(96.0, max_width_pt.max(120.0));
+    let probe_rect = PageRectPt {
+        left: anchor_pt.x,
+        top: anchor_pt.y,
+        right: anchor_pt.x + width,
+        bottom: anchor_pt.y + 1000.0,
+    };
+    let plan = kite_sketch::layout_text(text, font, size, Rgba8::new(0, 0, 0, 255), probe_rect);
+    let lines = plan.wrapped_lines.len().max(1);
+    let height = (f32::from(u16::try_from(lines.min(200)).unwrap_or(1)) * size * 1.38 + 10.0)
+        .max(size * 1.6);
+    PageRectPt {
+        left: anchor_pt.x,
+        top: anchor_pt.y,
+        right: anchor_pt.x + width,
+        bottom: anchor_pt.y + height,
+    }
+}
+
+/// Updates an existing `FreeText` or `Callout` element's text and expands wrapped bounds
+/// with a single undo snapshot when committed from the inline multi-line composer.
+pub(crate) fn apply_inline_text_edit(
+    tab: &mut crate::workspace::TabDocument,
+    edit_id: ElementId,
+    trimmed: &str,
+) {
+    let pre_doc = tab.annotations.clone();
+    let mut updated = false;
+    if let Some(el) = tab
+        .annotations
+        .elements
+        .iter_mut()
+        .find(|e| e.id == edit_id)
+    {
+        match &mut el.kind {
+            SketchKind::FreeText {
+                bounds,
+                text,
+                font: ef,
+                font_size_pt: es,
+            } => {
+                let fit = compute_wrapped_text_bounds(
+                    Point2D {
+                        x: bounds.left,
+                        y: bounds.top,
+                    },
+                    trimmed,
+                    *ef,
+                    *es,
+                    320.0,
+                );
+                trimmed.clone_into(text);
+                bounds.right = bounds.right.max(fit.right);
+                bounds.bottom = bounds.bottom.max(fit.bottom);
+                updated = true;
+            }
+            SketchKind::Callout {
+                bounds,
+                text,
+                font: ef,
+                font_size_pt: es,
+                ..
+            } => {
+                let fit = compute_wrapped_text_bounds(
+                    Point2D {
+                        x: bounds.left,
+                        y: bounds.top,
+                    },
+                    trimmed,
+                    *ef,
+                    *es,
+                    260.0,
+                );
+                trimmed.clone_into(text);
+                bounds.right = bounds.right.max(fit.right);
+                bounds.bottom = bounds.bottom.max(fit.bottom);
+                updated = true;
+            }
+            _ => {}
+        }
+    }
+    if updated {
+        tab.undo_redo.push_snapshot(&pre_doc);
+        tab.dirty = true;
+    }
+}
+
 /// Viewport-positioned vector path ready for Slint `Path` rendering.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiSketchPath {
