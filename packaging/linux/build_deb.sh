@@ -25,8 +25,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 VERSION="${VERSION#v}"
-PKG_NAME="kitepdf_${VERSION}_${ARCH}"
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kitepdf-deb.XXXXXX")"
+PKG_NAME="kitespaces_${VERSION}_${ARCH}"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kitespaces-deb.XXXXXX")"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 PKG_ROOT="${WORK_DIR}/${PKG_NAME}"
 BIN_PATH="${REPO_ROOT}/target/release/kitespaces"
@@ -65,28 +65,35 @@ python3 "${REPO_ROOT}/packaging/scripts/stage_assets.py" \
   ${OFFLINE_FLAG} \
   ${ALLOW_MISSING_PPOCR}
 
-install -m 0644 "${REPO_ROOT}/packaging/common/kitepdf.desktop" \
-  "${PKG_ROOT}/usr/share/applications/kitepdf.desktop"
-install -m 0644 "${REPO_ROOT}/packaging/common/io.github.amanbanik.KitePDF.metainfo.xml" \
-  "${PKG_ROOT}/usr/share/metainfo/io.github.amanbanik.KitePDF.metainfo.xml"
+sed 's/^Icon=kitepdf$/Icon=kitespaces/' \
+  "${REPO_ROOT}/packaging/common/kitepdf.desktop" \
+  > "${PKG_ROOT}/usr/share/applications/kitespaces.desktop"
+chmod 0644 "${PKG_ROOT}/usr/share/applications/kitespaces.desktop"
+sed -e 's|<id>io\.github\.amanbanik\.KitePDF</id>|<id>io.github.amanbanik.KiteSpaces</id>|' \
+    -e 's|<launchable type="desktop-id">kitepdf\.desktop</launchable>|<launchable type="desktop-id">kitespaces.desktop</launchable>|' \
+  "${REPO_ROOT}/packaging/common/io.github.amanbanik.KitePDF.metainfo.xml" \
+  > "${PKG_ROOT}/usr/share/metainfo/io.github.amanbanik.KiteSpaces.metainfo.xml"
+chmod 0644 "${PKG_ROOT}/usr/share/metainfo/io.github.amanbanik.KiteSpaces.metainfo.xml"
 
 install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-64.png" \
-  "${PKG_ROOT}/usr/share/icons/hicolor/64x64/apps/kitepdf.png"
+  "${PKG_ROOT}/usr/share/icons/hicolor/64x64/apps/kitespaces.png"
 install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-256.png" \
-  "${PKG_ROOT}/usr/share/icons/hicolor/256x256/apps/kitepdf.png"
+  "${PKG_ROOT}/usr/share/icons/hicolor/256x256/apps/kitespaces.png"
 install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-512.png" \
-  "${PKG_ROOT}/usr/share/icons/hicolor/512x512/apps/kitepdf.png"
+  "${PKG_ROOT}/usr/share/icons/hicolor/512x512/apps/kitespaces.png"
 
 INSTALLED_SIZE_KB="$(du -sk "${PKG_ROOT}/usr" | awk '{print $1}')"
 
 cat > "${PKG_ROOT}/DEBIAN/control" <<EOF
-Package: kitepdf
+Package: kitespaces
 Version: ${VERSION}
 Section: editors
 Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE_KB}
-Maintainer: Aman Banik <aman@kitepdf.local>
+Replaces: kitepdf
+Conflicts: kitepdf
+Maintainer: Aman Banik <aman@kitespaces.local>
 Homepage: https://github.com/AmanBanik/KiteSpaces
 Depends: libc6, libfontconfig1, libxkbcommon0, libwayland-client0 | libx11-6
 Description: Lightweight iGPU-first PDF reader, Sketch-Vector studio & Snappy ML viewer

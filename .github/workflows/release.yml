@@ -55,21 +55,23 @@ jobs:
 
       - name: Verify extracted .deb runtime bundle
         run: |
-          rm -rf /tmp/kitepdf-deb-verify
-          dpkg-deb -x target/dist/kitepdf_${{ steps.meta.outputs.version }}_amd64.deb /tmp/kitepdf-deb-verify
-          test -f /tmp/kitepdf-deb-verify/usr/lib/kitepdf/libpdfium.so
-          test -f /tmp/kitepdf-deb-verify/usr/lib/kitepdf/libonnxruntime.so
-          test -f /tmp/kitepdf-deb-verify/usr/share/kitepdf/assets/models/en_PP-OCRv4_rec_infer.onnx
-          test -f /tmp/kitepdf-deb-verify/usr/share/kitepdf/assets/models/ppocr_en_dict.txt
-          /tmp/kitepdf-deb-verify/usr/bin/kitespaces --headless-check
+          rm -rf /tmp/kitespaces-deb-verify
+          dpkg-deb -x target/dist/kitespaces_${{ steps.meta.outputs.version }}_amd64.deb /tmp/kitespaces-deb-verify
+          test -f /tmp/kitespaces-deb-verify/usr/lib/kitepdf/libpdfium.so
+          test -f /tmp/kitespaces-deb-verify/usr/lib/kitepdf/libonnxruntime.so
+          test -f /tmp/kitespaces-deb-verify/usr/share/kitepdf/assets/models/en_PP-OCRv4_rec_infer.onnx
+          test -f /tmp/kitespaces-deb-verify/usr/share/kitepdf/assets/models/ppocr_en_dict.txt
+          test -f /tmp/kitespaces-deb-verify/usr/share/applications/kitespaces.desktop
+          test -f /tmp/kitespaces-deb-verify/usr/share/icons/hicolor/256x256/apps/kitespaces.png
+          /tmp/kitespaces-deb-verify/usr/bin/kitespaces --headless-check
 
       - name: Upload Linux installer artifacts
         uses: actions/upload-artifact@v4
         with:
           name: kitespaces-linux-amd64
           path: |
-            target/dist/kitepdf_*.deb
-            target/dist/kitepdf_*.deb.sha256
+            target/dist/kitespaces_*.deb
+            target/dist/kitespaces_*.deb.sha256
             target/dist/KiteSpaces-*.AppImage
             target/dist/KiteSpaces-*.AppImage.sha256
 
