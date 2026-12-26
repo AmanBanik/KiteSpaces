@@ -96,6 +96,7 @@ Conflicts: kitepdf
 Maintainer: Aman Banik <aman@kitespaces.local>
 Homepage: https://github.com/AmanBanik/KiteSpaces
 Depends: libc6 (>= 2.35), libfontconfig1, libxkbcommon0, libwayland-client0 | libx11-6
+Recommends: xdg-desktop-portal, zenity
 Description: Lightweight iGPU-first PDF reader, Sketch-Vector studio & Snappy ML viewer
  KiteSpaces renders PDFs inside a bounded 512x512 sliding-window tile pool pinned
  to LowPower integrated GPUs, pairs stylus-first Sketch-Vector markups with

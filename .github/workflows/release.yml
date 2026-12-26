@@ -16,6 +16,8 @@ permissions:
 
 jobs:
   package-linux:
+    # TODO (before 2027-03-23): migrate to ubuntu-24.04 + container: ubuntu:22.04
+    # to preserve glibc 2.35 baseline ahead of the ubuntu-22.04 runner sunset.
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
