@@ -135,6 +135,7 @@ pub(crate) fn bridge_text_to_ui(t: &crate::sketch_bridge::UiSketchText) -> UiSke
         font_size: t.font_size_px,
         font_family: SharedString::from(font_family_slint_name(t.font_family)),
         color: rgba8_to_slint_color(t.color),
+        rotation_deg: t.rotation_deg,
     }
 }
 
@@ -250,14 +251,34 @@ pub enum SelectionCursorMode {
     Grab = 4,
     /// Actively rotating with the rotation handle.
     Grabbing = 5,
+    /// Horizontal (left / right) edge resize cursor.
+    EwResize = 6,
+    /// Vertical (top / bottom) edge resize cursor.
+    NsResize = 7,
 }
 
-/// Active interactive transform gesture (corner resize OR top-center rotation).
+/// Identifies one of the four bounding-box edges for single-axis resize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EdgeHandle {
+    /// Top edge.
+    North,
+    /// Bottom edge.
+    South,
+    /// Right edge.
+    East,
+    /// Left edge.
+    West,
+}
+
+/// Active interactive transform gesture (corner/edge resize OR top-center rotation).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum TransformMode {
     /// Dragging a corner resize handle.
     Resize(CornerHandle),
+    /// Dragging an edge resize handle.
+    ResizeEdge(EdgeHandle),
     /// Dragging the top-center rotation handle around `center`.
     Rotate {
         /// Bounding-box center pivot in PDF page points.
@@ -299,13 +320,11 @@ pub struct TransformState {
     pub last_cursor_mode: SelectionCursorMode,
 }
 
-/// Returns `true` if `doc` contains at least one lossless point-based rotatable element
-/// (`Ink` or `Line`) among `ids` so single axis-aligned shapes never show a fake handle.
+/// Returns `true` if `doc` contains at least one selectable rotatable element among `ids`.
+/// All 7 `SketchKind` variants now support lossless native rotation (`rotation_deg` / vertices).
 #[must_use]
 pub fn has_rotatable_element(doc: &SketchDocument, ids: &[ElementId]) -> bool {
-    doc.elements.iter().any(|e| {
-        ids.contains(&e.id) && matches!(e.kind, SketchKind::Ink { .. } | SketchKind::Line { .. })
-    })
+    doc.elements.iter().any(|e| ids.contains(&e.id))
 }
 
 /// Computes the top-center rotation handle position in PDF points.
@@ -348,10 +367,11 @@ fn rotate_pt(pt: Point2D, center: Point2D, cos_a: f32, sin_a: f32) -> Point2D {
 }
 
 /// Rotates `elem` around `center` by `angle_rad`. Point-based `Ink` and `Line` rotate
-/// losslessly; axis-aligned shapes/text in mixed groups orbit their center honestly
-/// without faking unsupported box rotation angles.
+/// vertices directly; all 5 boxed variants orbit their center AND accumulate `rotation_deg`
+/// (with `Callout.tail` rotating in world space).
 pub fn rotate_element_around(elem: &mut SketchElement, center: Point2D, angle_rad: f32) {
     let (sin_a, cos_a) = angle_rad.sin_cos();
+    let delta_deg = angle_rad.to_degrees();
     let orbit_rect = |r: &mut PageRectPt| {
         let rc = Point2D {
             x: f32::midpoint(r.left, r.right),
@@ -375,12 +395,39 @@ pub fn rotate_element_around(elem: &mut SketchElement, center: Point2D, angle_ra
             *start = rotate_pt(*start, center, cos_a, sin_a);
             *end = rotate_pt(*end, center, cos_a, sin_a);
         }
-        SketchKind::Rectangle { bounds, .. }
-        | SketchKind::Ellipse { bounds }
-        | SketchKind::Diamond { bounds }
-        | SketchKind::FreeText { bounds, .. } => orbit_rect(bounds),
-        SketchKind::Callout { bounds, tail, .. } => {
+        SketchKind::Rectangle {
+            bounds,
+            rotation_deg,
+            ..
+        }
+        | SketchKind::Ellipse {
+            bounds,
+            rotation_deg,
+            ..
+        }
+        | SketchKind::Diamond {
+            bounds,
+            rotation_deg,
+            ..
+        }
+        | SketchKind::FreeText {
+            bounds,
+            rotation_deg,
+            ..
+        } => {
             orbit_rect(bounds);
+            *rotation_deg =
+                kite_sketch::geometry::normalize_rotation_deg(*rotation_deg + delta_deg);
+        }
+        SketchKind::Callout {
+            bounds,
+            tail,
+            rotation_deg,
+            ..
+        } => {
+            orbit_rect(bounds);
+            *rotation_deg =
+                kite_sketch::geometry::normalize_rotation_deg(*rotation_deg + delta_deg);
             if let Some(t) = tail {
                 *t = rotate_pt(*t, center, cos_a, sin_a);
             }
@@ -402,6 +449,44 @@ pub(crate) fn cancel_active(ctrl: &mut AppController) {
     ctrl.transform.last_cursor_mode = SelectionCursorMode::Default;
 }
 
+fn active_drag_cursor_mode(ctrl: &AppController, active: &ActiveResize) -> SelectionCursorMode {
+    let rot_odd = ctrl
+        .workspace
+        .tab_for_pane(active.pane)
+        .is_some_and(|t| t.rotation_steps_cw % 2 == 1);
+    match active.mode {
+        TransformMode::Resize(CornerHandle::Nw | CornerHandle::Se) => {
+            if rot_odd {
+                SelectionCursorMode::NeSwResize
+            } else {
+                SelectionCursorMode::NwSeResize
+            }
+        }
+        TransformMode::Resize(CornerHandle::Ne | CornerHandle::Sw) => {
+            if rot_odd {
+                SelectionCursorMode::NwSeResize
+            } else {
+                SelectionCursorMode::NeSwResize
+            }
+        }
+        TransformMode::ResizeEdge(EdgeHandle::East | EdgeHandle::West) => {
+            if rot_odd {
+                SelectionCursorMode::NsResize
+            } else {
+                SelectionCursorMode::EwResize
+            }
+        }
+        TransformMode::ResizeEdge(EdgeHandle::North | EdgeHandle::South) => {
+            if rot_odd {
+                SelectionCursorMode::EwResize
+            } else {
+                SelectionCursorMode::NsResize
+            }
+        }
+        TransformMode::Rotate { .. } => SelectionCursorMode::Grabbing,
+    }
+}
+
 /// Resolves the dynamic OS cursor mode for a hovering pointer on `pane`.
 #[must_use]
 pub(crate) fn resolve_hover_cursor_mode(
@@ -411,15 +496,7 @@ pub(crate) fn resolve_hover_cursor_mode(
     y_px: f32,
 ) -> SelectionCursorMode {
     if let Some(active) = &ctrl.transform.active {
-        return match active.mode {
-            TransformMode::Resize(CornerHandle::Nw | CornerHandle::Se) => {
-                SelectionCursorMode::NwSeResize
-            }
-            TransformMode::Resize(CornerHandle::Ne | CornerHandle::Sw) => {
-                SelectionCursorMode::NeSwResize
-            }
-            TransformMode::Rotate { .. } => SelectionCursorMode::Grabbing,
-        };
+        return active_drag_cursor_mode(ctrl, active);
     }
     if !matches!(
         ctrl.stylus.active_tool,
@@ -479,6 +556,15 @@ pub(crate) fn resolve_hover_cursor_mode(
         };
     }
     let pad = HANDLE_PAD_PT;
+    if let Some(edge) = hit_test_edge_handle(bbox, pad, pt, 5.0 / scale) {
+        let axis_swapped = rot % 2 == 1;
+        return match (edge, axis_swapped) {
+            (EdgeHandle::East | EdgeHandle::West, false)
+            | (EdgeHandle::North | EdgeHandle::South, true) => SelectionCursorMode::EwResize,
+            (EdgeHandle::North | EdgeHandle::South, false)
+            | (EdgeHandle::East | EdgeHandle::West, true) => SelectionCursorMode::NsResize,
+        };
+    }
     if pt.x >= bbox.left - pad
         && pt.x <= bbox.right + pad
         && pt.y >= bbox.top - pad
@@ -532,7 +618,10 @@ pub(crate) fn selection_bbox_and_ids(
     pane: PaneId,
     doc: &SketchDocument,
 ) -> Option<(PageIndex, Vec<ElementId>, PageRectPt)> {
-    if ctrl.multi_select.has_selection() && ctrl.multi_select.pane == pane {
+    if ctrl.workspace.split.active_pane == pane
+        && ctrl.multi_select.has_selection()
+        && ctrl.multi_select.pane == pane
+    {
         let pg_idx = ctrl.multi_select.page_index?;
         let bbox = union_selection_bounds(doc, pg_idx, &ctrl.multi_select.ids)?;
         return Some((pg_idx, ctrl.multi_select.ids.clone(), bbox));
@@ -663,12 +752,13 @@ pub fn scale_element_in_bbox(elem: &mut SketchElement, old_bbox: PageRectPt, new
         SketchKind::Rectangle {
             bounds,
             corner_radius_pt,
+            ..
         } => {
             *bounds = map_rect(*bounds);
             *corner_radius_pt = (*corner_radius_pt * sx.min(sy)).clamp(0.0, 48.0);
         }
-        SketchKind::Ellipse { bounds }
-        | SketchKind::Diamond { bounds }
+        SketchKind::Ellipse { bounds, .. }
+        | SketchKind::Diamond { bounds, .. }
         | SketchKind::FreeText { bounds, .. } => {
             *bounds = map_rect(*bounds);
         }
@@ -680,6 +770,101 @@ pub fn scale_element_in_bbox(elem: &mut SketchElement, old_bbox: PageRectPt, new
         }
         _ => {}
     }
+}
+
+/// Returns the edge handle hit by `pt` within `tol_pt`, if any.
+#[must_use]
+pub fn hit_test_edge_handle(
+    bbox: PageRectPt,
+    pad_pt: f32,
+    pt: Point2D,
+    tol_pt: f32,
+) -> Option<EdgeHandle> {
+    let in_x = pt.x >= bbox.left - pad_pt - tol_pt && pt.x <= bbox.right + pad_pt + tol_pt;
+    let in_y = pt.y >= bbox.top - pad_pt - tol_pt && pt.y <= bbox.bottom + pad_pt + tol_pt;
+    if (pt.x - (bbox.left - pad_pt)).abs() <= tol_pt && in_y {
+        return Some(EdgeHandle::West);
+    }
+    if (pt.x - (bbox.right + pad_pt)).abs() <= tol_pt && in_y {
+        return Some(EdgeHandle::East);
+    }
+    if (pt.y - (bbox.top - pad_pt)).abs() <= tol_pt && in_x {
+        return Some(EdgeHandle::North);
+    }
+    if (pt.y - (bbox.bottom + pad_pt)).abs() <= tol_pt && in_x {
+        return Some(EdgeHandle::South);
+    }
+    None
+}
+
+/// Computes the updated unpadded bounding box after dragging an edge handle to `cursor`.
+#[must_use]
+pub fn resize_bbox_for_edge(
+    initial: PageRectPt,
+    edge: EdgeHandle,
+    cursor: Point2D,
+    aspect: AspectLock,
+) -> PageRectPt {
+    let mut next = initial;
+    match edge {
+        EdgeHandle::West => next.left = cursor.x.min(initial.right - MIN_RESIZE_DIM_PT),
+        EdgeHandle::East => next.right = cursor.x.max(initial.left + MIN_RESIZE_DIM_PT),
+        EdgeHandle::North => next.top = cursor.y.min(initial.bottom - MIN_RESIZE_DIM_PT),
+        EdgeHandle::South => next.bottom = cursor.y.max(initial.top + MIN_RESIZE_DIM_PT),
+    }
+    if aspect == AspectLock::Locked {
+        let init_w = (initial.right - initial.left).max(MIN_RESIZE_DIM_PT);
+        let init_h = (initial.bottom - initial.top).max(MIN_RESIZE_DIM_PT);
+        let cx = f32::midpoint(initial.left, initial.right);
+        let cy = f32::midpoint(initial.top, initial.bottom);
+        let scale = match edge {
+            EdgeHandle::West | EdgeHandle::East => ((next.right - next.left) / init_w).max(0.05),
+            EdgeHandle::North | EdgeHandle::South => ((next.bottom - next.top) / init_h).max(0.05),
+        };
+        let nw = (init_w * scale).max(MIN_RESIZE_DIM_PT);
+        let nh = (init_h * scale).max(MIN_RESIZE_DIM_PT);
+        match edge {
+            EdgeHandle::West => {
+                next.left = next.right - nw;
+                next.top = cy - nh * 0.5;
+                next.bottom = cy + nh * 0.5;
+            }
+            EdgeHandle::East => {
+                next.right = next.left + nw;
+                next.top = cy - nh * 0.5;
+                next.bottom = cy + nh * 0.5;
+            }
+            EdgeHandle::North => {
+                next.top = next.bottom - nh;
+                next.left = cx - nw * 0.5;
+                next.right = cx + nw * 0.5;
+            }
+            EdgeHandle::South => {
+                next.bottom = next.top + nh;
+                next.left = cx - nw * 0.5;
+                next.right = cx + nw * 0.5;
+            }
+        }
+    }
+    next
+}
+
+fn has_rotated_boxed_element(doc: &SketchDocument, ids: &[ElementId]) -> bool {
+    doc.elements.iter().any(|e| {
+        if !ids.contains(&e.id) {
+            return false;
+        }
+        match e.kind {
+            SketchKind::Rectangle { rotation_deg, .. }
+            | SketchKind::Ellipse { rotation_deg, .. }
+            | SketchKind::Diamond { rotation_deg, .. }
+            | SketchKind::Callout { rotation_deg, .. }
+            | SketchKind::FreeText { rotation_deg, .. } => {
+                kite_sketch::geometry::normalize_rotation_deg(rotation_deg).abs() > 1e-3
+            }
+            _ => false,
+        }
+    })
 }
 
 fn resolve_handle_mode(
@@ -705,7 +890,10 @@ fn resolve_handle_mode(
             start_angle_rad: (pt.y - center.y).atan2(pt.x - center.x),
         });
     }
-    hit_test_corner_handle(bbox, HANDLE_PAD_PT, pt, 9.0 / scale).map(TransformMode::Resize)
+    if let Some(corner) = hit_test_corner_handle(bbox, HANDLE_PAD_PT, pt, 9.0 / scale) {
+        return Some(TransformMode::Resize(corner));
+    }
+    hit_test_edge_handle(bbox, HANDLE_PAD_PT, pt, 5.0 / scale).map(TransformMode::ResizeEdge)
 }
 
 /// Handles pointer `Down` / `Up` / `Cancel` for corner resize & top-center rotation handles.
@@ -812,6 +1000,30 @@ pub(crate) fn handle_pointer_event(
     }
 }
 
+fn apply_resize_to_tab(
+    ctrl: &mut AppController,
+    pane: PaneId,
+    tab_id: TabId,
+    ids: &[ElementId],
+    snapshot: &SketchDocument,
+    init_bbox: PageRectPt,
+    new_bbox: PageRectPt,
+) {
+    if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
+        if tab.tab_id == tab_id {
+            for id in ids {
+                if let (Some(orig), Some(dst)) = (
+                    snapshot.elements.iter().find(|e| e.id == *id),
+                    tab.annotations.elements.iter_mut().find(|e| e.id == *id),
+                ) {
+                    *dst = orig.clone();
+                    scale_element_in_bbox(dst, init_bbox, new_bbox);
+                }
+            }
+        }
+    }
+}
+
 /// Forwards a pressed pointer-move event into an active resize drag, if any.
 pub(crate) fn handle_move_if_active(
     ctrl: &mut AppController,
@@ -856,22 +1068,21 @@ pub(crate) fn handle_move_if_active(
     } else {
         AngleSnap::Free
     };
+    let aspect = if has_rotated_boxed_element(&snapshot, &ids) {
+        // Uniform scaling commutes with rotation so rotated boxed elements never skew or flip.
+        AspectLock::Locked
+    } else {
+        AspectLock::Free
+    };
     let moved_now = match mode {
         TransformMode::Resize(handle) => {
-            let new_bbox = resize_bbox_for_drag(init_bbox, handle, cursor_pt, AspectLock::Free);
-            if let Some(tab) = ctrl.workspace.tab_for_pane_mut(pane) {
-                if tab.tab_id == tab_id {
-                    for id in &ids {
-                        if let (Some(orig), Some(dst)) = (
-                            snapshot.elements.iter().find(|e| e.id == *id),
-                            tab.annotations.elements.iter_mut().find(|e| e.id == *id),
-                        ) {
-                            *dst = orig.clone();
-                            scale_element_in_bbox(dst, init_bbox, new_bbox);
-                        }
-                    }
-                }
-            }
+            let new_bbox = resize_bbox_for_drag(init_bbox, handle, cursor_pt, aspect);
+            apply_resize_to_tab(ctrl, pane, tab_id, &ids, &snapshot, init_bbox, new_bbox);
+            new_bbox != init_bbox
+        }
+        TransformMode::ResizeEdge(edge) => {
+            let new_bbox = resize_bbox_for_edge(init_bbox, edge, cursor_pt, aspect);
+            apply_resize_to_tab(ctrl, pane, tab_id, &ids, &snapshot, init_bbox, new_bbox);
             new_bbox != init_bbox
         }
         TransformMode::Rotate {
@@ -1083,6 +1294,7 @@ mod tests {
                 text: "α".to_owned(),
                 font: SketchFontFamily::Roboto,
                 font_size_pt: 20.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         };
@@ -1142,12 +1354,151 @@ mod tests {
                 height_px: 24.0,
                 font_size_px: 14.0,
                 opacity: 1.0,
+                rotation_deg: 0.0,
                 font_family: font,
                 color: Rgba8::new(17, 24, 39, 255),
             };
             let ui = bridge_text_to_ui(&src);
             assert_eq!(ui.font_family.as_str(), expected);
         }
+    }
+
+    #[test]
+    fn rotate_boxed_variants_and_mixed_group_update_rotation_deg_and_undo() {
+        let mut doc = SketchDocument::new();
+        let rect_bounds = PageRectPt {
+            left: 100.0,
+            top: 100.0,
+            right: 200.0,
+            bottom: 140.0,
+        };
+        let ft_bounds = PageRectPt {
+            left: 100.0,
+            top: 160.0,
+            right: 220.0,
+            bottom: 190.0,
+        };
+        let callout_bounds = PageRectPt {
+            left: 100.0,
+            top: 210.0,
+            right: 200.0,
+            bottom: 250.0,
+        };
+        doc.add_element(SketchElement {
+            id: 1,
+            page_index: 0,
+            seed: 1,
+            kind: SketchKind::Rectangle {
+                bounds: rect_bounds,
+                corner_radius_pt: 2.0,
+                rotation_deg: 0.0,
+            },
+            style: SketchStyle::default(),
+        });
+        doc.add_element(SketchElement {
+            id: 2,
+            page_index: 0,
+            seed: 2,
+            kind: SketchKind::FreeText {
+                bounds: ft_bounds,
+                text: "Note".to_owned(),
+                font: SketchFontFamily::Roboto,
+                font_size_pt: 14.0,
+                rotation_deg: 0.0,
+            },
+            style: SketchStyle::default(),
+        });
+        doc.add_element(SketchElement {
+            id: 3,
+            page_index: 0,
+            seed: 3,
+            kind: SketchKind::Callout {
+                bounds: callout_bounds,
+                tail: Some(Point2D { x: 240.0, y: 270.0 }),
+                text: "Tip".to_owned(),
+                font: SketchFontFamily::HandLettered,
+                font_size_pt: 12.0,
+                rotation_deg: 0.0,
+            },
+            style: SketchStyle::default(),
+        });
+        assert!(has_rotatable_element(&doc, &[1]));
+        assert!(has_rotatable_element(&doc, &[2]));
+        assert!(has_rotatable_element(&doc, &[3]));
+
+        let snapshot = doc.clone();
+        let mut undo = crate::sketch_bridge::UndoRedoStack::new();
+        let group_center = Point2D { x: 160.0, y: 175.0 };
+        for elem in &mut doc.elements {
+            rotate_element_around(elem, group_center, 30.0_f32.to_radians());
+        }
+        undo.push_snapshot(&snapshot);
+
+        assert!(matches!(
+            doc.elements[0].kind,
+            SketchKind::Rectangle { rotation_deg, .. } if (rotation_deg - 30.0).abs() < 1e-2
+        ));
+        assert!(matches!(
+            doc.elements[1].kind,
+            SketchKind::FreeText { rotation_deg, .. } if (rotation_deg - 30.0).abs() < 1e-2
+        ));
+        assert!(matches!(
+            doc.elements[2].kind,
+            SketchKind::Callout { rotation_deg, .. } if (rotation_deg - 30.0).abs() < 1e-2
+        ));
+        assert!(undo.undo(&mut doc));
+        assert_eq!(doc, snapshot);
+    }
+
+    #[test]
+    fn edge_resize_and_uniform_rotated_rect_resize_stay_exact() {
+        let bbox = PageRectPt {
+            left: 100.0,
+            top: 100.0,
+            right: 200.0,
+            bottom: 140.0,
+        };
+        let east = resize_bbox_for_edge(
+            bbox,
+            EdgeHandle::East,
+            Point2D { x: 250.0, y: 120.0 },
+            AspectLock::Free,
+        );
+        assert!((east.right - 250.0).abs() < 1e-3 && (east.bottom - 140.0).abs() < 1e-3);
+
+        // Rotated 90° rect (local 100x50 -> world AABB 50x100) scaled uniformly stays aligned!
+        let mut rect = SketchElement {
+            id: 9,
+            page_index: 0,
+            seed: 1,
+            kind: SketchKind::Rectangle {
+                bounds: PageRectPt {
+                    left: 0.0,
+                    top: 0.0,
+                    right: 100.0,
+                    bottom: 50.0,
+                },
+                corner_radius_pt: 2.0,
+                rotation_deg: 90.0,
+            },
+            style: SketchStyle::default(),
+        };
+        let old_aabb = element_bbox(&rect).expect("old aabb");
+        let new_aabb = resize_bbox_for_drag(
+            old_aabb,
+            CornerHandle::Se,
+            Point2D {
+                x: old_aabb.left + 100.0,
+                y: old_aabb.top + 100.0,
+            },
+            AspectLock::Locked,
+        );
+        scale_element_in_bbox(&mut rect, old_aabb, new_aabb);
+        let scaled_aabb = element_bbox(&rect).expect("scaled aabb");
+        assert!((scaled_aabb.left - new_aabb.left).abs() < 1e-2);
+        assert!((scaled_aabb.right - new_aabb.right).abs() < 1e-2);
+        assert!((scaled_aabb.top - new_aabb.top).abs() < 1e-2);
+        assert!((scaled_aabb.bottom - new_aabb.bottom).abs() < 1e-2);
     }
 
     #[test]

@@ -225,7 +225,7 @@ impl GhostDwellTracker {
     }
 
     /// Appends a committed ink stroke; resets the cluster if it belongs to a different
-    /// pane/tab/page or sits farther than `1.5x` median stroke height from the current cluster.
+    /// pane/tab/page or sits farther than the active dwell/spatial clustering window.
     pub fn push_stroke(
         &mut self,
         pane: PaneId,
@@ -235,13 +235,56 @@ impl GhostDwellTracker {
         points: Vec<(f32, f32)>,
         bounds: PageRectPt,
     ) {
-        let now = Instant::now();
+        self.push_stroke_at(
+            pane,
+            tab_id,
+            page_index,
+            element_id,
+            points,
+            bounds,
+            SNAPPY_DWELL_MOUSE_MS,
+            Instant::now(),
+        );
+    }
+
+    /// Deterministic clock/dwell variant of [`Self::push_stroke`] used by both live
+    /// adaptive dwell (`SNAPPY_DWELL_MOUSE_MS` / `SNAPPY_DWELL_PEN_MS`) and unit tests.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors stroke payload plus explicit dwell_ms and monotonic clock"
+    )]
+    pub fn push_stroke_at(
+        &mut self,
+        pane: PaneId,
+        tab_id: TabId,
+        page_index: PageIndex,
+        element_id: ElementId,
+        points: Vec<(f32, f32)>,
+        bounds: PageRectPt,
+        dwell_ms: u64,
+        now: Instant,
+    ) {
         let same_target = !self.strokes.is_empty()
             && self.pane == pane
             && self.tab_id == tab_id
             && self.page_index == page_index;
+        let cand_w = (bounds.right - bounds.left).max(1.0);
+        let cand_h = (bounds.bottom - bounds.top).max(1.0);
+        let stacked_flat = same_target
+            && cand_h <= 0.45 * cand_w
+            && self.strokes.iter().all(|s| {
+                let sw = (s.bounds.right - s.bounds.left).max(1.0);
+                let sh = (s.bounds.bottom - s.bounds.top).max(1.0);
+                sh <= 0.45 * sw
+            });
+        let overlaps = same_target && self.overlaps_any_stroke(bounds);
+        let max_gap_ms = if stacked_flat || overlaps {
+            dwell_ms.saturating_add(400)
+        } else {
+            900
+        };
         let temporal_ok = self.strokes.last().is_some_and(|prev| {
-            now.duration_since(prev.committed_at) <= Duration::from_millis(900)
+            now.saturating_duration_since(prev.committed_at) <= Duration::from_millis(max_gap_ms)
         });
 
         if !same_target
@@ -517,6 +560,7 @@ pub fn accept_ghost_suggestion(
             text: chosen.symbol.clone(),
             font: resolved_font,
             font_size_pt,
+            rotation_deg: 0.0,
         },
         style,
     });
@@ -565,6 +609,10 @@ pub struct GhostUiState {
     pub dwell_timer: Option<Timer>,
     /// Freshly committed ink stroke waiting to arm/reset the dwell timer once `ctrl` borrow drops.
     pub pending_commit: Option<(PaneId, SketchElement, u64)>,
+    /// Saved dwell timeout when a mid-stroke `PointerPhase::Down` paused an active countdown.
+    pub paused_dwell_ms: Option<u64>,
+    /// True while a drawing pointer is held down between `Down` and `Up`/`Cancel`.
+    pub stroke_in_flight: bool,
 }
 
 impl std::fmt::Debug for GhostUiState {
@@ -574,6 +622,8 @@ impl std::fmt::Debug for GhostUiState {
             .field("active_visible", &self.active.is_some())
             .field("timer_armed", &self.dwell_timer.is_some())
             .field("pending_commit", &self.pending_commit.is_some())
+            .field("paused_dwell_ms", &self.paused_dwell_ms)
+            .field("stroke_in_flight", &self.stroke_in_flight)
             .finish()
     }
 }
@@ -585,12 +635,30 @@ impl GhostUiState {
         self.dwell.clear();
         self.dwell_timer = None;
         self.pending_commit = None;
+        self.paused_dwell_ms = None;
+        self.stroke_in_flight = false;
     }
 
     /// Fades any visible pill silently when the user resumes drawing without discarding
     /// strokes currently being buffered within the active dwell cluster.
     pub fn dismiss_active_on_draw(&mut self) {
         self.active = None;
+    }
+
+    /// Cancels an active countdown timer while the user is mid-stroke so multi-stroke
+    /// symbols (`≡`, `π`, `Σ`) never fire early as `=` before the final bar is lifted.
+    /// Records `dwell_ms` so cancelled or non-committing clicks re-arm instead of stranding strokes.
+    pub fn pause_dwell_on_draw(&mut self, dwell_ms: u64) {
+        self.active = None;
+        self.stroke_in_flight = true;
+        if self.dwell_timer.take().is_some() && !self.dwell.strokes.is_empty() {
+            self.paused_dwell_ms = Some(dwell_ms);
+        }
+    }
+
+    /// Marks the active pointer stroke finished so `flush_pending_dwell` re-arms any paused countdown.
+    pub fn end_draw_stroke(&mut self) {
+        self.stroke_in_flight = false;
     }
 
     /// Queues a committed ink stroke if live Snappy is enabled; returns immediately
@@ -616,14 +684,70 @@ impl GhostUiState {
 
 /// Flushes any queued committed ink stroke into [`GhostDwellTracker`] and arms/resets
 /// the single-shot adaptive dwell timer (safe to call outside any `RefCell` borrow).
+/// If a prior `PointerPhase::Down` paused a countdown without committing a new stroke
+/// (e.g., palm-rejection cancel or tap outside page bounds), re-arms cleanly instead of stranding.
 pub(crate) fn flush_pending_dwell(
     ctrl_rc: &Rc<RefCell<AppController>>,
     weak: &slint::Weak<MainWindow>,
 ) {
-    let pending = ctrl_rc.borrow_mut().ghost.pending_commit.take();
+    let (pending, paused) = {
+        let mut ctrl = ctrl_rc.borrow_mut();
+        let pending = ctrl.ghost.pending_commit.take();
+        let paused = if pending.is_some() {
+            ctrl.ghost.paused_dwell_ms = None;
+            ctrl.ghost.stroke_in_flight = false;
+            None
+        } else if !ctrl.ghost.stroke_in_flight {
+            ctrl.ghost.paused_dwell_ms.take()
+        } else {
+            None
+        };
+        (pending, paused)
+    };
     if let Some((pane, element, dwell_ms)) = pending {
         handle_committed_ink_dwell(ctrl_rc, weak, pane, &element, dwell_ms);
+    } else if let Some(dwell_ms) = paused {
+        let has_strokes = {
+            let ctrl = ctrl_rc.borrow();
+            ctrl.workspace.auto_beautify_writing && !ctrl.ghost.dwell.strokes.is_empty()
+        };
+        if has_strokes {
+            arm_dwell_timer(ctrl_rc, weak, dwell_ms);
+        }
     }
+}
+
+fn arm_dwell_timer(
+    ctrl_rc: &Rc<RefCell<AppController>>,
+    weak: &slint::Weak<MainWindow>,
+    dwell_ms: u64,
+) {
+    let timer = Timer::default();
+    let ctrl_cb = Rc::clone(ctrl_rc);
+    let weak_cb = weak.clone();
+    timer.start(
+        TimerMode::SingleShot,
+        Duration::from_millis(dwell_ms),
+        move || {
+            let suggestion = {
+                let mut ctrl = ctrl_cb.borrow_mut();
+                ctrl.ghost.dwell_timer = None;
+                if ctrl.workspace.auto_beautify_writing {
+                    ctrl.ghost.dwell.evaluate_if_ready()
+                } else {
+                    ctrl.ghost.clear();
+                    None
+                }
+            };
+            if let Some(s) = suggestion {
+                ctrl_cb.borrow_mut().ghost.active = Some(s);
+            }
+            if let Some(win) = weak_cb.upgrade() {
+                sync_ghost_to_window(&ctrl_cb.borrow(), &win);
+            }
+        },
+    );
+    ctrl_rc.borrow_mut().ghost.dwell_timer = Some(timer);
 }
 
 /// Handles a newly committed ink stroke on pen-up.
@@ -656,41 +780,23 @@ pub(crate) fn handle_committed_ink_dwell(
         };
         warm_snappy_2d_async();
         ctrl.ghost.active = None;
-        ctrl.ghost
-            .dwell
-            .push_stroke(pane, tab_id, element.page_index, element.id, pts, bounds);
+        ctrl.ghost.dwell.push_stroke_at(
+            pane,
+            tab_id,
+            element.page_index,
+            element.id,
+            pts,
+            bounds,
+            dwell_ms,
+            Instant::now(),
+        );
         true
     };
     if !should_arm {
         return;
     }
 
-    let timer = Timer::default();
-    let ctrl_cb = Rc::clone(ctrl_rc);
-    let weak_cb = weak.clone();
-    timer.start(
-        TimerMode::SingleShot,
-        Duration::from_millis(dwell_ms),
-        move || {
-            let suggestion = {
-                let mut ctrl = ctrl_cb.borrow_mut();
-                ctrl.ghost.dwell_timer = None;
-                if ctrl.workspace.auto_beautify_writing {
-                    ctrl.ghost.dwell.evaluate_if_ready()
-                } else {
-                    ctrl.ghost.clear();
-                    None
-                }
-            };
-            if let Some(s) = suggestion {
-                ctrl_cb.borrow_mut().ghost.active = Some(s);
-            }
-            if let Some(win) = weak_cb.upgrade() {
-                sync_ghost_to_window(&ctrl_cb.borrow(), &win);
-            }
-        },
-    );
-    ctrl_rc.borrow_mut().ghost.dwell_timer = Some(timer);
+    arm_dwell_timer(ctrl_rc, weak, dwell_ms);
 }
 
 /// Translates pane-local `(x_px, y_px)` into `canvas-area` coordinates accounting for
@@ -1173,5 +1279,76 @@ mod tests {
             kite_sketch::select_stem_font_family(SketchFontFamily::HandLettered, "≡"),
             SketchFontFamily::FiraCode
         );
+    }
+
+    #[test]
+    fn equiv_three_bars_with_1050ms_mouse_pause_stay_clustered_and_predict_equiv() {
+        let mut tracker = GhostDwellTracker::default();
+        let t0 = Instant::now();
+        // Realistic mouse-drawn 3-bar ≡ with 1050 ms pause between bars (> 900 ms legacy cutoff, < 1250 ms mouse dwell).
+        for (i, (y, dt_ms)) in [
+            (100.0_f32, 0_u64),
+            (116.0_f32, 1_050_u64),
+            (132.0_f32, 2_100_u64),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let pts: Vec<(f32, f32)> = (0_u16..=10)
+                .map(|k| (50.0 + f32::from(k) * 5.0, y + f32::from(k % 2) * 0.6))
+                .collect();
+            let bounds = stroke_bounds(&pts).expect("bar bounds");
+            tracker.push_stroke_at(
+                PaneId::Primary,
+                1,
+                0,
+                i as u64 + 1,
+                pts,
+                bounds,
+                SNAPPY_DWELL_MOUSE_MS,
+                t0 + Duration::from_millis(dt_ms),
+            );
+        }
+        assert_eq!(
+            tracker.strokes.len(),
+            3,
+            "3-bar ≡ with 1050 ms mouse pauses must stay clustered together"
+        );
+        let polylines: Vec<Vec<(f32, f32)>> =
+            tracker.strokes.iter().map(|s| s.points.clone()).collect();
+        assert!(!should_suppress_live_cluster(&polylines));
+        let pred = with_snappy_2d_blocking(|engine| engine.predict(&polylines))
+            .expect("embedded snappy init")
+            .expect("predict ok");
+        assert!(pred.accepted, "expected ≡ accepted, got {pred:?}");
+        assert_eq!(pred.top_k[0].symbol, "≡", "got {:?}", pred.top_k);
+        assert_eq!(
+            kite_sketch::select_stem_font_family(SketchFontFamily::HandLettered, "≡"),
+            SketchFontFamily::FiraCode
+        );
+    }
+
+    #[test]
+    fn pause_dwell_on_draw_cancels_timer_without_dropping_buffered_strokes() {
+        let mut ui = GhostUiState::default();
+        ui.dwell.push_stroke_at(
+            PaneId::Primary,
+            1,
+            0,
+            1,
+            vec![(10.0, 10.0), (50.0, 10.0)],
+            PageRectPt {
+                left: 10.0,
+                top: 10.0,
+                right: 50.0,
+                bottom: 12.0,
+            },
+            SNAPPY_DWELL_MOUSE_MS,
+            Instant::now(),
+        );
+        ui.pause_dwell_on_draw(SNAPPY_DWELL_MOUSE_MS);
+        assert!(ui.active.is_none());
+        assert!(ui.dwell_timer.is_none());
+        assert_eq!(ui.dwell.strokes.len(), 1);
     }
 }

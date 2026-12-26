@@ -1218,6 +1218,7 @@ mod tests {
                     bottom: 90.0,
                 },
                 corner_radius_pt: 2.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 stroke: Rgba8::new(10, 132, 255, 255),
@@ -1299,6 +1300,7 @@ mod tests {
                     bottom: 90.0,
                 },
                 corner_radius_pt: 2.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 stroke: Rgba8::new(10, 132, 255, 255),

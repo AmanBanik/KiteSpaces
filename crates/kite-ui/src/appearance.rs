@@ -391,6 +391,7 @@ mod tests {
                     text: "Hi".to_owned(),
                     font: SketchFontFamily::Roboto,
                     font_size_pt: sz,
+                    rotation_deg: 0.0,
                 },
                 style: kite_sketch::SketchStyle::default(),
             });

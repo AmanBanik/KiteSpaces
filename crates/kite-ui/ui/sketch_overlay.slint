@@ -39,6 +39,7 @@ export component SketchOverlay inherits Rectangle {
         font-family: label.font-family;
         font-size: label.font-size;
         wrap: word-wrap;
+        transform-rotation: label.rotation-deg * 1deg;
     }
 
     // Active pointer/stylus stroke preview (including 1-frame nib prediction)

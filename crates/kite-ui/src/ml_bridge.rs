@@ -418,6 +418,7 @@ pub fn snap_ink_element_in_tab(
             text: snapped.symbol.clone(),
             font,
             font_size_pt,
+            rotation_deg: 0.0,
         },
         style: text_style,
     };
@@ -593,6 +594,7 @@ fn apply_beautified_tokens(
                         text: symbol,
                         font: effective_font,
                         font_size_pt: effective_font_size_pt,
+                        rotation_deg: 0.0,
                     },
                     style: text_style,
                 });

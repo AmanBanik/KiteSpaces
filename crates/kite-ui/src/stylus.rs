@@ -1589,6 +1589,7 @@ mod tests {
                     bottom: 120.0,
                 },
                 corner_radius_pt: 4.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -1686,6 +1687,7 @@ mod tests {
                     right: 60.0,
                     bottom: 60.0,
                 },
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -1720,6 +1722,7 @@ mod tests {
                     right: 60.0,
                     bottom: 60.0,
                 },
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });

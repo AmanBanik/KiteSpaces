@@ -1305,6 +1305,7 @@ fn build_benchmark_sketch_document(page_count: u32) -> SketchDocument {
                     bottom: 210.0,
                 },
                 corner_radius_pt: 8.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 fill: Some(Rgba8::new(59, 130, 246, 80)),
@@ -1329,6 +1330,7 @@ fn build_benchmark_sketch_document(page_count: u32) -> SketchDocument {
                 text: format!("Note {p}: Verify theorem"),
                 font: SketchFontFamily::HandLettered,
                 font_size_pt: 13.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 fill_style: FillStyle::CrossHatch,

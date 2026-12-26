@@ -287,6 +287,7 @@ fn undo_redo_and_portable_iso32000_pdf_save_roundtrip() {
             text: String::from("Key Lemma"),
             font: SketchFontFamily::HandLettered,
             font_size_pt: 14.0,
+            rotation_deg: 0.0,
         },
         style,
     });
@@ -444,6 +445,7 @@ fn text_wrap_parity_matches_layout_plan() {
             text: String::from("Diagramming polish with wrapped text parity"),
             font: SketchFontFamily::HandLettered,
             font_size_pt: 14.0,
+            rotation_deg: 0.0,
         },
         style,
     });
@@ -636,6 +638,7 @@ fn build_encrypted_zero_ghost_doc() -> SketchDocument {
             text: String::from("Encrypted Zero-Ghost /AP Test"),
             font: SketchFontFamily::Roboto,
             font_size_pt: 16.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: Rgba8::new(185, 28, 28, 255),

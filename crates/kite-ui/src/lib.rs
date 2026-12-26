@@ -2668,11 +2668,18 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     appearance::wire_font_shortcut_callback(window, controller, &weak_win);
     {
         let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
-        window.on_pointer_exited(move |_| {
+        window.on_pointer_exited(move |pane_id| {
+            let pane = index_to_pane(pane_id);
             let mut ctrl = ctrl_rc.borrow_mut();
-            point_eraser::clear_cursor_on_exit(&mut ctrl);
+            if ctrl.point_eraser.cursor_pane == pane {
+                point_eraser::clear_cursor_on_exit(&mut ctrl);
+            }
+            if ctrl.transform.active.is_none() && ctrl.workspace.split.active_pane == pane {
+                ctrl.transform.last_cursor_mode = transform::SelectionCursorMode::Default;
+            }
             if let Some(win) = weak.upgrade() {
                 point_eraser::sync_ui_props(&ctrl, &win);
+                transform::sync_cursor_mode(&ctrl, &win);
             }
         });
     }
@@ -4040,7 +4047,7 @@ fn handle_slint_pointer_event(
         PointerEventKind::Down => PointerPhase::Down,
         PointerEventKind::Up => PointerPhase::Up,
         PointerEventKind::Cancel => PointerPhase::Cancel,
-        // `on_pointer_moved` handles continuous motion/hover samples cleanly.
+        // `pointer-event(Move)` routes through `on_pointer_moved` for both hover & drag.
         PointerEventKind::Move | _ => return false,
     };
 
@@ -4095,11 +4102,21 @@ fn handle_slint_pointer_event(
     if matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
         ctrl.pan_drag = None;
         ctrl.browse_click = None;
+        ctrl.ghost.end_draw_stroke();
     }
 
     if phase == PointerPhase::Down {
         ctrl.transform.shift_held = event.modifiers.shift;
-        ctrl.ghost.dismiss_active_on_draw();
+        if kind != PointerKind::PenEraser
+            && kind != PointerKind::PenBarrel
+            && (ctrl.stylus.active_tool == SketchTool::Ink || kind == PointerKind::PenNib)
+        {
+            let ms =
+                snappy_ghost::dwell_ms_for_pointer(kind, snappy_ghost::has_hardware_digitizer());
+            ctrl.ghost.pause_dwell_on_draw(ms);
+        } else {
+            ctrl.ghost.dismiss_active_on_draw();
+        }
         ctrl.last_down_pointer_kind = kind;
     }
     if phase == PointerPhase::Down && kind == PointerKind::PenBarrel {
@@ -4714,6 +4731,7 @@ fn commit_pending_text_styled(
                 text: trimmed.to_owned(),
                 font,
                 font_size_pt,
+                rotation_deg: 0.0,
             },
             style: text_style,
         });
@@ -6017,6 +6035,7 @@ mod tests {
                     bottom: 100.0,
                 },
                 corner_radius_pt: 4.0,
+                rotation_deg: 0.0,
             },
             style: crate::sketch_bridge::compose_sketch_style(0, 1, 2, 1, 0),
         });
@@ -6171,6 +6190,7 @@ mod tests {
                     bottom: 80.0,
                 },
                 corner_radius_pt: 2.0,
+                rotation_deg: 0.0,
             },
             style: crate::sketch_bridge::compose_sketch_style(0, 1, 1, 1, 0),
         });
@@ -6331,6 +6351,7 @@ mod tests {
                     text: String::from("Original"),
                     font: SketchFontFamily::HandLettered,
                     font_size_pt: 14.0,
+                    rotation_deg: 0.0,
                 },
                 style,
             });

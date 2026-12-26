@@ -263,6 +263,7 @@ mod tests {
                 text: "α".to_owned(),
                 font: SketchFontFamily::Roboto,
                 font_size_pt: 16.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });

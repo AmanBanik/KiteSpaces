@@ -161,6 +161,7 @@ pub(crate) fn apply_inline_text_edit(
                 text,
                 font: ef,
                 font_size_pt: es,
+                ..
             } => {
                 let fit = compute_wrapped_text_bounds(
                     Point2D {
@@ -244,6 +245,8 @@ pub struct UiSketchText {
     pub color: Rgba8,
     /// Original element opacity multiplier in `0.0..=1.0`.
     pub opacity: f32,
+    /// Clockwise rotation angle in degrees around the box center.
+    pub rotation_deg: f32,
 }
 
 /// Complete vector and text overlay payload for one reading pane.
@@ -701,9 +704,19 @@ pub fn hit_test_editable_text(
         if element.page_index != page_index {
             continue;
         }
-        let (bounds, text) = match &element.kind {
-            SketchKind::FreeText { bounds, text, .. }
-            | SketchKind::Callout { bounds, text, .. } => (*bounds, text),
+        let (bounds, text, rotation_deg) = match &element.kind {
+            SketchKind::FreeText {
+                bounds,
+                text,
+                rotation_deg,
+                ..
+            }
+            | SketchKind::Callout {
+                bounds,
+                text,
+                rotation_deg,
+                ..
+            } => (*bounds, text, *rotation_deg),
             _ => continue,
         };
         if !bounds.left.is_finite()
@@ -714,10 +727,15 @@ pub fn hit_test_editable_text(
             continue;
         }
         let norm = normalize_page_rect(bounds);
-        if pt.x >= norm.left - tol
-            && pt.x <= norm.right + tol
-            && pt.y >= norm.top - tol
-            && pt.y <= norm.bottom + tol
+        let center = Point2D {
+            x: f32::midpoint(norm.left, norm.right),
+            y: f32::midpoint(norm.top, norm.bottom),
+        };
+        let local_pt = kite_sketch::geometry::rotate_point_deg(pt, center, -rotation_deg);
+        if local_pt.x >= norm.left - tol
+            && local_pt.x <= norm.right + tol
+            && local_pt.y >= norm.top - tol
+            && local_pt.y <= norm.bottom + tol
         {
             return Some((element.id, norm, text.clone()));
         }
@@ -934,9 +952,16 @@ pub fn build_shape_element(
         SketchTool::Box => SketchKind::Rectangle {
             bounds,
             corner_radius_pt: 4.0,
+            rotation_deg: 0.0,
         },
-        SketchTool::Diamond => SketchKind::Diamond { bounds },
-        SketchTool::Ellipse => SketchKind::Ellipse { bounds },
+        SketchTool::Diamond => SketchKind::Diamond {
+            bounds,
+            rotation_deg: 0.0,
+        },
+        SketchTool::Ellipse => SketchKind::Ellipse {
+            bounds,
+            rotation_deg: 0.0,
+        },
         SketchTool::Callout => SketchKind::Callout {
             bounds,
             tail: Some(Point2D {
@@ -946,6 +971,7 @@ pub fn build_shape_element(
             text: String::from("Callout"),
             font: SketchFontFamily::HandLettered,
             font_size_pt: 14.0,
+            rotation_deg: 0.0,
         },
         _ => return None,
     };
@@ -1037,30 +1063,21 @@ fn append_element_to_overlay(
     }
 
     if let Some(text_plan) = &plan.text {
-        let top_left = page_pt_to_viewport_px_2d(
-            layout,
-            scroll_x,
-            scroll_y,
-            rotation_steps_cw,
-            Point2D {
-                x: text_plan.bounds_pt.left,
-                y: text_plan.bounds_pt.top,
-            },
+        let mid_pt = Point2D {
+            x: f32::midpoint(text_plan.bounds_pt.left, text_plan.bounds_pt.right),
+            y: f32::midpoint(text_plan.bounds_pt.top, text_plan.bounds_pt.bottom),
+        };
+        let center_px =
+            page_pt_to_viewport_px_2d(layout, scroll_x, scroll_y, rotation_steps_cw, mid_pt);
+        let raw_w = (text_plan.bounds_pt.right - text_plan.bounds_pt.left).abs() * scale;
+        let raw_h = (text_plan.bounds_pt.bottom - text_plan.bounds_pt.top).abs() * scale;
+        let width_px = raw_w.max(24.0);
+        let height_px = raw_h.max(16.0);
+        let x_px = center_px.x - width_px * 0.5;
+        let y_px = center_px.y - height_px * 0.5;
+        let rotation_deg = kite_sketch::geometry::normalize_rotation_deg(
+            text_plan.rotation_deg + f32::from(rotation_steps_cw % 4) * 90.0,
         );
-        let bottom_right = page_pt_to_viewport_px_2d(
-            layout,
-            scroll_x,
-            scroll_y,
-            rotation_steps_cw,
-            Point2D {
-                x: text_plan.bounds_pt.right,
-                y: text_plan.bounds_pt.bottom,
-            },
-        );
-        let x_px = top_left.x.min(bottom_right.x);
-        let y_px = top_left.y.min(bottom_right.y);
-        let width_px = (bottom_right.x - top_left.x).abs().max(24.0);
-        let height_px = (bottom_right.y - top_left.y).abs().max(16.0);
 
         let fallback_text = match &element.kind {
             SketchKind::FreeText { text, .. } | SketchKind::Callout { text, .. } => text.as_str(),
@@ -1082,6 +1099,7 @@ fn append_element_to_overlay(
                 font_family: text_plan.font,
                 color: text_plan.color,
                 opacity,
+                rotation_deg,
             });
         }
     }
@@ -1575,6 +1593,7 @@ mod tests {
                     bottom: 65.0,
                 },
                 corner_radius_pt: 0.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 stroke: Rgba8::new(10, 132, 255, 255),
@@ -1598,6 +1617,7 @@ mod tests {
                 text: String::from("Theorem 2"),
                 font: SketchFontFamily::HandLettered,
                 font_size_pt: 14.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -1662,6 +1682,7 @@ mod tests {
                     bottom: 90.0,
                 },
                 corner_radius_pt: 0.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         };
@@ -1693,6 +1714,7 @@ mod tests {
                 text: String::from("Distributed Systems Lecture Notes Wrap Parity Check"),
                 font: SketchFontFamily::HandLettered,
                 font_size_pt: 14.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         };
@@ -1849,6 +1871,7 @@ mod tests {
                 text: String::from("2D Pan"),
                 font: SketchFontFamily::Roboto,
                 font_size_pt: 12.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -1909,6 +1932,7 @@ mod tests {
                 text,
                 font,
                 font_size_pt,
+                ..
             } => {
                 assert!((bounds.left - 100.0).abs() < 0.01);
                 assert!((bounds.bottom - 180.0).abs() < 0.01);
@@ -1937,6 +1961,7 @@ mod tests {
                 text: String::from("Lower Note"),
                 font: SketchFontFamily::Roboto,
                 font_size_pt: 12.0,
+                rotation_deg: 0.0,
             },
             style,
         });
@@ -2083,6 +2108,7 @@ mod tests {
                     bottom: 100.0,
                 },
                 corner_radius_pt: 0.0,
+                rotation_deg: 0.0,
             },
             style: compose_sketch_style(0, 0, 0, 1, 0),
             seed: 1,
@@ -2191,6 +2217,7 @@ mod tests {
                 text: "α".to_owned(),
                 font: SketchFontFamily::FiraCode,
                 font_size_pt: 16.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         };

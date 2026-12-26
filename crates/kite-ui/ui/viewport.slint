@@ -426,10 +426,21 @@ export component Viewport inherits Rectangle {
                                 : (root.selection-cursor-mode == 3 ? nesw-resize
                                 : (root.selection-cursor-mode == 4 ? grab
                                 : (root.selection-cursor-mode == 5 ? grabbing
-                                : (root.active-tool == 9 ? pointer : crosshair))))))
+                                : (root.selection-cursor-mode == 6 ? ew-resize
+                                : (root.selection-cursor-mode == 7 ? ns-resize
+                                : (root.active-tool == 9 ? pointer : crosshair))))))))
                             : (root.active-tool != 0 ? crosshair : (self.pressed ? grabbing : text))));
 
                 pointer-event(event) => {
+                    if (event.kind == PointerEventKind.move) {
+                        if (root.lasso-dragging && self.pressed) {
+                            root.lasso-curr-x = clamp(self.mouse-x, 0px, root.width);
+                            root.lasso-curr-y = clamp(self.mouse-y, 0px, root.height);
+                            return;
+                        }
+                        root.pointer-moved(root.pane-id, self.mouse-x, self.mouse-y, self.pressed);
+                        return;
+                    }
                     if (event.kind == PointerEventKind.down) {
                         root.pane-focused(root.pane-id);
                         if (root.effective-lasso && event.button == PointerEventButton.left) {
@@ -459,15 +470,6 @@ export component Viewport inherits Rectangle {
                     if (!self.has-hover) {
                         root.pointer-exited(root.pane-id);
                     }
-                }
-
-                moved => {
-                    if (root.lasso-dragging && self.pressed) {
-                        root.lasso-curr-x = clamp(self.mouse-x, 0px, root.width);
-                        root.lasso-curr-y = clamp(self.mouse-y, 0px, root.height);
-                        return;
-                    }
-                    root.pointer-moved(root.pane-id, self.mouse-x, self.mouse-y, self.pressed);
                 }
 
                 scroll-event(event) => {
@@ -623,112 +625,130 @@ export component Viewport inherits Rectangle {
         }
     }
 
-    // Inline FreeText annotation composer card
+    // Inline FreeText annotation composer card with floating circular × badge
     Rectangle {
         visible: root.has-doc && root.text-editor-open && root.is-active;
-        x: clamp(root.text-editor-x, 12px, max(12px, root.width - self.width - 12px));
-        y: clamp(root.text-editor-y, 12px, max(12px, root.height - self.height - 16px));
-        width: clamp(root.width - 40px, 240px, 340px);
+        x: clamp(root.text-editor-x, 12px, max(12px, root.width - self.width - 14px));
+        y: clamp(root.text-editor-y, 14px, max(14px, root.height - self.height - 16px));
+        width: min(340px, max(160px, root.width - 28px));
         height: clamp(inline-text-input.preferred-height + 24px, 48px, 180px);
-        clip: true;
-        border-radius: KiteTheme.radius-md;
-        background: KiteTheme.glass-bg;
-        backdrop-blur: KiteTheme.glass-blur;
-        border-width: 1px;
-        border-color: KiteTheme.accent-border;
-        drop-shadow-blur: 18px;
-        drop-shadow-color: KiteTheme.paper-shadow;
+        clip: false;
+        background: transparent;
 
-        HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 8px;
-            padding-top: 8px;
-            padding-bottom: 8px;
-            spacing: 8px;
-            alignment: stretch;
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            clip: true;
+            border-radius: KiteTheme.radius-md;
+            background: KiteTheme.glass-bg;
+            backdrop-blur: KiteTheme.glass-blur;
+            border-width: 1px;
+            border-color: KiteTheme.accent-border;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: KiteTheme.paper-shadow;
 
-            Flickable {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                interactive: inline-text-input.preferred-height > self.height;
-                content-height: max(self.height, inline-text-input.preferred-height);
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                alignment: stretch;
 
-                inline-text-input := TextInput {
-                    x: 0px;
-                    y: 0px;
-                    width: parent.width;
-                    height: max(parent.height, self.preferred-height);
-                    text <=> root.text-editor-value;
-                    color: KiteTheme.text-primary;
-                    font-family: KiteTheme.font-sketch;
-                    font-size: 14px;
-                    vertical-alignment: top;
-                    single-line: false;
-                    wrap: word-wrap;
+                Flickable {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    interactive: inline-text-input.preferred-height > self.height;
+                    content-height: max(self.height, inline-text-input.preferred-height);
 
-                    key-pressed(ev) => {
-                        if (ev.text == Key.Escape) {
-                            root.cancel-text-annotation();
-                            return accept;
+                    inline-text-input := TextInput {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: max(parent.height, self.preferred-height);
+                        text <=> root.text-editor-value;
+                        color: KiteTheme.text-primary;
+                        font-family: KiteTheme.font-sketch;
+                        font-size: 14px;
+                        vertical-alignment: top;
+                        single-line: false;
+                        wrap: word-wrap;
+
+                        key-pressed(ev) => {
+                            if (ev.text == Key.Escape) {
+                                root.cancel-text-annotation();
+                                return accept;
+                            }
+                            if (ev.modifiers.control && (ev.text == Key.Return || ev.text == "\n")) {
+                                root.commit-text-annotation(root.pane-id, self.text);
+                                return accept;
+                            }
+                            reject
                         }
-                        if (ev.modifiers.control && (ev.text == Key.Return || ev.text == "\n")) {
-                            root.commit-text-annotation(root.pane-id, self.text);
-                            return accept;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+
+                    Rectangle {
+                        width: 44px;
+                        height: 26px;
+                        border-radius: KiteTheme.radius-sm;
+                        background: commit-txt-touch.has-hover ? KiteTheme.accent-hover : KiteTheme.accent;
+
+                        Text {
+                            text: "Add";
+                            color: KiteTheme.accent-fg;
+                            font-family: KiteTheme.font-sans;
+                            font-size: 11px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
                         }
-                        reject
+
+                        commit-txt-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.commit-text-annotation(root.pane-id, root.text-editor-value);
+                            }
+                        }
                     }
                 }
             }
+        }
 
-            VerticalLayout {
-                alignment: start;
-                spacing: 4px;
-                horizontal-stretch: 0;
+        // Floating circular × cancel badge anchored at top-right outside corner
+        Rectangle {
+            x: parent.width - 10px;
+            y: -10px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: cancel-txt-touch.has-hover ? KiteTheme.danger : KiteTheme.glass-bg;
+            border-width: 1px;
+            border-color: cancel-txt-touch.has-hover ? KiteTheme.danger : KiteTheme.accent-border;
+            drop-shadow-blur: 6px;
+            drop-shadow-color: KiteTheme.paper-shadow;
 
-                Rectangle {
-                    width: 44px;
-                    height: 26px;
-                    border-radius: KiteTheme.radius-sm;
-                    background: commit-txt-touch.has-hover ? KiteTheme.accent-hover : KiteTheme.accent;
+            animate background { duration: 110ms; easing: ease-out; }
+            animate border-color { duration: 110ms; easing: ease-out; }
 
-                    Text {
-                        text: "Add";
-                        color: KiteTheme.accent-fg;
-                        font-family: KiteTheme.font-sans;
-                        font-size: 11px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
+            KiteIcon {
+                x: 5px;
+                y: 5px;
+                commands: KiteIcons.close;
+                icon-size: 10px;
+                stroke-w: 2.0px;
+                icon-color: cancel-txt-touch.has-hover ? #ffffff : KiteTheme.text-secondary;
+            }
 
-                    commit-txt-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.commit-text-annotation(root.pane-id, root.text-editor-value);
-                        }
-                    }
-                }
-
-                Rectangle {
-                    width: 44px;
-                    height: 22px;
-                    border-radius: KiteTheme.radius-sm;
-                    background: cancel-txt-touch.has-hover ? KiteTheme.hover-bg : transparent;
-
-                    KiteIcon {
-                        x: 17px;
-                        y: 6px;
-                        commands: KiteIcons.close;
-                        icon-size: 10px;
-                        stroke-w: 2.0px;
-                        icon-color: cancel-txt-touch.has-hover ? KiteTheme.danger : KiteTheme.text-secondary;
-                    }
-
-                    cancel-txt-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.cancel-text-annotation(); }
-                    }
-                }
+            cancel-txt-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.cancel-text-annotation(); }
             }
         }
     }

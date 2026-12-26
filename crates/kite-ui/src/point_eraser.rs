@@ -372,7 +372,9 @@ pub fn apply_point_erase_sweep(
 /// Syncs `Eraser ▾` mode and the floating rectangular block cursor overlay to Slint.
 pub(crate) fn sync_ui_props(ctrl: &AppController, window: &MainWindow) {
     let mode_idx = i32::from(ctrl.point_eraser.mode == EraserMode::Point);
-    window.set_eraser_mode(mode_idx);
+    if window.get_eraser_mode() != mode_idx {
+        window.set_eraser_mode(mode_idx);
+    }
 
     let show_cursor = ctrl.stylus.active_tool == SketchTool::Eraser
         && ctrl.point_eraser.mode == EraserMode::Point

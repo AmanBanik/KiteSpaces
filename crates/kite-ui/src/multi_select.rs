@@ -160,11 +160,34 @@ pub fn element_bbox(elem: &SketchElement) -> Option<PageRectPt> {
             right: start.x.max(end.x),
             bottom: start.y.max(end.y),
         }),
-        SketchKind::Rectangle { bounds, .. }
-        | SketchKind::Ellipse { bounds }
-        | SketchKind::Diamond { bounds }
-        | SketchKind::Callout { bounds, .. }
-        | SketchKind::FreeText { bounds, .. } => Some(bounds),
+        SketchKind::Rectangle {
+            bounds,
+            rotation_deg,
+            ..
+        }
+        | SketchKind::Ellipse {
+            bounds,
+            rotation_deg,
+            ..
+        }
+        | SketchKind::Diamond {
+            bounds,
+            rotation_deg,
+            ..
+        }
+        | SketchKind::Callout {
+            bounds,
+            rotation_deg,
+            ..
+        }
+        | SketchKind::FreeText {
+            bounds,
+            rotation_deg,
+            ..
+        } => Some(kite_sketch::geometry::rotate_rect_aabb(
+            bounds,
+            rotation_deg,
+        )),
         _ => None,
     }
 }
