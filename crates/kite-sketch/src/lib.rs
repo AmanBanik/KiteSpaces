@@ -15,7 +15,10 @@ use kite_core_types::{PageIndex, PageRectPt, Point2D, Rgba8};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use fonts::{layout_text, subset_font_for_glyphs, SubsetFontOutput};
+pub use fonts::{
+    fit_stem_glyph_box, font_covers_text, glyph_ink_bounds_em, layout_text,
+    select_stem_font_family, subset_font_for_glyphs, GlyphInkBoundsEm, SubsetFontOutput,
+};
 pub use geometry::{
     build_render_plan, predict_next_ink_sample, render_plan_to_svg_path_data, SvgPathLayer,
 };

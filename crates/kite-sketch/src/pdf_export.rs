@@ -2,16 +2,16 @@
 //!
 //! Serializes every [`SketchElement`] as a standard ISO 32000 PDF annotation
 //! dictionary (`/Ink`, `/Line`, `/Square`, `/Circle`, `/Polygon`, `/FreeText`)
-//! accompanied by a complete vector Appearance Stream (`/AP` -> `/N`) generated
-//! from [`build_render_plan`] and subsetted `Type0`/`CIDFontType2` fonts from
-//! [`subset_font_for_glyphs`].
+//! accompanied by a complete pure-vector Appearance Stream (`/AP` -> `/N`) generated
+//! from [`build_render_plan`] and `skrifa::outline::OutlinePen` glyph outlines (zero
+//! embedded `/Font` dictionaries inside `/AP`, eliminating Acrobat extraction errors).
 //!
 //! A compact JSON payload is also stored in the namespaced [`KITE_META_KEY`]
 //! (`/KiteMeta`) entry so reopening the PDF in `KitePDF` restores full editability
 //! without duplicating annotations across repeated saves or disturbing unrelated
 //! third-party annotations.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
@@ -25,7 +25,7 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
-use crate::fonts::{font_bytes, subset_font_for_glyphs, SubsetFontOutput};
+use crate::fonts::font_bytes;
 use crate::geometry::build_render_plan;
 use crate::{
     ArrowHeadStyle, ElementRenderPlan, FillStyle, SketchDocument, SketchElement, SketchError,
@@ -133,28 +133,6 @@ pub fn save_annotations_to_pdf_bytes(
         .save_to(&mut out)
         .map_err(|err| SketchError::PdfSerialize(err.to_string()))?;
     Ok(out)
-}
-
-struct SharedPdfFont {
-    subset: SubsetFontOutput,
-    font_id: ObjectId,
-}
-
-fn family_subset_seed(family: SketchFontFamily) -> u64 {
-    match family {
-        SketchFontFamily::HandLettered => 1,
-        SketchFontFamily::Roboto => 2,
-        SketchFontFamily::Virgil => 3,
-        SketchFontFamily::FiraCode => 4,
-    }
-}
-
-/// Returns `true` when `text_plan` must be rendered as pure PDF vector outlines inside `/AP`
-/// (eliminating Acrobat `Cannot extract the embedded font` errors and missing-glyph `.notdef`
-/// for non-ASCII STEM symbols, `∝`, and `OTTO`/CFF `Virgil-Regular.otf`).
-fn should_emit_vector_text_outlines(text_plan: &TextLayoutPlan) -> bool {
-    text_plan.font == SketchFontFamily::Virgil
-        || text_plan.glyphs.iter().any(|g| !g.unicode.is_ascii())
 }
 
 struct PdfOutlinePen<'a> {
@@ -296,7 +274,13 @@ fn emit_vector_text_outlines(
     let mut total_emitted = 0_usize;
     let mut propto_positions: Vec<(f32, f32)> = Vec::new();
 
+    let first_baseline = text_plan.glyphs.first().map_or(f32::MAX, |g| g.y_pt);
+    let max_baseline_y = text_plan.bounds_pt.bottom + 0.5;
     for glyph in &text_plan.glyphs {
+        // Clip overflow wrapped lines matching Slint's viewport box clipping while preserving line 1.
+        if glyph.y_pt > first_baseline + 1.0 && glyph.y_pt > max_baseline_y {
+            continue;
+        }
         if glyph.unicode == '∝' {
             propto_positions.push((glyph.x_pt, glyph.y_pt));
             continue;
@@ -355,33 +339,6 @@ fn emit_vector_text_outlines(
     Ok(())
 }
 
-fn collect_shared_fonts_for_document(
-    pdf_doc: &mut Document,
-    doc_annotations: &SketchDocument,
-) -> Result<HashMap<SketchFontFamily, SharedPdfFont>, SketchError> {
-    let mut glyphs_by_family: HashMap<SketchFontFamily, Vec<(u16, char)>> = HashMap::new();
-    for element in &doc_annotations.elements {
-        let plan = build_render_plan(element);
-        if let Some(text_plan) = plan.text {
-            if !text_plan.glyphs.is_empty() && !should_emit_vector_text_outlines(&text_plan) {
-                let entry = glyphs_by_family.entry(text_plan.font).or_default();
-                for g in text_plan.glyphs {
-                    entry.push((g.original_gid, g.unicode));
-                }
-            }
-        }
-    }
-
-    let mut shared = HashMap::with_capacity(glyphs_by_family.len());
-    for (family, pairs) in glyphs_by_family {
-        let subset = subset_font_for_glyphs(family, &pairs)?;
-        let font_id =
-            embed_subset_type0_font(pdf_doc, family_subset_seed(family), family, &subset)?;
-        shared.insert(family, SharedPdfFont { subset, font_id });
-    }
-    Ok(shared)
-}
-
 /// Serializes `doc_annotations` in-place into `pdf_doc`, replacing any prior
 /// `/KiteMeta` annotations while preserving unrelated PDF annotations.
 ///
@@ -426,16 +383,14 @@ pub fn save_annotations_to_pdf_document(
     // annotations do not linger and repeated saves never duplicate elements.
     strip_kite_annotations_on_pages(pdf_doc, pages.values().copied());
 
-    // Embed at most one shared Type0/CIDFontType2 subtree per SketchFontFamily across all elements.
-    let shared_fonts = collect_shared_fonts_for_document(pdf_doc, doc_annotations)?;
-
+    // All FreeText and Callout /AP streams emit pure vector outlines via `skrifa`
+    // (zero embedded `/Font` dictionaries inside `/AP`, eliminating Acrobat popups).
     for (page_id, elements) in elements_by_page {
         let page_box = page_boxes.get(&page_id).copied().unwrap_or_default();
 
         let mut new_annot_refs = Vec::with_capacity(elements.len());
         for element in elements {
-            let annot_id =
-                build_and_insert_annotation(pdf_doc, page_id, page_box, element, &shared_fonts)?;
+            let annot_id = build_and_insert_annotation(pdf_doc, page_id, page_box, element)?;
             new_annot_refs.push(Object::Reference(annot_id));
         }
 
@@ -621,13 +576,11 @@ fn build_and_insert_annotation(
     page_id: ObjectId,
     page_box: PdfPageBox,
     element: &SketchElement,
-    shared_fonts: &HashMap<SketchFontFamily, SharedPdfFont>,
 ) -> Result<ObjectId, SketchError> {
     let plan = build_render_plan(element);
     let pdf_bbox = compute_pdf_bbox(&plan, page_box);
 
-    let ap_stream_id =
-        build_appearance_stream(pdf_doc, element, &plan, page_box, pdf_bbox, shared_fonts)?;
+    let ap_stream_id = build_appearance_stream(pdf_doc, &plan, page_box, pdf_bbox)?;
 
     let mut annot = Dictionary::new();
     annot.set("Type", "Annot");
@@ -854,11 +807,9 @@ fn populate_callout_fields(
 
 fn build_appearance_stream(
     pdf_doc: &mut Document,
-    element: &SketchElement,
     plan: &ElementRenderPlan,
     page_box: PdfPageBox,
     pdf_bbox: [f32; 4],
-    shared_fonts: &HashMap<SketchFontFamily, SharedPdfFont>,
 ) -> Result<ObjectId, SketchError> {
     let mut ops = String::with_capacity(plan.paths.len() * 128 + 128);
     let mut gs_registry = ExtGStateRegistry::new();
@@ -867,32 +818,9 @@ fn build_appearance_stream(
         append_vector_path_pdf_ops(&mut ops, path, page_box, &mut gs_registry);
     }
 
-    let mut embedded_font_id: Option<ObjectId> = None;
     if let Some(text_plan) = &plan.text {
         if !text_plan.glyphs.is_empty() {
-            if should_emit_vector_text_outlines(text_plan) {
-                emit_vector_text_outlines(&mut ops, text_plan, page_box, &mut gs_registry)?;
-            } else if let Some(shared) = shared_fonts.get(&text_plan.font) {
-                embedded_font_id = Some(shared.font_id);
-                emit_text_ops(
-                    &mut ops,
-                    text_plan,
-                    &shared.subset,
-                    page_box,
-                    &mut gs_registry,
-                );
-            } else {
-                let glyph_pairs: Vec<(u16, char)> = text_plan
-                    .glyphs
-                    .iter()
-                    .map(|g| (g.original_gid, g.unicode))
-                    .collect();
-                let subset = subset_font_for_glyphs(text_plan.font, &glyph_pairs)?;
-                let font_id =
-                    embed_subset_type0_font(pdf_doc, element.seed, text_plan.font, &subset)?;
-                embedded_font_id = Some(font_id);
-                emit_text_ops(&mut ops, text_plan, &subset, page_box, &mut gs_registry);
-            }
+            emit_vector_text_outlines(&mut ops, text_plan, page_box, &mut gs_registry)?;
         }
     }
 
@@ -900,14 +828,6 @@ fn build_appearance_stream(
     let ext_gstate_dict = gs_registry.into_dictionary();
     if !ext_gstate_dict.is_empty() {
         resources.set("ExtGState", Object::Dictionary(ext_gstate_dict));
-    }
-    if let Some(font_id) = embedded_font_id {
-        resources.set(
-            "Font",
-            dictionary! {
-                "F1" => Object::Reference(font_id),
-            },
-        );
     }
 
     let mut stream_dict = dictionary! {
@@ -1000,250 +920,6 @@ fn append_vector_path_pdf_ops(
         (false, false) => "n",
     };
     let _ = writeln!(ops, "{paint_op}\nQ");
-}
-
-fn emit_text_ops(
-    ops: &mut String,
-    text_plan: &TextLayoutPlan,
-    subset: &SubsetFontOutput,
-    page_box: PdfPageBox,
-    gs_registry: &mut ExtGStateRegistry,
-) {
-    let gs_name = gs_registry.intern(text_plan.color.a, text_plan.color.a);
-    let [r, g, b, _] = text_plan.color.to_f32_array();
-    let font_size = finite_or_zero(text_plan.font_size_pt).max(1.0);
-
-    let _ = writeln!(
-        ops,
-        "q\n/{gs_name} gs\nBT\n/F1 {font_size:.3} Tf\n{r:.4} {g:.4} {b:.4} rg"
-    );
-
-    let first_baseline = text_plan.glyphs.first().map_or(f32::MAX, |g| g.y_pt);
-    let max_baseline_y = text_plan.bounds_pt.bottom + 0.5;
-    for glyph in &text_plan.glyphs {
-        // Clip overflow wrapped lines matching Slint's viewport box clipping while preserving line 1.
-        if glyph.y_pt > first_baseline + 1.0 && glyph.y_pt > max_baseline_y {
-            continue;
-        }
-        let remapped_gid = subset
-            .gid_map
-            .get(&glyph.original_gid)
-            .copied()
-            .unwrap_or(0);
-        let (px, py) = page_box.to_pdf_point(Point2D {
-            x: glyph.x_pt,
-            y: glyph.y_pt,
-        });
-        let tm_rot = match page_box.rotate_deg {
-            90 => "0 1 -1 0",
-            180 => "-1 0 0 -1",
-            270 => "0 -1 1 0",
-            _ => "1 0 0 1",
-        };
-        let _ = writeln!(ops, "{tm_rot} {px:.3} {py:.3} Tm <{remapped_gid:04X}> Tj");
-    }
-
-    ops.push_str("ET\nQ\n");
-}
-
-fn embed_subset_type0_font(
-    pdf_doc: &mut Document,
-    seed: u64,
-    family: SketchFontFamily,
-    subset: &SubsetFontOutput,
-) -> Result<ObjectId, SketchError> {
-    let base_family_name = match family {
-        SketchFontFamily::HandLettered => "PatrickHand-Regular",
-        SketchFontFamily::Roboto => "Roboto-Regular",
-        SketchFontFamily::Virgil => "Virgil-Regular",
-        SketchFontFamily::FiraCode => "FiraCode-Regular",
-    };
-    let tag = subset_tag(seed);
-    let ps_name = format!("{tag}+{base_family_name}");
-
-    let raw_len = i64::try_from(subset.subset_bytes.len()).map_err(|_| {
-        SketchError::FontSubset(String::from("subset font byte length exceeds i64::MAX"))
-    })?;
-    let mut font_stream = Stream::new(
-        dictionary! {
-            "Length1" => Object::Integer(raw_len),
-        },
-        subset.subset_bytes.clone(),
-    );
-    let _ = font_stream.compress();
-    let font_file_id = pdf_doc
-        .try_add_object(Object::Stream(font_stream))
-        .map_err(|err| SketchError::PdfSerialize(err.to_string()))?;
-
-    let bbox = compute_font_bbox_1000(
-        &subset.subset_bytes,
-        subset.ascent_units,
-        subset.descent_units,
-    );
-    let cap_height = i64::from(subset.ascent_units) * 700 / 1000;
-
-    let descriptor = dictionary! {
-        "Type" => "FontDescriptor",
-        "FontName" => Object::Name(ps_name.as_bytes().to_vec()),
-        "Flags" => Object::Integer(32), // Nonsymbolic
-        "FontBBox" => array_of_ints(&bbox),
-        "ItalicAngle" => Object::Integer(0),
-        "Ascent" => Object::Integer(i64::from(subset.ascent_units)),
-        "Descent" => Object::Integer(i64::from(subset.descent_units)),
-        "CapHeight" => Object::Integer(cap_height),
-        "StemV" => Object::Integer(80),
-        "FontFile2" => Object::Reference(font_file_id),
-    };
-    let descriptor_id = pdf_doc
-        .try_add_object(Object::Dictionary(descriptor))
-        .map_err(|err| SketchError::PdfSerialize(err.to_string()))?;
-
-    let widths_array = build_cid_widths_array(&subset.widths_1000);
-    let cid_font = dictionary! {
-        "Type" => "Font",
-        "Subtype" => "CIDFontType2",
-        "BaseFont" => Object::Name(ps_name.as_bytes().to_vec()),
-        "CIDSystemInfo" => dictionary! {
-            "Registry" => Object::string_literal("Adobe"),
-            "Ordering" => Object::string_literal("Identity"),
-            "Supplement" => Object::Integer(0),
-        },
-        "FontDescriptor" => Object::Reference(descriptor_id),
-        "DW" => Object::Integer(1000),
-        "W" => Object::Array(widths_array),
-        "CIDToGIDMap" => "Identity",
-    };
-    let cid_font_id = pdf_doc
-        .try_add_object(Object::Dictionary(cid_font))
-        .map_err(|err| SketchError::PdfSerialize(err.to_string()))?;
-
-    let to_unicode_bytes = build_to_unicode_cmap(&subset.to_unicode_entries);
-    let mut to_unicode_stream = Stream::new(Dictionary::new(), to_unicode_bytes);
-    let _ = to_unicode_stream.compress();
-    let to_unicode_id = pdf_doc
-        .try_add_object(Object::Stream(to_unicode_stream))
-        .map_err(|err| SketchError::PdfSerialize(err.to_string()))?;
-
-    let type0_font = dictionary! {
-        "Type" => "Font",
-        "Subtype" => "Type0",
-        "BaseFont" => Object::Name(ps_name.into_bytes()),
-        "Encoding" => "Identity-H",
-        "DescendantFonts" => Object::Array(vec![Object::Reference(cid_font_id)]),
-        "ToUnicode" => Object::Reference(to_unicode_id),
-    };
-    pdf_doc
-        .try_add_object(Object::Dictionary(type0_font))
-        .map_err(|err| SketchError::PdfSerialize(err.to_string()))
-}
-
-fn subset_tag(seed: u64) -> String {
-    let mut state = seed ^ 0x9E37_79B9_7F4A_7C15;
-    let mut tag = String::with_capacity(6);
-    for _ in 0..6 {
-        state = state.wrapping_mul(0xBF58_476D_1CE4_E5B9).wrapping_add(1);
-        let idx = u8::try_from((state >> 56) % 26).unwrap_or(0);
-        tag.push(char::from(b'A' + idx));
-    }
-    tag
-}
-
-fn build_cid_widths_array(widths_1000: &[(u16, u16)]) -> Vec<Object> {
-    if widths_1000.is_empty() {
-        return Vec::new();
-    }
-
-    let mut sorted = widths_1000.to_vec();
-    sorted.sort_by_key(|&(gid, _)| gid);
-    sorted.dedup_by_key(|entry| entry.0);
-
-    let mut out = Vec::new();
-    let mut idx = 0;
-    while idx < sorted.len() {
-        let start_gid = sorted[idx].0;
-        let mut run = vec![Object::Integer(i64::from(sorted[idx].1))];
-        let mut expected_next = start_gid.saturating_add(1);
-        idx += 1;
-
-        while idx < sorted.len() && sorted[idx].0 == expected_next {
-            run.push(Object::Integer(i64::from(sorted[idx].1)));
-            expected_next = expected_next.saturating_add(1);
-            idx += 1;
-        }
-
-        out.push(Object::Integer(i64::from(start_gid)));
-        out.push(Object::Array(run));
-    }
-    out
-}
-
-fn build_to_unicode_cmap(entries: &[(u16, char)]) -> Vec<u8> {
-    let mut sorted = entries.to_vec();
-    sorted.sort_by_key(|&(gid, _)| gid);
-    sorted.dedup_by_key(|entry| entry.0);
-
-    let mut cmap = String::with_capacity(256 + sorted.len() * 20);
-    cmap.push_str(
-        "/CIDInit /ProcSet findresource begin\n\
-         12 dict begin\n\
-         begincmap\n\
-         /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
-         /CMapName /Adobe-Identity-UCS def\n\
-         /CMapType 2 def\n\
-         1 begincodespacerange\n\
-         <0000> <FFFF>\n\
-         endcodespacerange\n",
-    );
-
-    for chunk in sorted.chunks(100) {
-        let _ = writeln!(cmap, "{} beginbfchar", chunk.len());
-        for &(gid, ch) in chunk {
-            let mut utf16 = [0u16; 2];
-            let units = ch.encode_utf16(&mut utf16);
-            if units.len() == 1 {
-                let _ = writeln!(cmap, "<{gid:04X}> <{:04X}>", units[0]);
-            } else {
-                let _ = writeln!(cmap, "<{gid:04X}> <{:04X}{:04X}>", units[0], units[1]);
-            }
-        }
-        cmap.push_str("endbfchar\n");
-    }
-
-    cmap.push_str(
-        "endcmap\n\
-         CMapName currentdict /CMap defineresource pop\n\
-         end\n\
-         end\n",
-    );
-    cmap.into_bytes()
-}
-
-fn compute_font_bbox_1000(ttf_bytes: &[u8], ascent: i16, descent: i16) -> [i64; 4] {
-    if let Ok(font_ref) = FontRef::new(ttf_bytes) {
-        let metrics = font_ref.metrics(Size::unscaled(), LocationRef::default());
-        let upem = f32::from(metrics.units_per_em.max(1));
-        if let Some(b) = metrics.bounds {
-            let scale = 1000.0 / upem;
-            return [
-                round_f32_to_i64(b.x_min * scale),
-                round_f32_to_i64(b.y_min * scale),
-                round_f32_to_i64(b.x_max * scale),
-                round_f32_to_i64(b.y_max * scale),
-            ];
-        }
-    }
-    [-250, i64::from(descent), 1250, i64::from(ascent)]
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "value is explicitly clamped to i16::MIN..=i16::MAX after rounding"
-)]
-fn round_f32_to_i64(value: f32) -> i64 {
-    let clamped = finite_or_zero(value)
-        .round()
-        .clamp(f32::from(i16::MIN), f32::from(i16::MAX));
-    i64::from(clamped as i16)
 }
 
 #[derive(Debug, Default)]
@@ -2547,26 +2223,53 @@ mod tests {
     }
 
     #[test]
-    fn shares_single_embedded_font_object_across_multiple_freetext_annotations() {
+    fn all_four_fonts_freetext_and_callout_emit_zero_embedded_font_dicts_in_ap() {
         let pdf_bytes = create_blank_pdf_bytes(&[[0.0, 0.0, 595.0, 842.0]], None);
         let mut doc = SketchDocument::new();
-        for i in 0_u16..8 {
-            let fi = f32::from(i);
-            let id = u64::from(i) + 1;
+        for (i, family) in [
+            SketchFontFamily::HandLettered,
+            SketchFontFamily::Roboto,
+            SketchFontFamily::Virgil,
+            SketchFontFamily::FiraCode,
+        ]
+        .iter()
+        .copied()
+        .enumerate()
+        {
+            let fi = f32::from(u8::try_from(i).unwrap_or(0));
+            let id = u64::try_from(i + 1).unwrap_or(1);
             doc.add_element(SketchElement {
                 id,
                 page_index: 0,
                 seed: id + 10,
                 kind: SketchKind::FreeText {
                     bounds: PageRectPt {
-                        left: 40.0 + fi * 35.0,
+                        left: 40.0 + fi * 90.0,
                         top: 80.0,
-                        right: 72.0 + fi * 35.0,
-                        bottom: 110.0,
+                        right: 120.0 + fi * 90.0,
+                        bottom: 112.0,
                     },
-                    text: format!("T{i}"),
-                    font: SketchFontFamily::Roboto,
+                    text: format!("Hello {i}"),
+                    font: family,
                     font_size_pt: 14.0,
+                },
+                style: SketchStyle::default(),
+            });
+            doc.add_element(SketchElement {
+                id: id + 100,
+                page_index: 0,
+                seed: id + 20,
+                kind: SketchKind::Callout {
+                    bounds: PageRectPt {
+                        left: 40.0 + fi * 90.0,
+                        top: 160.0,
+                        right: 120.0 + fi * 90.0,
+                        bottom: 205.0,
+                    },
+                    tail: None,
+                    text: format!("Note {i}"),
+                    font: family,
+                    font_size_pt: 13.0,
                 },
                 style: SketchStyle::default(),
             });
@@ -2585,10 +2288,35 @@ mod tests {
                     == Some(b"Type0")
             })
             .count();
-        assert_eq!(
-            type0_count, 1,
-            "8 FreeText elements in same family must share 1 Type0 font subtree"
-        );
+        assert_eq!(type0_count, 0, "no Type0 fonts may be embedded inside PDF");
+
+        let page_id = pdf_doc.get_pages()[&1];
+        for annot in pdf_doc.get_page_annotations(page_id).unwrap_or_default() {
+            let ap_id = annot
+                .get_deref(b"AP", &pdf_doc)
+                .and_then(Object::as_dict)
+                .and_then(|ap| ap.get(b"N"))
+                .and_then(Object::as_reference)
+                .expect("AP/N ref");
+            let stream = pdf_doc
+                .get_object(ap_id)
+                .and_then(Object::as_stream)
+                .expect("AP stream");
+            if let Ok(res) = stream
+                .dict
+                .get_deref(b"Resources", &pdf_doc)
+                .and_then(Object::as_dict)
+            {
+                assert!(!res.has(b"Font"), "/AP stream must not contain /Font dict");
+            }
+            let plain = stream.get_plain_content().unwrap_or_default();
+            let ops = String::from_utf8_lossy(&plain);
+            assert!(
+                ops.contains(" m\n") && (ops.contains(" c\n") || ops.contains(" l\n")),
+                "expected pure vector outline ops in /AP: {ops}"
+            );
+            assert!(!ops.contains("BT\n"), "must not emit PDF text operators");
+        }
     }
 
     #[test]
@@ -3125,9 +2853,39 @@ mod tests {
                 let plain = stream.get_plain_content().unwrap_or_default();
                 let ops = String::from_utf8_lossy(&plain);
                 assert!(
-                    ops.contains(expected_tm),
-                    "page {page_idx} FreeText Tm must contain {expected_tm:?}: {ops}"
+                    ops.contains(" m\n") && (ops.contains(" c\n") || ops.contains(" l\n")),
+                    "page {page_idx} FreeText /AP must emit vector outlines: {ops}"
                 );
+                assert!(
+                    !ops.contains("BT\n"),
+                    "page {page_idx} FreeText /AP must not emit embedded font BT ops"
+                );
+                // Verify outline coords land inside the annotation's transformed /Rect.
+                let rect = annots[1]
+                    .get(b"Rect")
+                    .and_then(Object::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|o| o.as_float().ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                assert_eq!(rect.len(), 4);
+                let first_m = ops
+                    .lines()
+                    .find(|l| l.ends_with(" m"))
+                    .expect("outline moveto");
+                let mut parts = first_m.split_whitespace();
+                let mx: f32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(-1.0);
+                let my: f32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(-1.0);
+                assert!(
+                    mx >= rect[0] - 2.0
+                        && mx <= rect[2] + 2.0
+                        && my >= rect[1] - 2.0
+                        && my <= rect[3] + 2.0,
+                    "page {page_idx} outline ({mx}, {my}) outside /Rect {rect:?}"
+                );
+                let _ = expected_tm;
             }
         }
     }

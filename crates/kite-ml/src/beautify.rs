@@ -169,19 +169,30 @@ fn should_merge_strokes(a: PageRectPt, b: PageRectPt, ref_span: f32) -> bool {
     let gap_x = (a.left.max(b.left) - a.right.min(b.right)).max(0.0);
     let gap_y = (a.top.max(b.top) - a.bottom.min(b.bottom)).max(0.0);
 
-    // 1. Overlapping crossbars/intersecting strokes (+, x, π, τ, θ, φ, ≠, ×)
+    // 1. Overlapping crossbars/intersecting strokes (+, x, π, τ, θ, φ, ≠, ×).
+    //    Ignore tiny corner-grazing bbox overlap between two tall non-crossing strokes
+    //    so tightly written `α` + `m` on a shared baseline stay isolated.
     if overlap_x > 0.0 && overlap_y > 0.0 {
-        return true;
+        let min_h = rect_h(a).min(rect_h(b)).max(1.0);
+        let a_tall = rect_h(a) > rect_w(a) * 0.7;
+        let b_tall = rect_h(b) > rect_w(b) * 0.7;
+        let corner_graze = a_tall
+            && b_tall
+            && (overlap_x <= 0.10 * min_w
+                || (overlap_x <= 0.20 * min_w && overlap_y <= 0.25 * min_h));
+        if !corner_graze {
+            return true;
+        }
     }
 
-    // 2. Stacked bars with shared horizontal footprint (=, ≤, ≥, ≈, ÷, gapped π/τ).
+    // 2. Stacked bars with shared horizontal footprint (=, ≡, ≤, ≥, ≈, ÷, gapped π/τ).
     //    Tall stroke + flat bar requires a tighter vertical gap so fraction numerators
     //    floating above a wide fraction bar stay separate from the bar.
     let x_ratio = overlap_x / min_w;
     let a_flat = rect_h(a) <= 0.45 * rect_w(a);
     let b_flat = rect_h(b) <= 0.45 * rect_w(b);
     let both_flat = a_flat && b_flat;
-    let stacked_limit = if both_flat { 0.55 } else { 0.25 } * ref_span;
+    let stacked_limit = if both_flat { 0.60 } else { 0.25 } * ref_span;
     if x_ratio >= 0.35 && gap_y <= stacked_limit {
         return true;
     }
@@ -1435,5 +1446,48 @@ mod tests {
             "expected \\frac{{}}{{}} grouping, got {:?}",
             outcome.combined_latex
         );
+    }
+
+    #[test]
+    fn corner_grazing_tall_strokes_stay_isolated_and_equiv_three_bars_cluster() {
+        // Two tall non-crossing strokes (e.g. tight α + m) grazing by 1pt corner overlap.
+        let alpha_rect = PageRectPt {
+            left: 100.0,
+            top: 100.0,
+            right: 124.0,
+            bottom: 132.0,
+        };
+        let m_rect = PageRectPt {
+            left: 123.0,
+            top: 102.0,
+            right: 155.0,
+            bottom: 132.0,
+        };
+        assert!(
+            !should_merge_strokes(alpha_rect, m_rect, 32.0),
+            "corner-grazing tall strokes must NOT merge into one cluster"
+        );
+
+        // Three stacked flat horizontal bars forming ≡ with generous spacing (18pt gaps).
+        let bar1 = stroke_line(50.0, 100.0, 90.0, 100.0, 10);
+        let bar2 = stroke_line(50.0, 118.0, 90.0, 118.0, 10);
+        let bar3 = stroke_line(50.0, 136.0, 90.0, 136.0, 10);
+        let clusters = cluster_ink_items(&[
+            RawInkItem {
+                id: 1,
+                points: bar1,
+            },
+            RawInkItem {
+                id: 2,
+                points: bar2,
+            },
+            RawInkItem {
+                id: 3,
+                points: bar3,
+            },
+        ])
+        .expect("cluster equiv bars");
+        assert_eq!(clusters.len(), 1, "3-bar ≡ must merge into 1 cluster");
+        assert!(is_unambiguous_math_op("≡"));
     }
 }

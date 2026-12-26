@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use kite_core_types::{PageRectPt, Rgba8};
 use skrifa::{
     instance::{LocationRef, Size},
+    outline::{DrawSettings, OutlinePen},
     FontRef, GlyphId, MetadataProvider,
 };
 use subsetter::{subset, GlyphRemapper};
@@ -16,6 +17,206 @@ const PATRICK_HAND_TTF: &[u8] = include_bytes!("../../../assets/fonts/PatrickHan
 const ROBOTO_TTF: &[u8] = include_bytes!("../../../assets/fonts/Roboto-Regular.ttf");
 const VIRGIL_OTF: &[u8] = include_bytes!("../../../assets/fonts/Virgil-Regular.otf");
 const FIRACODE_TTF: &[u8] = include_bytes!("../../../assets/fonts/FiraCode-Regular.ttf");
+
+/// Real Y-up glyph ink bounds at `1.0 em` measured via `skrifa` outline contours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlyphInkBoundsEm {
+    /// Left ink edge in em units relative to glyph origin.
+    pub x_min: f32,
+    /// Bottom ink edge in em units (Y-up; negative for descenders).
+    pub y_min: f32,
+    /// Right ink edge in em units.
+    pub x_max: f32,
+    /// Top ink edge in em units (Y-up).
+    pub y_max: f32,
+    /// Font ascender matching [`layout_text`]'s baseline placement (`>= 0.78 em`).
+    pub ascent_em: f32,
+}
+
+#[derive(Default)]
+struct InkBboxPen {
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+    has_pt: bool,
+}
+
+impl InkBboxPen {
+    fn include(&mut self, x: f32, y: f32) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        if self.has_pt {
+            self.min_x = self.min_x.min(x);
+            self.max_x = self.max_x.max(x);
+            self.min_y = self.min_y.min(y);
+            self.max_y = self.max_y.max(y);
+        } else {
+            self.min_x = x;
+            self.max_x = x;
+            self.min_y = y;
+            self.max_y = y;
+            self.has_pt = true;
+        }
+    }
+}
+
+impl OutlinePen for InkBboxPen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.include(x, y);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.include(x, y);
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        self.include(cx0, cy0);
+        self.include(x, y);
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        self.include(cx0, cy0);
+        self.include(cx1, cy1);
+        self.include(x, y);
+    }
+
+    fn close(&mut self) {}
+}
+
+/// Returns `true` when `family`'s embedded cmap contains every non-whitespace char in `text`.
+#[must_use]
+pub fn font_covers_text(family: SketchFontFamily, text: &str) -> bool {
+    let Ok(font_ref) = FontRef::new(font_bytes(family)) else {
+        return false;
+    };
+    let charmap = font_ref.charmap();
+    text.chars()
+        .filter(|c| !c.is_whitespace())
+        .all(|c| charmap.map(c).is_some())
+}
+
+/// Selects `preferred` when it covers all chars in `text`, otherwise falls back to
+/// [`SketchFontFamily::FiraCode`] (43/44 STEM coverage) so live Slint overlays never show tofu.
+#[must_use]
+pub fn select_stem_font_family(preferred: SketchFontFamily, text: &str) -> SketchFontFamily {
+    if font_covers_text(preferred, text) {
+        preferred
+    } else if font_covers_text(SketchFontFamily::FiraCode, text) {
+        SketchFontFamily::FiraCode
+    } else {
+        preferred
+    }
+}
+
+/// Measures the tight Y-up ink bounds of `ch` at `1.0 em` in `family` (with `FiraCode` fallback).
+#[must_use]
+pub fn glyph_ink_bounds_em(family: SketchFontFamily, ch: char) -> Option<GlyphInkBoundsEm> {
+    if ch == '∝' {
+        return Some(GlyphInkBoundsEm {
+            x_min: 0.08,
+            y_min: 0.07,
+            x_max: 0.88,
+            y_max: 0.53,
+            ascent_em: 0.78,
+        });
+    }
+    let primary = FontRef::new(font_bytes(family)).ok()?;
+    let fallback = FontRef::new(font_bytes(SketchFontFamily::FiraCode)).ok()?;
+    let (active_font, gid) = primary
+        .charmap()
+        .map(ch)
+        .filter(|g| primary.outline_glyphs().get(*g).is_some())
+        .map(|g| (&primary, g))
+        .or_else(|| {
+            fallback
+                .charmap()
+                .map(ch)
+                .filter(|g| fallback.outline_glyphs().get(*g).is_some())
+                .map(|g| (&fallback, g))
+        })?;
+
+    let outline = active_font.outline_glyphs().get(gid)?;
+    let mut pen = InkBboxPen::default();
+    let settings = DrawSettings::unhinted(Size::new(1.0), LocationRef::default());
+    let _ = outline.draw(settings, &mut pen);
+    if !pen.has_pt {
+        return None;
+    }
+    let metrics = primary.metrics(Size::new(1.0), LocationRef::default());
+    let ascent_em = metrics.ascent.abs().max(0.78);
+    Some(GlyphInkBoundsEm {
+        x_min: pen.min_x,
+        y_min: pen.min_y,
+        x_max: pen.max_x,
+        y_max: pen.max_y,
+        ascent_em,
+    })
+}
+
+/// Computes `(font_family, font_size_pt, centered_bounds_pt)` for a converted STEM glyph
+/// using real `skrifa` ink bounds so tall glyphs (`∫`) stay inside their replacement box
+/// and x-height/descender glyphs (`γ`, `μ`, `α`) sit dead-center inside `source_rect`.
+#[must_use]
+pub fn fit_stem_glyph_box(
+    preferred_font: SketchFontFamily,
+    symbol: &str,
+    source_rect: PageRectPt,
+    min_pt: f32,
+    max_pt: f32,
+) -> (SketchFontFamily, f32, PageRectPt) {
+    let font = select_stem_font_family(preferred_font, symbol);
+    let raw_w = (source_rect.right - source_rect.left).abs().max(1.0);
+    let raw_h = (source_rect.bottom - source_rect.top).abs().max(1.0);
+    let cx = f32::midpoint(source_rect.left, source_rect.right);
+    let cy = f32::midpoint(source_rect.top, source_rect.bottom);
+
+    let mut chars = symbol.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next()) {
+        if let Some(ink) = glyph_ink_bounds_em(font, ch) {
+            let ink_h = (ink.y_max - ink.y_min).max(0.15);
+            let ink_w = (ink.x_max - ink.x_min).max(0.15);
+            let fit_h = raw_h / ink_h;
+            let fit_w = (raw_w / ink_w) * 1.15;
+            let size_pt = fit_h.min(fit_w).clamp(min_pt, max_pt);
+
+            let ink_cx_pt = f32::midpoint(ink.x_min, ink.x_max) * size_pt;
+            let ink_cy_from_top_pt =
+                (ink.ascent_em - f32::midpoint(ink.y_min, ink.y_max)) * size_pt;
+
+            let left = cx - ink_cx_pt;
+            let top = cy - ink_cy_from_top_pt;
+            let pad = 2.0_f32;
+            let right = left + ink.x_max.max(0.5) * size_pt + pad;
+            let bottom = top + (ink.ascent_em - ink.y_min).max(1.0) * size_pt + pad;
+            return (
+                font,
+                size_pt,
+                PageRectPt {
+                    left,
+                    top,
+                    right: right.max(left + 8.0),
+                    bottom: bottom.max(top + 8.0),
+                },
+            );
+        }
+    }
+
+    let size_pt = (raw_h * 0.85).clamp(min_pt, max_pt);
+    let target_w = raw_w.max(size_pt * 0.85);
+    let target_h = raw_h.max(size_pt * 1.15);
+    (
+        font,
+        size_pt,
+        PageRectPt {
+            left: cx - target_w * 0.5,
+            top: cy - target_h * 0.5,
+            right: cx + target_w * 0.5,
+            bottom: cy + target_h * 0.5,
+        },
+    )
+}
 
 /// Returns the embedded raw OpenType/TrueType bytes for `family`.
 pub fn font_bytes(family: SketchFontFamily) -> &'static [u8] {
@@ -464,6 +665,48 @@ mod tests {
                     "to_unicode_entries missing ({new_gid}, {ch:?})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn skrifa_ink_bounds_center_integral_gamma_mu_and_select_firacode_for_equiv() {
+        assert_eq!(
+            select_stem_font_family(SketchFontFamily::HandLettered, "≡"),
+            SketchFontFamily::FiraCode
+        );
+        assert_eq!(
+            select_stem_font_family(SketchFontFamily::Roboto, "≡"),
+            SketchFontFamily::FiraCode
+        );
+
+        let src = PageRectPt {
+            left: 100.0,
+            top: 200.0,
+            right: 130.0,
+            bottom: 248.0,
+        };
+        let (font_int, size_int, box_int) =
+            fit_stem_glyph_box(SketchFontFamily::FiraCode, "∫", src, 6.0, 256.0);
+        assert_eq!(font_int, SketchFontFamily::FiraCode);
+        let ink_int = glyph_ink_bounds_em(font_int, '∫').expect("integral ink bounds");
+        let rendered_h = (ink_int.y_max - ink_int.y_min) * size_int;
+        assert!(
+            rendered_h <= (src.bottom - src.top) + 0.5,
+            "integral ink height {rendered_h} must fit within source height {}",
+            src.bottom - src.top
+        );
+        let ink_cy = box_int.top
+            + (ink_int.ascent_em - f32::midpoint(ink_int.y_min, ink_int.y_max)) * size_int;
+        assert!((ink_cy - f32::midpoint(src.top, src.bottom)).abs() < 0.5);
+
+        for sym in ["γ", "μ"] {
+            let (fam, sz, b) = fit_stem_glyph_box(SketchFontFamily::FiraCode, sym, src, 6.0, 256.0);
+            let ch = sym.chars().next().expect("single char");
+            let ink = glyph_ink_bounds_em(fam, ch).expect("glyph ink bounds");
+            let cy = b.top + (ink.ascent_em - f32::midpoint(ink.y_min, ink.y_max)) * sz;
+            let cx = b.left + f32::midpoint(ink.x_min, ink.x_max) * sz;
+            assert!((cy - f32::midpoint(src.top, src.bottom)).abs() < 0.5);
+            assert!((cx - f32::midpoint(src.left, src.right)).abs() < 0.5);
         }
     }
 }
