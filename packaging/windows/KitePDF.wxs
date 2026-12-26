@@ -1,4 +1,5 @@
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package
     Name="KiteSpaces"
     Manufacturer="Aman Banik"
@@ -10,9 +11,34 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of KiteSpaces is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <Icon Id="KitePdfAppIcon" SourceFile="$(var.StageDir)\assets\icons\kitespaces.ico" />
-    <Property Id="ARPPRODUCTICON" Value="KitePdfAppIcon" />
+    <Icon Id="KiteSpacesAppIcon" SourceFile="$(var.StageDir)\assets\icons\kitespaces.ico" />
+    <Property Id="ARPPRODUCTICON" Value="KiteSpacesAppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/AmanBanik/KiteSpaces" />
+
+    <!-- Custom branded WiX v5/v4 UI wizard (Welcome, License, Feature/Path Picker, Progress, Launch on Finish) -->
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.BannerBmp)" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.DialogBmp)" />
+
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch KiteSpaces when setup exits" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#KiteSpacesExe]" />
+
+    <CustomAction
+      Id="LaunchApplication"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixShellExec"
+      Impersonate="yes" />
+
+    <UI>
+      <ui:WixUI Id="WixUI_FeatureTree" />
+      <Publish
+        Dialog="ExitDialog"
+        Control="Finish"
+        Event="DoAction"
+        Value="LaunchApplication"
+        Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="KiteSpaces">
@@ -32,7 +58,7 @@
 
     <ComponentGroup Id="AppBinaries" Directory="INSTALLFOLDER">
       <Component Id="MainExecutable" Guid="*">
-        <File Id="KitePdfExe" Source="$(var.StageDir)\kitespaces.exe" KeyPath="yes" />
+        <File Id="KiteSpacesExe" Source="$(var.StageDir)\kitespaces.exe" KeyPath="yes" />
       </Component>
       <Component Id="PdfiumDllComp" Guid="*">
         <File Id="PdfiumDll" Source="$(var.StageDir)\pdfium.dll" KeyPath="yes" />
@@ -51,14 +77,24 @@
       <Component Id="LicenseApacheComp" Guid="*">
         <File Id="LicenseApache" Source="$(var.StageDir)\LICENSE-APACHE" KeyPath="yes" />
       </Component>
+      <Component Id="ThirdPartyNoticesComp" Guid="*">
+        <File Id="ThirdPartyNotices" Source="$(var.StageDir)\THIRD_PARTY_NOTICES.md" KeyPath="yes" />
+      </Component>
       <Component Id="ReadmeMdComp" Guid="*">
         <File Id="ReadmeMd" Source="$(var.StageDir)\README.md" KeyPath="yes" />
       </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="PdfAssociation" Directory="INSTALLFOLDER">
       <Component Id="PdfOpenWithReg" Guid="*">
-        <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF" Value="KiteSpaces Document" Type="string" KeyPath="yes" />
-        <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF\DefaultIcon" Value="[IconsDir]kitespaces.ico,0" Type="string" />
-        <RegistryValue Root="HKLM" Key="Software\Classes\KitePDF.PDF\shell\open\command" Value="&quot;[INSTALLFOLDER]kitespaces.exe&quot; &quot;%1&quot;" Type="string" />
-        <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="KitePDF.PDF" Value="" Type="string" />
+        <!-- Remove legacy KitePDF.PDF HKLM ProgID left by earlier pre-release MSIs -->
+        <RemoveRegistryKey Root="HKLM" Key="Software\Classes\KitePDF.PDF" Action="removeOnInstall" />
+        <RemoveRegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="KitePDF.PDF" />
+        <!-- Register current KiteSpaces.PDF ProgID cleanly for Open With & uninstall -->
+        <RegistryValue Root="HKLM" Key="Software\Classes\KiteSpaces.PDF" Value="KiteSpaces Document" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\KiteSpaces.PDF\DefaultIcon" Value="[IconsDir]kitespaces.ico,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\KiteSpaces.PDF\shell\open\command" Value="&quot;[INSTALLFOLDER]kitespaces.exe&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="KiteSpaces.PDF" Value="" Type="string" />
       </Component>
     </ComponentGroup>
 
@@ -111,7 +147,7 @@
           Name="KiteSpaces"
           Description="KiteSpaces — Lightweight iGPU PDF Reader &amp; Sketch Studio"
           Target="[INSTALLFOLDER]kitespaces.exe"
-          Icon="KitePdfAppIcon"
+          Icon="KiteSpacesAppIcon"
           WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\KiteSpaces" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
@@ -125,19 +161,40 @@
           Name="KiteSpaces"
           Description="Launch KiteSpaces"
           Target="[INSTALLFOLDER]kitespaces.exe"
-          Icon="KitePdfAppIcon"
+          Icon="KiteSpacesAppIcon"
           WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\KiteSpaces" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
-    <Feature Id="MainFeature" Title="KiteSpaces Desktop Suite" Level="1">
+    <Feature
+      Id="MainFeature"
+      Title="KiteSpaces Desktop Suite"
+      Description="Core KiteSpaces PDF reader, Sketch-Vector studio, offline Snappy STEM model, Selection OCR, PDFium, and Start Menu shortcut."
+      Level="1"
+      AllowAbsent="no"
+      ConfigurableDirectory="INSTALLFOLDER">
       <ComponentGroupRef Id="AppBinaries" />
       <ComponentGroupRef Id="ModelAssets" />
       <ComponentGroupRef Id="IconAssets" />
       <ComponentGroupRef Id="BrandingAssets" />
       <ComponentGroupRef Id="AppShortcuts" />
-      <ComponentGroupRef Id="DesktopShortcuts" />
+
+      <Feature
+        Id="DesktopShortcutFeature"
+        Title="Desktop Shortcut"
+        Description="Place a KiteSpaces launch shortcut on your Desktop."
+        Level="1">
+        <ComponentGroupRef Id="DesktopShortcuts" />
+      </Feature>
+
+      <Feature
+        Id="PdfAssociationFeature"
+        Title="Open with KiteSpaces (.pdf)"
+        Description="Register KiteSpaces in the Windows 'Open with' menu for PDF documents."
+        Level="1">
+        <ComponentGroupRef Id="PdfAssociation" />
+      </Feature>
     </Feature>
   </Package>
 </Wix>

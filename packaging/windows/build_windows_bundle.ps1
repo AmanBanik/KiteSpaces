@@ -73,15 +73,26 @@ while ($Parts.Count -lt 4) { $Parts += "0" }
 $MsiVersion = ($Parts[0..3] -join '.')
 
 $HasProvidersShared = if (Test-Path (Join-Path $StageDir "onnxruntime_providers_shared.dll")) { "1" } else { "0" }
+$LicenseRtf = Join-Path $ScriptDir "LICENSE.rtf"
+$BannerBmp = Join-Path $ScriptDir "banner.bmp"
+$DialogBmp = Join-Path $ScriptDir "dialog.bmp"
+foreach ($Asset in @($LicenseRtf, $BannerBmp, $DialogBmp)) {
+    if (-not (Test-Path $Asset)) { throw "Missing WiX branding asset: $Asset" }
+}
 $MsiPath = Join-Path $OutDir "$BundleName.msi"
 if (Test-Path $MsiPath) { Remove-Item -Force $MsiPath }
 
 Write-Host "==> Building Windows MSI installer ($MsiPath, version=$MsiVersion)..."
 & $WixCmd.Source build (Join-Path $ScriptDir "KitePDF.wxs") `
     -arch x64 `
+    -ext WixToolset.UI.wixext `
+    -ext WixToolset.Util.wixext `
     -d "StageDir=$StageDir" `
     -d "MsiVersion=$MsiVersion" `
     -d "HasProvidersShared=$HasProvidersShared" `
+    -d "LicenseRtf=$LicenseRtf" `
+    -d "BannerBmp=$BannerBmp" `
+    -d "DialogBmp=$DialogBmp" `
     -o $MsiPath
 if ($LASTEXITCODE -ne 0) { throw "wix build failed with exit code $LASTEXITCODE" }
 
