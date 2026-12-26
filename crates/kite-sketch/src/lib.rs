@@ -121,18 +121,27 @@ pub enum SketchKind {
         bounds: PageRectPt,
         /// Corner radius in points (`0.0` for sharp corners).
         corner_radius_pt: f32,
+        /// Clockwise rotation around bounding-box center in degrees.
+        #[serde(default)]
+        rotation_deg: f32,
     },
     /// Sketchy ellipse inscribed within `bounds`.
     Ellipse {
         /// Bounding box in top-down page points.
         #[serde(with = "serde_page_rect_pt")]
         bounds: PageRectPt,
+        /// Clockwise rotation around bounding-box center in degrees.
+        #[serde(default)]
+        rotation_deg: f32,
     },
     /// Sketchy four-vertex diamond inscribed within `bounds`.
     Diamond {
         /// Bounding box in top-down page points.
         #[serde(with = "serde_page_rect_pt")]
         bounds: PageRectPt,
+        /// Clockwise rotation around bounding-box center in degrees.
+        #[serde(default)]
+        rotation_deg: f32,
     },
     /// Sketchy callout box with optional pointer tail and embedded text.
     Callout {
@@ -148,6 +157,9 @@ pub enum SketchKind {
         font: SketchFontFamily,
         /// Font size in PostScript points.
         font_size_pt: f32,
+        /// Clockwise rotation around bounding-box center in degrees.
+        #[serde(default)]
+        rotation_deg: f32,
     },
     /// Standalone text annotation laid out inside `bounds`.
     FreeText {
@@ -160,6 +172,9 @@ pub enum SketchKind {
         font: SketchFontFamily,
         /// Font size in PostScript points.
         font_size_pt: f32,
+        /// Clockwise rotation around bounding-box center in degrees.
+        #[serde(default)]
+        rotation_deg: f32,
     },
 }
 
@@ -276,8 +291,8 @@ impl SketchDocument {
                 end.y += dy_pt;
             }
             SketchKind::Rectangle { bounds, .. }
-            | SketchKind::Ellipse { bounds }
-            | SketchKind::Diamond { bounds }
+            | SketchKind::Ellipse { bounds, .. }
+            | SketchKind::Diamond { bounds, .. }
             | SketchKind::FreeText { bounds, .. } => {
                 translate_rect(bounds, dx_pt, dy_pt);
             }
@@ -403,6 +418,8 @@ pub struct TextLayoutPlan {
     pub color: Rgba8,
     /// Text layout bounding rectangle in top-down page points.
     pub bounds_pt: PageRectPt,
+    /// Clockwise rotation around [`Self::bounds_pt`] center in degrees.
+    pub rotation_deg: f32,
 }
 
 /// Complete deterministic render plan for a single [`SketchElement`].
@@ -713,6 +730,7 @@ mod tests {
             kind: SketchKind::Rectangle {
                 bounds: rect,
                 corner_radius_pt: 6.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -720,14 +738,20 @@ mod tests {
             id: 4,
             page_index: 0,
             seed: 4004,
-            kind: SketchKind::Ellipse { bounds: rect },
+            kind: SketchKind::Ellipse {
+                bounds: rect,
+                rotation_deg: 0.0,
+            },
             style: SketchStyle::default(),
         });
         doc.add_element(SketchElement {
             id: 5,
             page_index: 0,
             seed: 5005,
-            kind: SketchKind::Diamond { bounds: rect },
+            kind: SketchKind::Diamond {
+                bounds: rect,
+                rotation_deg: 0.0,
+            },
             style: SketchStyle::default(),
         });
         doc.add_element(SketchElement {
@@ -740,6 +764,7 @@ mod tests {
                 text: String::from("Callout"),
                 font: SketchFontFamily::HandLettered,
                 font_size_pt: 12.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -752,6 +777,7 @@ mod tests {
                 text: String::from("Note"),
                 font: SketchFontFamily::Roboto,
                 font_size_pt: 14.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -807,11 +833,11 @@ mod tests {
                     assert_eq!(elem.seed, 3003, "seed must stay unchanged");
                     assert_eq!(*bounds, expected_rect);
                 }
-                (4, SketchKind::Ellipse { bounds }) => {
+                (4, SketchKind::Ellipse { bounds, .. }) => {
                     assert_eq!(elem.seed, 4004, "seed must stay unchanged");
                     assert_eq!(*bounds, expected_rect);
                 }
-                (5, SketchKind::Diamond { bounds }) => {
+                (5, SketchKind::Diamond { bounds, .. }) => {
                     assert_eq!(elem.seed, 5005, "seed must stay unchanged");
                     assert_eq!(*bounds, expected_rect);
                 }
@@ -827,5 +853,30 @@ mod tests {
                 other => panic!("unexpected element state: {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn serde_defaults_missing_rotation_deg_to_zero() {
+        let legacy_rect = r#"{
+            "id": 1, "page_index": 0, "seed": 7,
+            "kind": { "Rectangle": { "bounds": { "left": 10.0, "top": 20.0, "right": 50.0, "bottom": 60.0 }, "corner_radius_pt": 4.0 } },
+            "style": { "stroke": { "r": 17, "g": 24, "b": 39, "a": 255 }, "fill": null, "fill_style": "None", "stroke_pattern": "Solid", "stroke_width_pt": 2.0, "roughness": 1.0, "bowing": 1.0, "opacity": 1.0 }
+        }"#;
+        let parsed: SketchElement = serde_json::from_str(legacy_rect).expect("legacy rect");
+        assert!(matches!(
+            parsed.kind,
+            SketchKind::Rectangle { rotation_deg, .. } if rotation_deg == 0.0
+        ));
+
+        let legacy_ft = r#"{
+            "id": 2, "page_index": 0, "seed": 8,
+            "kind": { "FreeText": { "bounds": { "left": 10.0, "top": 20.0, "right": 90.0, "bottom": 44.0 }, "text": "Hi", "font": "Roboto", "font_size_pt": 14.0 } },
+            "style": { "stroke": { "r": 17, "g": 24, "b": 39, "a": 255 }, "fill": null, "fill_style": "None", "stroke_pattern": "Solid", "stroke_width_pt": 2.0, "roughness": 1.0, "bowing": 1.0, "opacity": 1.0 }
+        }"#;
+        let parsed_ft: SketchElement = serde_json::from_str(legacy_ft).expect("legacy freetext");
+        assert!(matches!(
+            parsed_ft.kind,
+            SketchKind::FreeText { rotation_deg, .. } if rotation_deg == 0.0
+        ));
     }
 }

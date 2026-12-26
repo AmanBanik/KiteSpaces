@@ -136,6 +136,7 @@ fn add_page1_filled_shape_elements(doc: &mut SketchDocument) {
                 bottom: 130.0,
             },
             corner_radius_pt: 0.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: Rgba8::new(30, 41, 59, 255),
@@ -159,6 +160,7 @@ fn add_page1_filled_shape_elements(doc: &mut SketchDocument) {
                 bottom: 140.0,
             },
             corner_radius_pt: 12.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: Rgba8::new(180, 83, 9, 255),
@@ -181,6 +183,7 @@ fn add_page1_filled_shape_elements(doc: &mut SketchDocument) {
                 right: 215.0,
                 bottom: 290.0,
             },
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: Rgba8::new(107, 33, 168, 255),
@@ -203,6 +206,7 @@ fn add_page1_filled_shape_elements(doc: &mut SketchDocument) {
                 right: 410.0,
                 bottom: 320.0,
             },
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: Rgba8::new(15, 118, 110, 255),
@@ -231,6 +235,7 @@ fn add_page2_text_elements(doc: &mut SketchDocument) {
             text: String::from("Hand-lettered Callout: a^2 + b^2 = c^2"),
             font: SketchFontFamily::HandLettered,
             font_size_pt: 15.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: Rgba8::new(30, 58, 138, 255),
@@ -256,6 +261,7 @@ fn add_page2_text_elements(doc: &mut SketchDocument) {
             text: String::from("Roboto FreeText annotation — verify /ToUnicode"),
             font: SketchFontFamily::Roboto,
             font_size_pt: 16.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: Rgba8::new(185, 28, 28, 255),
@@ -486,6 +492,7 @@ fn verify_resave_replaces_without_duplication(previously_saved_bytes: &[u8]) {
                 right: 220.0,
                 bottom: 200.0,
             },
+            rotation_deg: 0.0,
         },
         style: SketchStyle::default(),
     });
@@ -562,6 +569,7 @@ fn pastel_hachure_box(
         kind: SketchKind::Rectangle {
             bounds,
             corner_radius_pt: 8.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke,
@@ -611,6 +619,7 @@ fn build_multi_element_pastel_diagram() -> SketchDocument {
         kind: SketchKind::Rectangle {
             bounds: pt_rect(196.0, 145.0, 330.0, 225.0),
             corner_radius_pt: 4.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: charcoal,
@@ -652,6 +661,7 @@ fn build_multi_element_pastel_diagram() -> SketchDocument {
             text: String::from("Stage 1: Parse\nStage 2: Sketch & Export"),
             font: SketchFontFamily::HandLettered,
             font_size_pt: 15.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: charcoal,
@@ -1034,6 +1044,7 @@ fn build_zero_ghost_test_doc() -> SketchDocument {
         kind: SketchKind::Rectangle {
             bounds: pt_rect(45.0, 120.0, 215.0, 200.0),
             corner_radius_pt: 6.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: Rgba8::new(30, 41, 59, 255),
@@ -1053,6 +1064,7 @@ fn build_zero_ghost_test_doc() -> SketchDocument {
             text: String::from("Zero-Ghost /AP Regression"),
             font: SketchFontFamily::Roboto,
             font_size_pt: 16.0,
+            rotation_deg: 0.0,
         },
         style: SketchStyle {
             stroke: Rgba8::new(185, 28, 28, 255),

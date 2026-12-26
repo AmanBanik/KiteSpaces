@@ -108,13 +108,20 @@ fn arb_sketchy_kind() -> impl Strategy<Value = SketchKind> {
             .prop_map(|(bounds, corner_radius_pt)| SketchKind::Rectangle {
                 bounds,
                 corner_radius_pt,
+                rotation_deg: 0.0,
             })
             .boxed(),
         arb_rect()
-            .prop_map(|bounds| SketchKind::Ellipse { bounds })
+            .prop_map(|bounds| SketchKind::Ellipse {
+                bounds,
+                rotation_deg: 0.0,
+            })
             .boxed(),
         arb_rect()
-            .prop_map(|bounds| SketchKind::Diamond { bounds })
+            .prop_map(|bounds| SketchKind::Diamond {
+                bounds,
+                rotation_deg: 0.0,
+            })
             .boxed(),
         (
             arb_rect(),
@@ -127,6 +134,7 @@ fn arb_sketchy_kind() -> impl Strategy<Value = SketchKind> {
                 text: String::from("Sketch Callout 123"),
                 font,
                 font_size_pt: 13.0,
+                rotation_deg: 0.0,
             })
             .boxed(),
     ])
@@ -144,6 +152,7 @@ fn arb_any_kind() -> impl Strategy<Value = SketchKind> {
                 text: String::from("Note: dx/dt = 1"),
                 font,
                 font_size_pt: 14.0,
+                rotation_deg: 0.0,
             })
             .boxed(),
     ])
@@ -328,9 +337,16 @@ proptest! {
             0 => SketchKind::Rectangle {
                 bounds,
                 corner_radius_pt: 6.0,
+                rotation_deg: 0.0,
             },
-            1 => SketchKind::Ellipse { bounds },
-            _ => SketchKind::Diamond { bounds },
+            1 => SketchKind::Ellipse {
+                bounds,
+                rotation_deg: 0.0,
+            },
+            _ => SketchKind::Diamond {
+                bounds,
+                rotation_deg: 0.0,
+            },
         };
 
         let make_el = |fill_style| SketchElement {
@@ -408,6 +424,7 @@ proptest! {
             kind: SketchKind::Rectangle {
                 bounds: rect,
                 corner_radius_pt: 0.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 fill: Some(Rgba8::new(59, 130, 246, 180)),
@@ -424,6 +441,7 @@ proptest! {
             kind: SketchKind::Rectangle {
                 bounds: rect,
                 corner_radius_pt: 0.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 fill: Some(Rgba8::new(16, 185, 129, 180)),
@@ -435,7 +453,7 @@ proptest! {
             id: 202,
             page_index: target_page,
             seed: 3,
-            kind: SketchKind::Ellipse { bounds: rect },
+            kind: SketchKind::Ellipse { bounds: rect, rotation_deg: 0.0 },
             style: SketchStyle {
                 fill: Some(Rgba8::new(239, 68, 68, 180)),
                 fill_style: FillStyle::Solid,
@@ -458,6 +476,7 @@ proptest! {
                         bottom: offset + 30.0,
                     },
                     corner_radius_pt: 0.0,
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle::default(),
             });
@@ -687,6 +706,10 @@ impl TestRng {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive constructor across all 7 SketchKind variants for Miri smoke coverage"
+)]
 fn build_miri_test_element(step: u64, rng: &mut TestRng) -> SketchElement {
     let fills = [
         FillStyle::None,
@@ -751,9 +774,16 @@ fn build_miri_test_element(step: u64, rng: &mut TestRng) -> SketchElement {
         2 => SketchKind::Rectangle {
             bounds,
             corner_radius_pt: if step.is_multiple_of(2) { 0.0 } else { 8.0 },
+            rotation_deg: 0.0,
         },
-        3 => SketchKind::Ellipse { bounds },
-        4 => SketchKind::Diamond { bounds },
+        3 => SketchKind::Ellipse {
+            bounds,
+            rotation_deg: 0.0,
+        },
+        4 => SketchKind::Diamond {
+            bounds,
+            rotation_deg: 0.0,
+        },
         5 => SketchKind::Callout {
             bounds,
             tail: Some(Point2D {
@@ -763,12 +793,14 @@ fn build_miri_test_element(step: u64, rng: &mut TestRng) -> SketchElement {
             text: String::from("Miri callout"),
             font,
             font_size_pt: 12.0,
+            rotation_deg: 0.0,
         },
         _ => SketchKind::FreeText {
             bounds,
             text: String::from("Miri note"),
             font,
             font_size_pt: 13.0,
+            rotation_deg: 0.0,
         },
     };
 

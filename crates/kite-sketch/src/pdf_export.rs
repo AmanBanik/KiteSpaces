@@ -264,7 +264,7 @@ fn emit_vector_text_outlines(
     let fallback_cmap = fallback_font.charmap();
 
     let gs_name = gs_registry.intern(text_plan.color.a, text_plan.color.a);
-    let (r, g, b) = (
+    let (red, green, blue) = (
         f32::from(text_plan.color.r) / 255.0,
         f32::from(text_plan.color.g) / 255.0,
         f32::from(text_plan.color.b) / 255.0,
@@ -315,10 +315,23 @@ fn emit_vector_text_outlines(
         total_emitted += pen.emitted;
     }
 
+    let rot_deg = crate::geometry::normalize_rotation_deg(text_plan.rotation_deg);
+    let has_rot = rot_deg.abs() > 1e-3;
+    if has_rot {
+        let cx = f32::midpoint(text_plan.bounds_pt.left, text_plan.bounds_pt.right);
+        let cy = f32::midpoint(text_plan.bounds_pt.top, text_plan.bounds_pt.bottom);
+        let (pcx, pcy) = page_box.to_pdf_point(Point2D { x: cx, y: cy });
+        let (sin_a, cos_a) = rot_deg.to_radians().sin_cos();
+        let (ma, mb, mc, md) = (cos_a, -sin_a, sin_a, cos_a);
+        let me = pcx - (ma * pcx + mc * pcy);
+        let mf = pcy - (mb * pcx + md * pcy);
+        let _ = writeln!(ops, "q\n{ma:.6} {mb:.6} {mc:.6} {md:.6} {me:.3} {mf:.3} cm");
+    }
+
     if total_emitted > 0 {
         let _ = writeln!(ops, "q");
         let _ = writeln!(ops, "/{gs_name} gs");
-        let _ = writeln!(ops, "{r:.4} {g:.4} {b:.4} rg");
+        let _ = writeln!(ops, "{red:.4} {green:.4} {blue:.4} rg");
         ops.push_str(&path_buf);
         let _ = writeln!(ops, "f");
         let _ = writeln!(ops, "Q");
@@ -334,6 +347,10 @@ fn emit_vector_text_outlines(
             text_plan.color,
             gs_registry,
         );
+    }
+
+    if has_rot {
+        let _ = writeln!(ops, "Q");
     }
 
     Ok(())
@@ -646,13 +663,21 @@ fn populate_subtype_fields(annot: &mut Dictionary, element: &SketchElement, page
             set_interior_color_if_filled(annot, element);
             annot.set("Contents", encode_pdf_text_string("Sketch ellipse"));
         }
-        SketchKind::Diamond { bounds } => {
-            populate_diamond_fields(annot, element, *bounds, stroke_width, page_box);
-        }
-        SketchKind::Callout {
-            bounds, tail, text, ..
+        SketchKind::Diamond {
+            bounds,
+            rotation_deg,
         } => {
-            populate_callout_fields(annot, element, *bounds, *tail, text, stroke_width, page_box);
+            populate_diamond_fields(
+                annot,
+                element,
+                *bounds,
+                *rotation_deg,
+                stroke_width,
+                page_box,
+            );
+        }
+        SketchKind::Callout { .. } => {
+            populate_callout_fields(annot, element, stroke_width, page_box);
         }
         SketchKind::FreeText {
             text, font_size_pt, ..
@@ -733,6 +758,7 @@ fn populate_diamond_fields(
     annot: &mut Dictionary,
     element: &SketchElement,
     bounds: PageRectPt,
+    rotation_deg: f32,
     stroke_width: f64,
     page_box: PdfPageBox,
 ) {
@@ -740,20 +766,33 @@ fn populate_diamond_fields(
     let norm = normalize_rect(bounds);
     let cx = f32::midpoint(norm.left, norm.right);
     let cy = f32::midpoint(norm.top, norm.bottom);
+    let center = Point2D { x: cx, y: cy };
     let verts = [
-        Point2D { x: cx, y: norm.top },
-        Point2D {
-            x: norm.right,
-            y: cy,
-        },
-        Point2D {
-            x: cx,
-            y: norm.bottom,
-        },
-        Point2D {
-            x: norm.left,
-            y: cy,
-        },
+        crate::geometry::rotate_point_deg(Point2D { x: cx, y: norm.top }, center, rotation_deg),
+        crate::geometry::rotate_point_deg(
+            Point2D {
+                x: norm.right,
+                y: cy,
+            },
+            center,
+            rotation_deg,
+        ),
+        crate::geometry::rotate_point_deg(
+            Point2D {
+                x: cx,
+                y: norm.bottom,
+            },
+            center,
+            rotation_deg,
+        ),
+        crate::geometry::rotate_point_deg(
+            Point2D {
+                x: norm.left,
+                y: cy,
+            },
+            center,
+            rotation_deg,
+        ),
     ];
     annot.set("Vertices", points_to_pdf_array(&verts, page_box));
     annot.set(
@@ -767,33 +806,60 @@ fn populate_diamond_fields(
 fn populate_callout_fields(
     annot: &mut Dictionary,
     element: &SketchElement,
-    bounds: PageRectPt,
-    tail: Option<Point2D>,
-    text: &str,
     stroke_width: f64,
     page_box: PdfPageBox,
 ) {
+    let SketchKind::Callout {
+        bounds,
+        tail,
+        text,
+        rotation_deg,
+        ..
+    } = &element.kind
+    else {
+        return;
+    };
     annot.set("Subtype", "Polygon");
-    let norm = normalize_rect(bounds);
+    let norm = normalize_rect(*bounds);
+    let center = Point2D {
+        x: f32::midpoint(norm.left, norm.right),
+        y: f32::midpoint(norm.top, norm.bottom),
+    };
     let mut verts = vec![
-        Point2D {
-            x: norm.left,
-            y: norm.top,
-        },
-        Point2D {
-            x: norm.right,
-            y: norm.top,
-        },
-        Point2D {
-            x: norm.right,
-            y: norm.bottom,
-        },
-        Point2D {
-            x: norm.left,
-            y: norm.bottom,
-        },
+        crate::geometry::rotate_point_deg(
+            Point2D {
+                x: norm.left,
+                y: norm.top,
+            },
+            center,
+            *rotation_deg,
+        ),
+        crate::geometry::rotate_point_deg(
+            Point2D {
+                x: norm.right,
+                y: norm.top,
+            },
+            center,
+            *rotation_deg,
+        ),
+        crate::geometry::rotate_point_deg(
+            Point2D {
+                x: norm.right,
+                y: norm.bottom,
+            },
+            center,
+            *rotation_deg,
+        ),
+        crate::geometry::rotate_point_deg(
+            Point2D {
+                x: norm.left,
+                y: norm.bottom,
+            },
+            center,
+            *rotation_deg,
+        ),
     ];
-    if let Some(tip) = tail {
+    if let Some(tip) = *tail {
         verts.push(tip);
     }
     annot.set("Vertices", points_to_pdf_array(&verts, page_box));
@@ -966,17 +1032,47 @@ impl ExtGStateRegistry {
 fn compute_pdf_bbox(plan: &ElementRenderPlan, page_box: PdfPageBox) -> [f32; 4] {
     let mut bbox = plan.bounding_box_pt;
     if let Some(text) = &plan.text {
+        let mut tbox = text.bounds_pt;
         let pad_v = finite_or_zero(text.font_size_pt).max(1.0);
         for glyph in &text.glyphs {
-            bbox.left = bbox.left.min(glyph.x_pt);
+            tbox.left = tbox.left.min(glyph.x_pt);
             let advance = if glyph.unicode == '∝' {
                 glyph.advance_pt.max(pad_v)
             } else {
                 glyph.advance_pt
             };
-            bbox.right = bbox.right.max(glyph.x_pt + advance);
-            bbox.top = bbox.top.min(glyph.y_pt - pad_v);
-            bbox.bottom = bbox.bottom.max(glyph.y_pt + pad_v * 0.4);
+            tbox.right = tbox.right.max(glyph.x_pt + advance);
+            tbox.top = tbox.top.min(glyph.y_pt - pad_v);
+            tbox.bottom = tbox.bottom.max(glyph.y_pt + pad_v * 0.4);
+        }
+        let rot = crate::geometry::normalize_rotation_deg(text.rotation_deg);
+        let center = Point2D {
+            x: f32::midpoint(text.bounds_pt.left, text.bounds_pt.right),
+            y: f32::midpoint(text.bounds_pt.top, text.bounds_pt.bottom),
+        };
+        for corner in [
+            Point2D {
+                x: tbox.left,
+                y: tbox.top,
+            },
+            Point2D {
+                x: tbox.right,
+                y: tbox.top,
+            },
+            Point2D {
+                x: tbox.right,
+                y: tbox.bottom,
+            },
+            Point2D {
+                x: tbox.left,
+                y: tbox.bottom,
+            },
+        ] {
+            let rc = crate::geometry::rotate_point_deg(corner, center, rot);
+            bbox.left = bbox.left.min(rc.x);
+            bbox.top = bbox.top.min(rc.y);
+            bbox.right = bbox.right.max(rc.x);
+            bbox.bottom = bbox.bottom.max(rc.y);
         }
     }
 
@@ -1548,6 +1644,7 @@ mod tests {
                     bottom: 290.0,
                 },
                 corner_radius_pt: 10.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 stroke: Rgba8::new(30, 41, 59, 255),
@@ -1573,6 +1670,7 @@ mod tests {
                     right: 420.0,
                     bottom: 290.0,
                 },
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 stroke: Rgba8::new(220, 38, 38, 255),
@@ -1594,6 +1692,7 @@ mod tests {
                     right: 210.0,
                     bottom: 430.0,
                 },
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 fill: Some(Rgba8::new(16, 185, 129, 180)),
@@ -1618,6 +1717,7 @@ mod tests {
                 text: String::from("Theorem: Q.E.D. (2πr)"),
                 font: SketchFontFamily::HandLettered,
                 font_size_pt: 14.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 fill: Some(Rgba8::new(219, 234, 254, 180)),
@@ -1641,6 +1741,7 @@ mod tests {
                 text: String::from("Clean Roboto note — ∫ f(x) dx"),
                 font: SketchFontFamily::Roboto,
                 font_size_pt: 15.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -1866,6 +1967,7 @@ mod tests {
                     bottom: 120.0,
                 },
                 corner_radius_pt: 0.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -1989,6 +2091,7 @@ mod tests {
                     bottom: 50.0,
                 },
                 corner_radius_pt: 0.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -2115,6 +2218,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers dashed and dotted line/rect/callout /BS and /AP assertions in one test"
+    )]
     fn dashed_and_dotted_annotations_emit_bs_dash_array_and_ap_subpaths() {
         let base_pdf = create_blank_pdf_bytes(&[[0.0, 0.0, 612.0, 792.0]], None);
         let mut sketch = SketchDocument::new();
@@ -2145,6 +2252,7 @@ mod tests {
                     bottom: 240.0,
                 },
                 corner_radius_pt: 0.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 stroke_pattern: StrokePattern::Dotted,
@@ -2163,6 +2271,7 @@ mod tests {
                     right: 390.0,
                     bottom: 240.0,
                 },
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 stroke_pattern: StrokePattern::Solid,
@@ -2252,6 +2361,7 @@ mod tests {
                     text: format!("Hello {i}"),
                     font: family,
                     font_size_pt: 14.0,
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle::default(),
             });
@@ -2270,6 +2380,7 @@ mod tests {
                     text: format!("Note {i}"),
                     font: family,
                     font_size_pt: 13.0,
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle::default(),
             });
@@ -2347,6 +2458,7 @@ mod tests {
                     bottom: 140.0,
                 },
                 corner_radius_pt: 6.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -2589,6 +2701,7 @@ mod tests {
                 text: String::from("Moved note on page 3"),
                 font: SketchFontFamily::Roboto,
                 font_size_pt: 14.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle::default(),
         });
@@ -2931,6 +3044,7 @@ mod tests {
                     text: String::from("Rot"),
                     font: SketchFontFamily::Roboto,
                     font_size_pt: 16.0,
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle::default(),
             });
@@ -2996,6 +3110,7 @@ mod tests {
                         bottom: 95.0,
                     },
                     corner_radius_pt: 0.0,
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle {
                     stroke: Rgba8::new(0, 60, 240, 255),
@@ -3014,6 +3129,7 @@ mod tests {
                     text: String::from("HI"),
                     font: SketchFontFamily::Roboto,
                     font_size_pt: 28.0,
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle {
                     stroke: Rgba8::new(230, 20, 20, 255),
@@ -3194,6 +3310,7 @@ mod tests {
                     text: (*sym).to_owned(),
                     font: SketchFontFamily::HandLettered,
                     font_size_pt: 28.0,
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle {
                     stroke: Rgba8::new(15, 23, 42, 255),
@@ -3269,6 +3386,173 @@ mod tests {
                 .collect();
             let decoded = String::from_utf16(&units).expect("UTF-16BE Contents");
             assert_eq!(decoded, *expected);
+        }
+    }
+
+    fn assert_rotated_annot_stream(
+        pdf: &Document,
+        annot_ref: &Object,
+        page_rot: i64,
+        idx: usize,
+        expected_text: &str,
+    ) {
+        let a_id = annot_ref.as_reference().expect("annot ref");
+        let annot = pdf
+            .get_object(a_id)
+            .and_then(Object::as_dict)
+            .expect("annot dict");
+        let n_id = annot
+            .get(b"AP")
+            .and_then(Object::as_dict)
+            .and_then(|d| d.get(b"N"))
+            .and_then(Object::as_reference)
+            .expect("AP/N ref");
+        let stream = pdf
+            .get_object(n_id)
+            .and_then(Object::as_stream)
+            .expect("AP/N stream");
+        if let Ok(res) = stream.dict.get(b"Resources").and_then(Object::as_dict) {
+            assert!(
+                !res.has(b"Font"),
+                "page_rot={page_rot} idx={idx} must have zero /Font in /AP"
+            );
+        }
+        let raw = stream
+            .decompressed_content()
+            .unwrap_or_else(|_| stream.content.clone());
+        let content = String::from_utf8_lossy(&raw);
+        assert!(
+            content.contains(" cm\n"),
+            "page_rot={page_rot} idx={idx} missing cm rotation matrix"
+        );
+        let bbox = stream
+            .dict
+            .get(b"BBox")
+            .and_then(Object::as_array)
+            .expect("BBox");
+        let bw = (bbox[2].as_f32().unwrap() - bbox[0].as_f32().unwrap()).abs();
+        let bh = (bbox[3].as_f32().unwrap() - bbox[1].as_f32().unwrap()).abs();
+        if idx == 1 {
+            assert!(
+                bw.max(bh) >= 150.0,
+                "page_rot={page_rot} rotated FreeText BBox must cover 160pt span: {bw}x{bh}"
+            );
+        } else {
+            assert!(
+                bw >= 90.0 && bh >= 90.0,
+                "page_rot={page_rot} rotated Callout BBox must expand: {bw}x{bh}"
+            );
+        }
+        let raw_contents = annot
+            .get(b"Contents")
+            .and_then(Object::as_str)
+            .expect("Contents");
+        assert!(raw_contents.len() >= 2 && raw_contents[0] == 0xFE && raw_contents[1] == 0xFF);
+        let units: Vec<u16> = raw_contents[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(String::from_utf16(&units).expect("utf16"), expected_text);
+    }
+
+    #[test]
+    fn rotated_shapes_freetext_callout_export_expanded_bbox_cm_and_zero_fonts() {
+        for page_rot in [0_i64, 90, 180, 270] {
+            let mut base = Document::with_version("1.7");
+            let pages_id = base.new_object_id();
+            let leaf_page_id = base.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Rotate" => page_rot,
+            });
+            let pages = dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![leaf_page_id.into()],
+                "Count" => 1,
+            };
+            base.objects.insert(pages_id, Object::Dictionary(pages));
+            let catalog_id = base.add_object(dictionary! {
+                "Type" => "Catalog",
+                "Pages" => pages_id,
+            });
+            base.trailer.set("Root", catalog_id);
+            let mut base_bytes = Vec::new();
+            base.save_to(&mut base_bytes).expect("save base pdf");
+
+            let mut doc = SketchDocument::new();
+            doc.add_element(SketchElement {
+                id: 1,
+                page_index: 0,
+                seed: 11,
+                kind: SketchKind::Rectangle {
+                    bounds: PageRectPt {
+                        left: 120.0,
+                        top: 200.0,
+                        right: 260.0,
+                        bottom: 240.0,
+                    },
+                    corner_radius_pt: 2.0,
+                    rotation_deg: 45.0,
+                },
+                style: SketchStyle::default(),
+            });
+            doc.add_element(SketchElement {
+                id: 2,
+                page_index: 0,
+                seed: 12,
+                kind: SketchKind::FreeText {
+                    bounds: PageRectPt {
+                        left: 120.0,
+                        top: 320.0,
+                        right: 280.0,
+                        bottom: 350.0,
+                    },
+                    text: String::from("Rotated α"),
+                    font: SketchFontFamily::HandLettered,
+                    font_size_pt: 16.0,
+                    rotation_deg: 90.0,
+                },
+                style: SketchStyle::default(),
+            });
+            doc.add_element(SketchElement {
+                id: 3,
+                page_index: 0,
+                seed: 13,
+                kind: SketchKind::Callout {
+                    bounds: PageRectPt {
+                        left: 150.0,
+                        top: 440.0,
+                        right: 270.0,
+                        bottom: 480.0,
+                    },
+                    tail: Some(Point2D { x: 290.0, y: 520.0 }),
+                    text: String::from("Callout 45°"),
+                    font: SketchFontFamily::Roboto,
+                    font_size_pt: 13.0,
+                    rotation_deg: 45.0,
+                },
+                style: SketchStyle::default(),
+            });
+
+            let saved = save_annotations_to_pdf_bytes(&base_bytes, &doc).expect("save rotated");
+            let pdf = Document::load_mem(&saved).expect("load saved");
+            let p_id = *pdf.get_pages().get(&1).expect("page 1");
+            let page = pdf
+                .get_object(p_id)
+                .and_then(Object::as_dict)
+                .expect("page dict");
+            let annots = page
+                .get(b"Annots")
+                .and_then(Object::as_array)
+                .expect("annots");
+            assert_eq!(annots.len(), 3);
+
+            for (idx, expected_text) in [(1_usize, "Rotated α"), (2_usize, "Callout 45°")] {
+                assert_rotated_annot_stream(&pdf, &annots[idx], page_rot, idx, expected_text);
+            }
         }
     }
 }

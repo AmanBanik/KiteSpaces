@@ -266,6 +266,7 @@ pub fn layout_text(
             font_size_pt: size_pt,
             color,
             bounds_pt: norm_bounds,
+            rotation_deg: 0.0,
         };
     };
 
@@ -361,6 +362,7 @@ pub fn layout_text(
         font_size_pt: size_pt,
         color,
         bounds_pt: norm_bounds,
+        rotation_deg: 0.0,
     }
 }
 

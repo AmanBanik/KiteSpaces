@@ -57,6 +57,121 @@ struct ResolvedStyle {
     bowing: f32,
 }
 
+/// Sanitizes a rotation angle in degrees to a finite value in `(-180.0, 180.0]`.
+#[must_use]
+pub fn normalize_rotation_deg(deg: f32) -> f32 {
+    if !deg.is_finite() {
+        return 0.0;
+    }
+    let mut r = deg % 360.0;
+    if r > 180.0 {
+        r -= 360.0;
+    } else if r <= -180.0 {
+        r += 360.0;
+    }
+    if r.abs() < 1e-4 {
+        0.0
+    } else {
+        r
+    }
+}
+
+/// Rotates `pt` clockwise around `center` by `angle_deg` in top-down page coordinates.
+#[must_use]
+pub fn rotate_point_deg(pt: Point2D, center: Point2D, angle_deg: f32) -> Point2D {
+    let norm = normalize_rotation_deg(angle_deg);
+    if norm == 0.0 {
+        return pt;
+    }
+    let (sin_a, cos_a) = norm.to_radians().sin_cos();
+    let dx = pt.x - center.x;
+    let dy = pt.y - center.y;
+    Point2D {
+        x: center.x + dx * cos_a - dy * sin_a,
+        y: center.y + dx * sin_a + dy * cos_a,
+    }
+}
+
+/// Returns the tight axis-aligned bounding box of `rect` rotated clockwise around its center.
+#[must_use]
+pub fn rotate_rect_aabb(rect: PageRectPt, angle_deg: f32) -> PageRectPt {
+    let norm = normalize_rect(rect);
+    let deg = normalize_rotation_deg(angle_deg);
+    if deg == 0.0 {
+        return norm;
+    }
+    let center = Point2D {
+        x: f32::midpoint(norm.left, norm.right),
+        y: f32::midpoint(norm.top, norm.bottom),
+    };
+    let corners = [
+        Point2D {
+            x: norm.left,
+            y: norm.top,
+        },
+        Point2D {
+            x: norm.right,
+            y: norm.top,
+        },
+        Point2D {
+            x: norm.right,
+            y: norm.bottom,
+        },
+        Point2D {
+            x: norm.left,
+            y: norm.bottom,
+        },
+    ];
+    let mut left = f32::INFINITY;
+    let mut top = f32::INFINITY;
+    let mut right = f32::NEG_INFINITY;
+    let mut bottom = f32::NEG_INFINITY;
+    for c in corners {
+        let rc = rotate_point_deg(c, center, deg);
+        left = left.min(rc.x);
+        top = top.min(rc.y);
+        right = right.max(rc.x);
+        bottom = bottom.max(rc.y);
+    }
+    PageRectPt {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+fn rotate_paths_deg(paths: &mut [VectorPath], center: Point2D, angle_deg: f32) {
+    let deg = normalize_rotation_deg(angle_deg);
+    if deg == 0.0 {
+        return;
+    }
+    for path in paths {
+        for op in &mut path.ops {
+            match op {
+                VectorOp::MoveTo(p) | VectorOp::LineTo(p) => *p = rotate_point_deg(*p, center, deg),
+                VectorOp::CubicTo { c1, c2, to } => {
+                    *c1 = rotate_point_deg(*c1, center, deg);
+                    *c2 = rotate_point_deg(*c2, center, deg);
+                    *to = rotate_point_deg(*to, center, deg);
+                }
+                VectorOp::Close => {}
+            }
+        }
+    }
+}
+
+fn rect_center(norm: PageRectPt) -> Point2D {
+    Point2D {
+        x: f32::midpoint(norm.left, norm.right),
+        y: f32::midpoint(norm.top, norm.bottom),
+    }
+}
+
+fn rotate_rect_paths(paths: &mut [VectorPath], norm: PageRectPt, rotation_deg: f32) {
+    rotate_paths_deg(paths, rect_center(norm), rotation_deg);
+}
+
 /// Builds a deterministic [`ElementRenderPlan`] for `element`.
 ///
 /// The resulting [`VectorPath`] operations and [`TextLayoutPlan`] are used identically
@@ -87,20 +202,27 @@ pub fn build_render_plan(element: &SketchElement) -> ElementRenderPlan {
         SketchKind::Rectangle {
             bounds,
             corner_radius_pt,
+            rotation_deg,
         } => {
-            build_rect_plan(
-                normalize_rect(*bounds),
-                *corner_radius_pt,
-                style,
-                &mut rng,
-                &mut paths,
-            );
+            let norm = normalize_rect(*bounds);
+            build_rect_plan(norm, *corner_radius_pt, style, &mut rng, &mut paths);
+            rotate_rect_paths(&mut paths, norm, *rotation_deg);
         }
-        SketchKind::Ellipse { bounds } => {
-            build_ellipse_plan(normalize_rect(*bounds), style, &mut rng, &mut paths);
+        SketchKind::Ellipse {
+            bounds,
+            rotation_deg,
+        } => {
+            let norm = normalize_rect(*bounds);
+            build_ellipse_plan(norm, style, &mut rng, &mut paths);
+            rotate_rect_paths(&mut paths, norm, *rotation_deg);
         }
-        SketchKind::Diamond { bounds } => {
-            build_diamond_plan(normalize_rect(*bounds), style, &mut rng, &mut paths);
+        SketchKind::Diamond {
+            bounds,
+            rotation_deg,
+        } => {
+            let norm = normalize_rect(*bounds);
+            build_diamond_plan(norm, style, &mut rng, &mut paths);
+            rotate_rect_paths(&mut paths, norm, *rotation_deg);
         }
         SketchKind::Callout {
             bounds,
@@ -108,33 +230,45 @@ pub fn build_render_plan(element: &SketchElement) -> ElementRenderPlan {
             text: content,
             font,
             font_size_pt,
+            rotation_deg,
         } => {
-            text = Some(build_callout_plan(
-                normalize_rect(*bounds),
-                *tail,
+            let norm = normalize_rect(*bounds);
+            let deg = normalize_rotation_deg(*rotation_deg);
+            let center = rect_center(norm);
+            let local_tail = tail.map(|t| rotate_point_deg(t, center, -deg));
+            let mut plan_text = build_callout_plan(
+                norm,
+                local_tail,
                 content,
                 *font,
                 *font_size_pt,
                 style,
                 &mut rng,
                 &mut paths,
-            ));
+            );
+            plan_text.rotation_deg = deg;
+            rotate_paths_deg(&mut paths, center, deg);
+            text = Some(plan_text);
         }
         SketchKind::FreeText {
             bounds,
             text: content,
             font,
             font_size_pt,
+            rotation_deg,
         } => {
-            text = Some(build_free_text_plan(
-                normalize_rect(*bounds),
+            let norm = normalize_rect(*bounds);
+            let mut plan_text = build_free_text_plan(
+                norm,
                 content,
                 *font,
                 *font_size_pt,
                 style,
                 &mut rng,
                 &mut paths,
-            ));
+            );
+            plan_text.rotation_deg = normalize_rotation_deg(*rotation_deg);
+            text = Some(plan_text);
         }
     }
 
@@ -273,27 +407,65 @@ pub fn hit_test_element(element: &SketchElement, pt: Point2D, tolerance_pt: f32)
     }
 
     if let Some(text) = &plan.text {
-        if point_in_rect(pt, text.bounds_pt, tol) {
+        let center = Point2D {
+            x: f32::midpoint(text.bounds_pt.left, text.bounds_pt.right),
+            y: f32::midpoint(text.bounds_pt.top, text.bounds_pt.bottom),
+        };
+        let local_pt = rotate_point_deg(pt, center, -text.rotation_deg);
+        if point_in_rect(local_pt, text.bounds_pt, tol) {
             return true;
         }
     }
 
     if element.style.fill.is_some() && element.style.fill_style != FillStyle::None {
         match &element.kind {
-            SketchKind::Rectangle { bounds, .. }
-            | SketchKind::Callout { bounds, .. }
-            | SketchKind::FreeText { bounds, .. } => {
-                if point_in_rect(pt, normalize_rect(*bounds), tol) {
+            SketchKind::Rectangle {
+                bounds,
+                rotation_deg,
+                ..
+            }
+            | SketchKind::Callout {
+                bounds,
+                rotation_deg,
+                ..
+            }
+            | SketchKind::FreeText {
+                bounds,
+                rotation_deg,
+                ..
+            } => {
+                let norm = normalize_rect(*bounds);
+                let center = Point2D {
+                    x: f32::midpoint(norm.left, norm.right),
+                    y: f32::midpoint(norm.top, norm.bottom),
+                };
+                if point_in_rect(rotate_point_deg(pt, center, -*rotation_deg), norm, tol) {
                     return true;
                 }
             }
-            SketchKind::Ellipse { bounds } => {
-                if point_in_ellipse(pt, normalize_rect(*bounds), tol) {
+            SketchKind::Ellipse {
+                bounds,
+                rotation_deg,
+            } => {
+                let norm = normalize_rect(*bounds);
+                let center = Point2D {
+                    x: f32::midpoint(norm.left, norm.right),
+                    y: f32::midpoint(norm.top, norm.bottom),
+                };
+                if point_in_ellipse(rotate_point_deg(pt, center, -*rotation_deg), norm, tol) {
                     return true;
                 }
             }
-            SketchKind::Diamond { bounds } => {
-                if point_in_diamond(pt, normalize_rect(*bounds), tol) {
+            SketchKind::Diamond {
+                bounds,
+                rotation_deg,
+            } => {
+                let norm = normalize_rect(*bounds);
+                let center = Point2D {
+                    x: f32::midpoint(norm.left, norm.right),
+                    y: f32::midpoint(norm.top, norm.bottom),
+                };
+                if point_in_diamond(rotate_point_deg(pt, center, -*rotation_deg), norm, tol) {
                     return true;
                 }
             }
@@ -1433,10 +1605,11 @@ fn compute_plan_bbox(
     }
 
     if let Some(t) = text {
-        left = left.min(t.bounds_pt.left);
-        top = top.min(t.bounds_pt.top);
-        right = right.max(t.bounds_pt.right);
-        bottom = bottom.max(t.bounds_pt.bottom);
+        let aabb = rotate_rect_aabb(t.bounds_pt, t.rotation_deg);
+        left = left.min(aabb.left);
+        top = top.min(aabb.top);
+        right = right.max(aabb.right);
+        bottom = bottom.max(aabb.bottom);
     }
 
     if !left.is_finite() {
@@ -1773,6 +1946,7 @@ mod tests {
                     bottom: 140.0,
                 },
                 corner_radius_pt: 8.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 stroke: Rgba8::new(20, 30, 40, 255),
@@ -1861,6 +2035,7 @@ mod tests {
                         right: 90.0,
                         bottom: 60.0,
                     },
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle {
                     fill: Some(Rgba8::new(16, 185, 129, 90)),
@@ -1879,6 +2054,7 @@ mod tests {
                         right: 150.0,
                         bottom: 130.0,
                     },
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle::default(),
             },
@@ -1897,6 +2073,7 @@ mod tests {
                     text: "Check proof".to_owned(),
                     font: SketchFontFamily::HandLettered,
                     font_size_pt: 13.0,
+                    rotation_deg: 0.0,
                 },
                 style: SketchStyle::default(),
             },
@@ -2104,6 +2281,7 @@ mod tests {
             kind: SketchKind::Rectangle {
                 bounds,
                 corner_radius_pt: 0.0,
+                rotation_deg: 0.0,
             },
             style: SketchStyle {
                 fill: Some(Rgba8::new(59, 130, 246, 128)),
@@ -2136,7 +2314,10 @@ mod tests {
             id: 2,
             page_index: 0,
             seed: 66,
-            kind: SketchKind::Diamond { bounds },
+            kind: SketchKind::Diamond {
+                bounds,
+                rotation_deg: 0.0,
+            },
             style: SketchStyle {
                 fill: Some(Rgba8::new(16, 185, 129, 150)),
                 fill_style: FillStyle::Hachure,
@@ -2178,13 +2359,17 @@ mod tests {
                     end: Point2D { x: 110.0, y: 40.0 },
                     arrow: ArrowHeadStyle::Single,
                 },
-                SketchKind::Ellipse { bounds },
+                SketchKind::Ellipse {
+                    bounds,
+                    rotation_deg: 0.0,
+                },
                 SketchKind::Callout {
                     bounds,
                     tail: Some(Point2D { x: 80.0, y: 130.0 }),
                     text: String::from("Hint"),
                     font: SketchFontFamily::Roboto,
                     font_size_pt: 12.0,
+                    rotation_deg: 0.0,
                 },
             ];
             for (idx, kind) in shapes.into_iter().enumerate() {
@@ -2332,6 +2517,7 @@ mod tests {
                     text: String::from("Callout"),
                     font: crate::SketchFontFamily::HandLettered,
                     font_size_pt: 14.0,
+                    rotation_deg: 0.0,
                 },
                 style: style.clone(),
             };
@@ -2341,5 +2527,116 @@ mod tests {
                 "degenerate callout case {idx} must render without panicking"
             );
         }
+    }
+
+    #[test]
+    fn rotated_rect_bbox_and_hit_test_use_inverse_rotation() {
+        let bounds = PageRectPt {
+            left: 100.0,
+            top: 100.0,
+            right: 220.0,
+            bottom: 140.0,
+        };
+        let rotated = SketchElement {
+            id: 42,
+            page_index: 0,
+            seed: 7,
+            kind: SketchKind::Rectangle {
+                bounds,
+                corner_radius_pt: 0.0,
+                rotation_deg: 90.0,
+            },
+            style: SketchStyle {
+                fill: Some(Rgba8::new(37, 99, 235, 120)),
+                fill_style: FillStyle::Solid,
+                ..SketchStyle::default()
+            },
+        };
+        let plan = build_render_plan(&rotated);
+        // Rotated 90° around (160, 120): width becomes ~40pt, height becomes ~120pt.
+        let bb = plan.bounding_box_pt;
+        assert!(bb.top < 70.0 && bb.bottom > 170.0, "bbox={bb:?}");
+        assert!(bb.left > 130.0 && bb.right < 190.0, "bbox={bb:?}");
+        // Point inside rotated 90° box (top lobe at 160, 75) hits; old unrotated end (105, 120) misses.
+        assert!(hit_test_element(
+            &rotated,
+            Point2D { x: 160.0, y: 75.0 },
+            2.0
+        ));
+        assert!(!hit_test_element(
+            &rotated,
+            Point2D { x: 105.0, y: 120.0 },
+            2.0
+        ));
+    }
+
+    #[test]
+    fn rotated_callout_keeps_tail_in_world_space() {
+        let bounds = PageRectPt {
+            left: 100.0,
+            top: 100.0,
+            right: 200.0,
+            bottom: 150.0,
+        };
+        let tail = Point2D { x: 250.0, y: 220.0 };
+        let callout = SketchElement {
+            id: 43,
+            page_index: 0,
+            seed: 9,
+            kind: SketchKind::Callout {
+                bounds,
+                tail: Some(tail),
+                text: String::from("Pin"),
+                font: crate::SketchFontFamily::Roboto,
+                font_size_pt: 12.0,
+                rotation_deg: 45.0,
+            },
+            style: SketchStyle::default(),
+        };
+        let plan = build_render_plan(&callout);
+        let text_plan = plan.text.as_ref().expect("callout text plan");
+        assert!((text_plan.rotation_deg - 45.0).abs() < 1e-3);
+        let min_dist = plan
+            .paths
+            .iter()
+            .flat_map(|p| p.ops.iter())
+            .filter_map(|op| match *op {
+                VectorOp::MoveTo(pt) | VectorOp::LineTo(pt) | VectorOp::CubicTo { to: pt, .. } => {
+                    Some((pt.x - tail.x).hypot(pt.y - tail.y))
+                }
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(
+            min_dist < 4.0,
+            "rotated callout tail tip must remain near world point {tail:?}, min_dist={min_dist}"
+        );
+    }
+
+    #[test]
+    fn rotated_freetext_hit_test_and_bbox_match_angle() {
+        let bounds = PageRectPt {
+            left: 100.0,
+            top: 100.0,
+            right: 220.0,
+            bottom: 130.0,
+        };
+        let ft = SketchElement {
+            id: 44,
+            page_index: 0,
+            seed: 1,
+            kind: SketchKind::FreeText {
+                bounds,
+                text: String::from("Rotated Note"),
+                font: crate::SketchFontFamily::Roboto,
+                font_size_pt: 14.0,
+                rotation_deg: 90.0,
+            },
+            style: SketchStyle::default(),
+        };
+        let plan = build_render_plan(&ft);
+        assert!(plan.bounding_box_pt.top < 65.0 && plan.bounding_box_pt.bottom > 165.0);
+        assert!(hit_test_element(&ft, Point2D { x: 160.0, y: 70.0 }, 2.0));
+        assert!(!hit_test_element(&ft, Point2D { x: 105.0, y: 115.0 }, 2.0));
     }
 }
