@@ -1522,6 +1522,7 @@ impl AppController {
         window.set_radial_center_x(rx);
         window.set_radial_center_y(ry);
         window.set_radial_active_tool(self.stylus.radial_menu.active_tool.to_index());
+        window.set_radial_highlighted_index(self.stylus.barrel_state.highlighted_index());
         if let Some(ref pending) = self.pending_text {
             if self.pending_text_needs_prefill {
                 window.set_text_editor_value(SharedString::from(pending.initial_text.as_str()));
@@ -3275,7 +3276,7 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_radial_dismiss_secondary(move || {
             if !stylus::suppress_recent_two_finger_barrel(250) {
-                ctrl_rc.borrow_mut().stylus.radial_menu.open = false;
+                ctrl_rc.borrow_mut().stylus.close_radial_menu();
                 sync_weak_ui(&ctrl_rc, &weak);
             }
         });
@@ -3920,10 +3921,9 @@ fn create_pin_from_lasso(
 }
 
 use transform::{
-    bridge_path_to_ui, bridge_text_to_ui, classify_slint_pointer_kind,
-    convert_page_rect_to_highlight, flatten_outline, format_zoom_label, index_to_pane,
-    page_at_scroll, pane_to_index, u32_to_i32_saturating, u64_to_i32_saturating,
-    usize_to_i32_saturating, HardwareNibState,
+    bridge_path_to_ui, bridge_text_to_ui, convert_page_rect_to_highlight, flatten_outline,
+    format_zoom_label, index_to_pane, page_at_scroll, pane_to_index, u32_to_i32_saturating,
+    u64_to_i32_saturating, usize_to_i32_saturating,
 };
 
 fn save_active_tab_pdf(ctrl_rc: &Rc<RefCell<AppController>>, target: SaveTarget) {
@@ -4052,12 +4052,9 @@ fn handle_slint_pointer_event(
     };
 
     let mut ctrl = ctrl_rc.borrow_mut();
-    let nib_state = if ctrl.touch_tracker.is_stylus_nib_active() {
-        HardwareNibState::Active
-    } else {
-        HardwareNibState::Inactive
+    let Some(kind) = stylus::resolve_effective_pointer_kind(&mut ctrl, event, phase) else {
+        return true;
     };
-    let kind = classify_slint_pointer_kind(event, nib_state);
     ctrl.last_pointer_kind = kind;
     ctrl.active_pointer_pane = pane;
 
@@ -4131,9 +4128,11 @@ fn handle_slint_pointer_event(
             return true;
         }
         ctrl.radial_pane = pane;
-    } else if kind != PointerKind::PenEraser
-        && (transform::handle_pointer_event(&mut ctrl, pane, phase, x_px, y_px)
-            || point_eraser::handle_pointer_event(&mut ctrl, pane, phase, x_px, y_px))
+    } else if (kind != PointerKind::PenEraser
+        && transform::handle_pointer_event(&mut ctrl, pane, phase, x_px, y_px))
+        || ((kind != PointerKind::PenEraser
+            || ctrl.point_eraser.mode == point_eraser::EraserMode::Point)
+            && point_eraser::handle_pointer_event(&mut ctrl, pane, phase, x_px, y_px))
     {
         return true;
     }
@@ -4382,7 +4381,12 @@ fn dispatch_pointer_sample(
         viewport_y_px: y_px,
         page_index: mapped.map(|(pg, _)| pg),
         page_pt: mapped.map(|(_, pt)| pt),
-        pressure: ctrl.touch_tracker.effective_pressure(kind),
+        pressure: if kind == PointerKind::PenNib {
+            stylus::win_pen_pressure()
+                .unwrap_or_else(|| ctrl.touch_tracker.effective_pressure(kind))
+        } else {
+            ctrl.touch_tracker.effective_pressure(kind)
+        },
         timestamp_ms: ts,
     };
 
@@ -5857,6 +5861,7 @@ fn install_hardware_touch_hook(window: &MainWindow, controller: &Rc<RefCell<AppC
     window
         .window()
         .on_winit_window_event(move |slint_win, event| {
+            stylus::ensure_win_pen_hook(slint_win, &ctrl_rc, &weak_win);
             if let WindowEvent::Touch(touch) = event {
                 let scale_factor = f64::from(slint_win.scale_factor()).max(1.0);
                 let logical = touch.location.to_logical::<f32>(scale_factor);
@@ -5925,14 +5930,16 @@ fn install_hardware_touch_hook(window: &MainWindow, controller: &Rc<RefCell<AppC
                         let opening = !ctrl.stylus.radial_menu.open;
                         if opening {
                             stylus::record_two_finger_radial_open();
+                            ctrl.radial_pane = ctrl.workspace.split.active_pane;
+                            ctrl.stylus.radial_menu = stylus::RadialMenuState {
+                                open: true,
+                                center_x_px: lx,
+                                center_y_px: ly,
+                                active_tool: ctrl.stylus.active_tool,
+                            };
+                        } else {
+                            ctrl.stylus.close_radial_menu();
                         }
-                        ctrl.radial_pane = ctrl.workspace.split.active_pane;
-                        ctrl.stylus.radial_menu = stylus::RadialMenuState {
-                            open: opening,
-                            center_x_px: lx,
-                            center_y_px: ly,
-                            active_tool: ctrl.stylus.active_tool,
-                        };
                         if let Some(win) = win_opt {
                             if opening {
                                 win.set_active_menu(-1);
@@ -5996,6 +6003,7 @@ pub fn build_print_request_for_tab(
 
 #[cfg(test)]
 mod tests {
+    use crate::transform::{classify_slint_pointer_kind, HardwareNibState};
     use kite_core_types::{DocumentMetadata, PageMetrics};
 
     use super::*;

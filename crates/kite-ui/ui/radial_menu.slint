@@ -18,6 +18,7 @@ export component RadialPieMenu inherits Rectangle {
     in property <bool> can-beautify: false;
     in property <bool> auto-beautify: false;
     in property <bool> zen-mode: false;
+    in property <int> highlighted-index: -1;
 
     callback select-tool(int);
     callback beautify-writing();
@@ -31,6 +32,16 @@ export component RadialPieMenu inherits Rectangle {
     property <float> rollout-progress: root.open ? 1.0 : 0.0;
     property <length> ring-radius: 56px + 30px * root.rollout-progress;
     property <string> hovered-label: "";
+    changed open => {
+        if (!root.open) {
+            root.hovered-label = "";
+        }
+    }
+    property <string> active-readout: root.hovered-label != ""
+        ? root.hovered-label
+        : ((root.highlighted-index >= 0 && root.highlighted-index < root.slices.length)
+            ? root.slices[root.highlighted-index].label
+            : "");
     animate rollout-progress { duration: 140ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
 
     property <[RadialSliceItem]> slices: [
@@ -105,21 +116,24 @@ export component RadialPieMenu inherits Rectangle {
         }
 
         // 10 crisp icon-driven radial slices
-        for slice in root.slices: Rectangle {
+        for slice[slice-idx] in root.slices: Rectangle {
             property <bool> is-selected: root.active-tool == slice.tool-id;
-            property <length> hover-boost: slice-touch.has-hover ? 6px : 0px;
+            property <bool> is-highlighted: slice-touch.has-hover || root.highlighted-index == slice-idx;
+            property <length> hover-boost: self.is-highlighted ? 6px : 0px;
             animate hover-boost { duration: 90ms; easing: ease-out; }
 
-            width: slice-touch.has-hover ? 40px : 36px;
-            height: slice-touch.has-hover ? 40px : 36px;
+            width: self.is-highlighted ? 40px : 36px;
+            height: self.is-highlighted ? 40px : 36px;
             x: root.half-size + (root.ring-radius + self.hover-boost) * cos(slice.angle) - self.width / 2;
             y: root.half-size + (root.ring-radius + self.hover-boost) * sin(slice.angle) - self.height / 2;
-            border-radius: 18px;
+            border-radius: self.width / 2;
             background: is-selected
                 ? KiteTheme.accent-soft
-                : (slice-touch.has-hover ? KiteTheme.hover-bg : transparent);
-            border-width: is-selected ? 1px : 0px;
-            border-color: is-selected ? KiteTheme.accent-border : transparent;
+                : (self.is-highlighted ? KiteTheme.hover-bg : transparent);
+            border-width: root.highlighted-index == slice-idx ? 1.5px : (is-selected ? 1px : 0px);
+            border-color: root.highlighted-index == slice-idx
+                ? KiteTheme.accent
+                : (is-selected ? KiteTheme.accent-border : transparent);
 
             animate background { duration: 110ms; easing: ease-out; }
             animate width { duration: 90ms; easing: ease-out; }
@@ -161,7 +175,7 @@ export component RadialPieMenu inherits Rectangle {
                 alignment: center;
                 spacing: 2px;
 
-                if (root.hovered-label == ""): HorizontalLayout {
+                if (root.active-readout == ""): HorizontalLayout {
                     alignment: center;
                     KiteIcon {
                         commands: KiteIcons.hand;
@@ -171,8 +185,8 @@ export component RadialPieMenu inherits Rectangle {
                 }
 
                 Text {
-                    text: root.hovered-label != "" ? root.hovered-label : "Pan";
-                    color: (root.active-tool == 0 || root.hovered-label != "") ? KiteTheme.accent : KiteTheme.text-secondary;
+                    text: root.active-readout != "" ? root.active-readout : "Pan";
+                    color: (root.active-tool == 0 || root.active-readout != "") ? KiteTheme.accent : KiteTheme.text-secondary;
                     font-family: KiteTheme.font-sans;
                     font-size: 10px;
                     font-weight: 600;
@@ -183,7 +197,13 @@ export component RadialPieMenu inherits Rectangle {
 
             hub-touch := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { root.select-tool(0); }
+                clicked => {
+                    if (root.highlighted-index >= 0 && root.highlighted-index < root.slices.length) {
+                        root.select-tool(root.slices[root.highlighted-index].tool-id);
+                    } else {
+                        root.select-tool(0);
+                    }
+                }
             }
         }
     }

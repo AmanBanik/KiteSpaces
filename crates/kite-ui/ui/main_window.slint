@@ -189,6 +189,7 @@ export component MainWindow inherits Window {
     in property <length> radial-center-x: 0px;
     in property <length> radial-center-y: 0px;
     in property <int> radial-active-tool: 1;
+    in property <int> radial-highlighted-index: -1;
 
     // Inline FreeText composer state
     in property <bool> text-editor-open: false;
@@ -918,6 +919,7 @@ export component MainWindow inherits Window {
                         center-x: root.radial-center-x;
                         center-y: root.radial-center-y;
                         active-tool: root.radial-active-tool;
+                        highlighted-index: root.radial-highlighted-index;
                         can-beautify: root.can-math-snap;
                         auto-beautify: root.auto-beautify;
                         zen-mode: root.zen-mode;

@@ -123,7 +123,7 @@ pub(crate) fn purge_controller_on_zero_tabs(ctrl: &mut crate::AppController) {
 pub(crate) fn clear_transient_on_tab_close(ctrl: &mut crate::AppController) {
     reset_compositor_prefetch_dedup();
     ctrl.stylus.clear_selection();
-    ctrl.stylus.radial_menu.open = false;
+    ctrl.stylus.close_radial_menu();
     ctrl.lasso_mode = crate::LassoMode::None;
     ctrl.pending_text = None;
     ctrl.pending_text_needs_prefill = false;

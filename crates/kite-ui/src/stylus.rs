@@ -1,6 +1,9 @@
 //! 2-in-1 touch/stylus pointer separation, palm rejection, 1-frame ink tip
 //! prediction, and contextual radial pie menu routing for `KitePDF`.
 
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
 use kite_core_types::{PageIndex, Point2D};
 use kite_sketch::{predict_next_ink_sample, ElementId, InkSample, SketchDocument, SketchElement};
 
@@ -484,6 +487,8 @@ pub struct StylusRouter {
     pub selected_element_id: Option<ElementId>,
     /// Last pointer position in page points while dragging a selected element.
     pub drag_last_pt: Option<Point2D>,
+    /// Platform-agnostic Windows `PT_PEN` barrel/eraser/hover state machine.
+    pub barrel_state: StylusBarrelState,
     last_pen_activity_ms: Option<u64>,
     pen_contact_down: bool,
     active_gesture: Option<ActiveGesture>,
@@ -504,6 +509,7 @@ impl StylusRouter {
             active_tool: SketchTool::Browse,
             selected_element_id: None,
             drag_last_pt: None,
+            barrel_state: StylusBarrelState::default(),
             last_pen_activity_ms: None,
             pen_contact_down: false,
             active_gesture: None,
@@ -550,6 +556,7 @@ impl StylusRouter {
     /// Dismisses the radial pie menu if open.
     pub fn close_radial_menu(&mut self) {
         self.radial_menu.open = false;
+        self.barrel_state.reset_radial();
         if matches!(self.active_gesture, Some(ActiveGesture::BarrelHold { .. })) {
             self.active_gesture = None;
         }
@@ -559,7 +566,7 @@ impl StylusRouter {
     pub fn select_radial_tool_by_index(&mut self, slice_index: usize) -> Option<SketchTool> {
         let slice = RADIAL_SLICES.get(slice_index)?;
         self.set_active_tool(slice.tool);
-        self.radial_menu.open = false;
+        self.close_radial_menu();
         self.active_gesture = None;
         Some(slice.tool)
     }
@@ -771,7 +778,7 @@ impl StylusRouter {
                     if let Some(tool) = select_radial_slice(dx, dy) {
                         self.set_active_tool(tool);
                     }
-                    self.radial_menu.open = false;
+                    self.close_radial_menu();
                     self.active_gesture = None;
                 } else {
                     self.radial_menu = RadialMenuState {
@@ -821,7 +828,7 @@ impl StylusRouter {
                     if let Some(tool) = select_radial_slice(dx, dy) {
                         self.set_active_tool(tool);
                     }
-                    self.radial_menu.open = false;
+                    self.close_radial_menu();
                     return StylusAction::RadialMenuUpdated(self.radial_menu);
                 }
                 StylusAction::None
@@ -848,7 +855,7 @@ impl StylusRouter {
                 if let Some(tool) = select_radial_slice(dx, dy) {
                     self.set_active_tool(tool);
                 }
-                self.radial_menu.open = false;
+                self.close_radial_menu();
                 StylusAction::RadialMenuUpdated(self.radial_menu)
             }
             PointerPhase::Up | PointerPhase::Cancel => StylusAction::None,
@@ -2222,5 +2229,1407 @@ mod two_finger_tap_tests {
 
         record_two_finger_radial_open();
         assert!(suppress_recent_two_finger_barrel(250));
+    }
+}
+
+// ============================================================================
+// Plug-and-Play Generic Windows Ink (`PT_PEN`) Dynamic Stylus State Machine
+// ============================================================================
+
+/// Win32 `POINTER_INPUT_TYPE` value for pen/stylus pointers.
+pub const WIN_PT_PEN: u32 = 3;
+/// Win32 `POINTER_FLAG_INRANGE`: pen is hovering or contacting digitizer.
+pub const WIN_POINTER_FLAG_INRANGE: u32 = 0x0002;
+/// Win32 `POINTER_FLAG_INCONTACT`: pen nib/eraser is touching glass.
+pub const WIN_POINTER_FLAG_INCONTACT: u32 = 0x0004;
+/// Win32 `POINTER_FLAG_SECONDBUTTON`: secondary button pressed on contact.
+pub const WIN_POINTER_FLAG_SECONDBUTTON: u32 = 0x0020;
+/// Win32 `PEN_FLAG_BARREL`: stylus barrel button held.
+pub const WIN_PEN_FLAG_BARREL: u32 = 0x0001;
+/// Win32 `PEN_FLAG_INVERTED`: stylus flipped to tail/eraser end.
+pub const WIN_PEN_FLAG_INVERTED: u32 = 0x0002;
+/// Win32 `PEN_FLAG_ERASER`: dedicated eraser button pressed.
+pub const WIN_PEN_FLAG_ERASER: u32 = 0x0004;
+
+/// Maximum window between 2 barrel rising edges to open the Radial Wheel while hovering.
+pub const BARREL_DOUBLE_CLICK_MS: u64 = 400;
+/// Minimum debounce interval between barrel presses stepping Radial Wheel slices.
+pub const BARREL_STEP_DEBOUNCE_MS: u64 = 120;
+/// Total slices in [`RADIAL_SLICES`].
+pub const RADIAL_SLICE_COUNT: usize = RADIAL_SLICES.len();
+
+/// Whether a `PT_PEN` event represents an active packet or `WM_POINTERLEAVE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WinPenEventKind {
+    /// Enter, update, down, or up packet while pointer is active.
+    Active,
+    /// `WM_POINTERLEAVE` exit notification.
+    Leave,
+}
+
+/// Whether the Radial Wheel is currently closed or open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RadialWheelStatus {
+    /// Radial Wheel is hidden.
+    Closed,
+    /// Radial Wheel is visible on screen.
+    Open,
+}
+
+/// Normalized platform-agnostic snapshot decoded from a Win32 `PT_PEN` message.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "1:1 representation of independent Win32 POINTER_FLAG/PEN_FLAG hardware bits"
+)]
+pub struct WinPenSample {
+    /// Logical window-space X coordinate (`px`).
+    pub x_px: f32,
+    /// Logical window-space Y coordinate (`px`).
+    pub y_px: f32,
+    /// True when `POINTER_FLAG_INRANGE` is set.
+    pub in_range: bool,
+    /// True when `POINTER_FLAG_INCONTACT` is set.
+    pub in_contact: bool,
+    /// True when `PEN_FLAG_BARREL` (or `POINTER_FLAG_SECONDBUTTON` on contact) is set.
+    pub barrel: bool,
+    /// True when `PEN_FLAG_ERASER` or `PEN_FLAG_INVERTED` is set.
+    pub eraser_or_inverted: bool,
+    /// Normalized pen pressure in `0.0..=1.0` when reported (`> 0`).
+    pub pressure_01: Option<f32>,
+    /// Active packet vs `WM_POINTERLEAVE`.
+    pub kind: WinPenEventKind,
+}
+
+impl WinPenSample {
+    /// Decodes raw Win32 `POINTER_INFO::pointerFlags`, `POINTER_PEN_INFO::penFlags`,
+    /// and `pressure` (`0..=1024`) into a platform-agnostic [`WinPenSample`].
+    #[must_use]
+    pub fn from_raw_flags(
+        x_px: f32,
+        y_px: f32,
+        pointer_flags: u32,
+        pen_flags: u32,
+        pressure: u32,
+        kind: WinPenEventKind,
+    ) -> Self {
+        let leaving = kind == WinPenEventKind::Leave;
+        let in_range = !leaving && (pointer_flags & WIN_POINTER_FLAG_INRANGE) != 0;
+        let in_contact = !leaving && (pointer_flags & WIN_POINTER_FLAG_INCONTACT) != 0;
+        let barrel = (pen_flags & WIN_PEN_FLAG_BARREL) != 0
+            || (in_contact && (pointer_flags & WIN_POINTER_FLAG_SECONDBUTTON) != 0);
+        let eraser_or_inverted = (pen_flags & (WIN_PEN_FLAG_ERASER | WIN_PEN_FLAG_INVERTED)) != 0;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "pressure is clamped to 0..=1024 which is exact in f32"
+        )]
+        let pressure_01 = if pressure > 0 {
+            Some((pressure.min(1024) as f32 / 1024.0).clamp(0.0, 1.0))
+        } else {
+            None
+        };
+        Self {
+            x_px,
+            y_px,
+            in_range,
+            in_contact,
+            barrel,
+            eraser_or_inverted,
+            pressure_01,
+            kind,
+        }
+    }
+}
+
+/// Action emitted by [`StylusBarrelState`] for each decoded `PT_PEN` event.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum StylusBarrelAction {
+    /// Fast hover-only update (zero tile recomposition).
+    Hover {
+        /// Logical window X coordinate.
+        x_px: f32,
+        /// Logical window Y coordinate.
+        y_px: f32,
+        /// True when eraser tail/button is active while hovering.
+        eraser_active: bool,
+    },
+    /// 2× barrel click while hovering opened the Radial Wheel.
+    OpenRadialWheel {
+        /// Logical window X coordinate.
+        x_px: f32,
+        /// Logical window Y coordinate.
+        y_px: f32,
+        /// Initially highlighted slice index (`0`).
+        initial_slot: usize,
+    },
+    /// Single barrel press while the Radial Wheel is open stepped the highlight ring.
+    StepRadialSlot {
+        /// Newly highlighted slice index (`0..slot_count`).
+        next_slot: usize,
+    },
+    /// `PEN_FLAG_ERASER | PEN_FLAG_INVERTED` transitioned `false -> true`.
+    SwapToEraser {
+        /// Tool active before auto-swapping to Eraser.
+        previous_tool: SketchTool,
+    },
+    /// `PEN_FLAG_ERASER | PEN_FLAG_INVERTED` transitioned `true -> false`.
+    RestoreTool {
+        /// Previously stashed tool to restore.
+        tool: SketchTool,
+    },
+    /// Pen left digitizer range (`WM_POINTERLEAVE` or `!INRANGE`).
+    PointerLeave {
+        /// Stashed tool to restore if the pen exited range mid-erase.
+        restore_tool: Option<SketchTool>,
+    },
+}
+
+/// Pure-Rust rising-edge barrel click & auto-eraser state machine for Windows `PT_PEN` input.
+#[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "tracks independent rising-edge barrel, eraser, proximity, and contact-suppression flags"
+)]
+pub struct StylusBarrelState {
+    prev_barrel: bool,
+    prev_eraser: bool,
+    last_barrel_press_at: Option<Instant>,
+    last_barrel_step_at: Option<Instant>,
+    stashed_tool: Option<SketchTool>,
+    highlighted_index: i32,
+    suppress_next_contact: bool,
+    pen_in_range: bool,
+}
+
+impl Default for StylusBarrelState {
+    fn default() -> Self {
+        Self {
+            prev_barrel: false,
+            prev_eraser: false,
+            last_barrel_press_at: None,
+            last_barrel_step_at: None,
+            stashed_tool: None,
+            highlighted_index: -1,
+            suppress_next_contact: false,
+            pen_in_range: false,
+        }
+    }
+}
+
+impl StylusBarrelState {
+    /// Returns the currently barrel-stepped Radial Wheel slice index, or `-1` when inactive.
+    #[must_use]
+    pub const fn highlighted_index(&self) -> i32 {
+        self.highlighted_index
+    }
+
+    /// Returns `true` when the Win32 `PT_PEN` hook currently sees a stylus in range.
+    #[must_use]
+    pub const fn is_pen_in_range(&self) -> bool {
+        self.pen_in_range
+    }
+
+    /// Clears transient Radial Wheel barrel-step state when the wheel closes.
+    pub fn reset_radial(&mut self) {
+        self.highlighted_index = -1;
+        self.last_barrel_step_at = None;
+        self.suppress_next_contact = false;
+    }
+
+    /// Consumes the one-shot contact suppression guard preventing a stray ink dot
+    /// immediately after opening/confirming via barrel click.
+    pub fn consume_suppressed_contact(&mut self) -> bool {
+        std::mem::take(&mut self.suppress_next_contact)
+    }
+
+    /// Processes a single `PT_PEN` sample with deterministic monotonic clock `now`.
+    pub fn on_pen_sample(
+        &mut self,
+        sample: WinPenSample,
+        now: Instant,
+        radial_status: RadialWheelStatus,
+        current_tool: SketchTool,
+        slot_count: usize,
+    ) -> Vec<StylusBarrelAction> {
+        let mut actions = Vec::new();
+
+        // Out of range / WM_POINTERLEAVE clears transient click state & restores mid-erase tool.
+        if sample.kind == WinPenEventKind::Leave || !sample.in_range {
+            self.pen_in_range = false;
+            self.prev_barrel = false;
+            self.prev_eraser = false;
+            self.last_barrel_press_at = None;
+            self.last_barrel_step_at = None;
+            self.suppress_next_contact = false;
+            let restore_tool = self.stashed_tool.take();
+            actions.push(StylusBarrelAction::PointerLeave { restore_tool });
+            return actions;
+        }
+
+        self.pen_in_range = true;
+
+        // Auto-eraser tail / button toggle (`PEN_FLAG_ERASER | PEN_FLAG_INVERTED`).
+        if sample.eraser_or_inverted && !self.prev_eraser {
+            if self.stashed_tool.is_none() && current_tool != SketchTool::Eraser {
+                self.stashed_tool = Some(current_tool);
+                actions.push(StylusBarrelAction::SwapToEraser {
+                    previous_tool: current_tool,
+                });
+            }
+        } else if !sample.eraser_or_inverted && self.prev_eraser {
+            if let Some(tool) = self.stashed_tool.take() {
+                actions.push(StylusBarrelAction::RestoreTool { tool });
+            }
+        }
+        self.prev_eraser = sample.eraser_or_inverted;
+
+        // Fast hover update when above glass (`INRANGE && !INCONTACT`).
+        if !sample.in_contact {
+            actions.push(StylusBarrelAction::Hover {
+                x_px: sample.x_px,
+                y_px: sample.y_px,
+                eraser_active: sample.eraser_or_inverted,
+            });
+        }
+
+        // Strict rising-edge barrel detection (ignores continuous hold auto-repeat).
+        let barrel_rising = sample.barrel && !self.prev_barrel;
+        self.prev_barrel = sample.barrel;
+
+        if barrel_rising && !sample.in_contact {
+            if radial_status == RadialWheelStatus::Open {
+                let debounced = self.last_barrel_step_at.is_none_or(|prev| {
+                    now.saturating_duration_since(prev)
+                        >= Duration::from_millis(BARREL_STEP_DEBOUNCE_MS)
+                });
+                if debounced && slot_count > 0 {
+                    let cur = usize::try_from(self.highlighted_index.max(0)).unwrap_or(0);
+                    let next_slot = if self.highlighted_index < 0 {
+                        0
+                    } else {
+                        (cur + 1) % slot_count
+                    };
+                    self.highlighted_index = i32::try_from(next_slot).unwrap_or(0);
+                    self.last_barrel_step_at = Some(now);
+                    actions.push(StylusBarrelAction::StepRadialSlot { next_slot });
+                }
+            } else if let Some(prev) = self.last_barrel_press_at {
+                if now.saturating_duration_since(prev)
+                    <= Duration::from_millis(BARREL_DOUBLE_CLICK_MS)
+                {
+                    self.last_barrel_press_at = None;
+                    self.last_barrel_step_at = Some(now);
+                    self.highlighted_index = 0;
+                    self.suppress_next_contact = true;
+                    actions.push(StylusBarrelAction::OpenRadialWheel {
+                        x_px: sample.x_px,
+                        y_px: sample.y_px,
+                        initial_slot: 0,
+                    });
+                } else {
+                    self.last_barrel_press_at = Some(now);
+                }
+            } else {
+                self.last_barrel_press_at = Some(now);
+            }
+        }
+
+        actions
+    }
+}
+
+/// Converts a window-space `PT_PEN` coordinate into pane-local coordinates matching
+/// `AppController::radial_menu_canvas_coords` (268px sidebar, 44px tab bar, 28px split headers).
+#[must_use]
+pub fn window_pen_to_pane_coords(win_pos: Point2D, layout: PaneTapLayout) -> (f32, f32) {
+    let tab_h = if layout.zen_mode { 0.0 } else { 44.0 };
+    let side_w = if layout.sidebar_open && !layout.zen_mode {
+        268.0
+    } else {
+        0.0
+    };
+    let mut x = win_pos.x - side_w;
+    let mut y = win_pos.y - tab_h;
+    if layout.split_enabled {
+        y -= 28.0;
+        if layout.is_secondary {
+            if layout.split_horizontal {
+                x -= layout.primary_pane_wh.0 + 5.0;
+            } else {
+                y -= layout.primary_pane_wh.1 + 5.0 + 28.0;
+            }
+        }
+    }
+    (x.max(0.0), y.max(0.0))
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct WinPenLiveSnapshot {
+    in_range: bool,
+    eraser: bool,
+    barrel: bool,
+    pressure_01: Option<f32>,
+}
+
+thread_local! {
+    static WIN_PEN_LIVE: Cell<WinPenLiveSnapshot> = const {
+        Cell::new(WinPenLiveSnapshot {
+            in_range: false,
+            eraser: false,
+            barrel: false,
+            pressure_01: None,
+        })
+    };
+}
+
+/// Returns `true` when the Windows `PT_PEN` hook reports a stylus hovering or in contact.
+#[must_use]
+pub fn win_pen_in_range() -> bool {
+    WIN_PEN_LIVE.with(|c| c.get().in_range)
+}
+
+/// Returns `true` when the Windows `PT_PEN` hook reports `PEN_FLAG_ERASER | PEN_FLAG_INVERTED`.
+#[must_use]
+pub fn win_pen_eraser_active() -> bool {
+    WIN_PEN_LIVE.with(|c| c.get().eraser)
+}
+
+/// Returns `true` when the Windows `PT_PEN` hook reports `PEN_FLAG_BARREL`.
+#[must_use]
+pub fn win_pen_barrel_active() -> bool {
+    WIN_PEN_LIVE.with(|c| c.get().barrel)
+}
+
+/// Returns the live normalized `PT_PEN` pressure when reported, else `None`.
+#[must_use]
+pub fn win_pen_pressure() -> Option<f32> {
+    WIN_PEN_LIVE.with(|c| {
+        let s = c.get();
+        if s.in_range {
+            s.pressure_01
+        } else {
+            None
+        }
+    })
+}
+
+/// Resolves the active [`PointerKind`] directly from [`AppController`] state (touch + dormant `PT_PEN`).
+/// Returns `None` when a post-barrel contact should be suppressed to prevent a stray ink dot.
+pub(crate) fn resolve_effective_pointer_kind(
+    ctrl: &mut crate::AppController,
+    event: &slint::language::PointerEvent,
+    phase: PointerPhase,
+) -> Option<PointerKind> {
+    let kind = if win_pen_eraser_active() {
+        PointerKind::PenEraser
+    } else if win_pen_barrel_active() {
+        PointerKind::PenBarrel
+    } else {
+        let nib = if ctrl.touch_tracker.is_stylus_nib_active() || win_pen_in_range() {
+            crate::transform::HardwareNibState::Active
+        } else {
+            crate::transform::HardwareNibState::Inactive
+        };
+        crate::transform::classify_slint_pointer_kind(event, nib)
+    };
+    if phase == PointerPhase::Down
+        && kind == PointerKind::PenNib
+        && ctrl.stylus.barrel_state.consume_suppressed_contact()
+    {
+        return None;
+    }
+    Some(kind)
+}
+
+#[cfg(target_os = "windows")]
+fn restore_lasso_mode(ctrl: &mut crate::AppController, tool: SketchTool) {
+    ctrl.lasso_mode = if tool == SketchTool::Lasso {
+        crate::LassoMode::PinSnippet
+    } else {
+        crate::LassoMode::None
+    };
+}
+
+#[cfg(target_os = "windows")]
+fn is_modal_blocked(ctrl: &crate::AppController) -> bool {
+    ctrl.setup_dialog_open
+        || ctrl.shortcuts_dialog_open
+        || ctrl.toolkit_dialog_open
+        || ctrl.print_dialog_open
+        || ctrl.password_dialog_open
+        || ctrl.pending_confirm.is_some()
+}
+
+#[cfg(target_os = "windows")]
+fn dispatch_one_pen_action(
+    ctrl: &mut crate::AppController,
+    pane: crate::workspace::PaneId,
+    layout: PaneTapLayout,
+    action: StylusBarrelAction,
+    hover_xy: &mut Option<(crate::workspace::PaneId, f32, f32)>,
+    exited_pane: &mut Option<crate::workspace::PaneId>,
+) -> bool {
+    match action {
+        StylusBarrelAction::Hover { x_px, y_px, .. } => {
+            if !ctrl.stylus.radial_menu.open {
+                let (px, py) = window_pen_to_pane_coords(Point2D { x: x_px, y: y_px }, layout);
+                *hover_xy = Some((pane, px, py));
+            }
+            false
+        }
+        StylusBarrelAction::OpenRadialWheel { x_px, y_px, .. } => {
+            if is_modal_blocked(ctrl) {
+                ctrl.stylus.barrel_state.reset_radial();
+                return false;
+            }
+            let (px, py) = window_pen_to_pane_coords(Point2D { x: x_px, y: y_px }, layout);
+            ctrl.radial_pane = pane;
+            ctrl.stylus.radial_menu = RadialMenuState {
+                open: true,
+                center_x_px: px,
+                center_y_px: py,
+                active_tool: ctrl.stylus.active_tool,
+            };
+            true
+        }
+        StylusBarrelAction::StepRadialSlot { next_slot } => {
+            if let Some(slice) = RADIAL_SLICES.get(next_slot) {
+                ctrl.stylus.radial_menu.active_tool = slice.tool;
+            }
+            true
+        }
+        StylusBarrelAction::SwapToEraser { .. } => {
+            if is_modal_blocked(ctrl) {
+                return false;
+            }
+            ctrl.stylus.close_radial_menu();
+            crate::transform::cancel_active(ctrl);
+            ctrl.stylus.set_active_tool(SketchTool::Eraser);
+            ctrl.lasso_mode = crate::LassoMode::None;
+            true
+        }
+        StylusBarrelAction::RestoreTool { tool } => {
+            if tool != SketchTool::Eraser {
+                crate::point_eraser::clear_session_and_cursor(ctrl);
+            }
+            ctrl.stylus.set_active_tool(tool);
+            restore_lasso_mode(ctrl, tool);
+            true
+        }
+        StylusBarrelAction::PointerLeave { restore_tool } => {
+            let mut sync = false;
+            if let Some(tool) = restore_tool {
+                if tool != SketchTool::Eraser {
+                    crate::point_eraser::clear_session_and_cursor(ctrl);
+                }
+                ctrl.stylus.set_active_tool(tool);
+                restore_lasso_mode(ctrl, tool);
+                sync = true;
+            }
+            *exited_pane = Some(pane);
+            sync
+        }
+    }
+}
+
+/// Applies decoded [`StylusBarrelAction`] events onto `AppController` and `MainWindow`.
+/// Strictly dormant unless a real `PT_PEN` event arrived from the OS.
+#[cfg(target_os = "windows")]
+pub(crate) fn apply_win_pen_sample(
+    ctrl_rc: &std::rc::Rc<std::cell::RefCell<crate::AppController>>,
+    weak: &slint::Weak<crate::MainWindow>,
+    sample: WinPenSample,
+) {
+    let mut need_sync_ui = false;
+    let mut hover_xy: Option<(crate::workspace::PaneId, f32, f32)> = None;
+    let mut exited_pane: Option<crate::workspace::PaneId> = None;
+
+    {
+        let mut ctrl = ctrl_rc.borrow_mut();
+        let radial_status = if ctrl.stylus.radial_menu.open {
+            RadialWheelStatus::Open
+        } else {
+            RadialWheelStatus::Closed
+        };
+        let current_tool = ctrl.stylus.active_tool;
+        let actions = ctrl.stylus.barrel_state.on_pen_sample(
+            sample,
+            Instant::now(),
+            radial_status,
+            current_tool,
+            RADIAL_SLICE_COUNT,
+        );
+        if actions.is_empty() {
+            return;
+        }
+        let pane = ctrl.workspace.split.active_pane;
+        let layout = PaneTapLayout {
+            zen_mode: ctrl.workspace.zen_mode,
+            sidebar_open: ctrl.workspace.sidebar_open,
+            split_enabled: ctrl.workspace.split.enabled,
+            split_horizontal: ctrl.workspace.split.orientation
+                == kite_core_types::SplitOrientation::Horizontal,
+            is_secondary: pane == crate::workspace::PaneId::Secondary,
+            primary_pane_wh: ctrl.pane_viewports[0],
+        };
+        for action in actions {
+            need_sync_ui |= dispatch_one_pen_action(
+                &mut ctrl,
+                pane,
+                layout,
+                action,
+                &mut hover_xy,
+                &mut exited_pane,
+            );
+        }
+    }
+
+    if let Some(win) = weak.upgrade() {
+        if need_sync_ui {
+            let mut ctrl = ctrl_rc.borrow_mut();
+            if let Some(pane) = exited_pane {
+                if ctrl.transform.active.is_none() && ctrl.workspace.split.active_pane == pane {
+                    ctrl.transform.last_cursor_mode =
+                        crate::transform::SelectionCursorMode::Default;
+                }
+            }
+            if ctrl.stylus.radial_menu.open {
+                win.set_active_menu(-1);
+            }
+            ctrl.sync_ui(&win);
+            return;
+        }
+        // Fast overlay-only hover/leave path: zero PDF tile recomposition.
+        if let Some(pane) = exited_pane {
+            let mut ctrl = ctrl_rc.borrow_mut();
+            if ctrl.point_eraser.cursor_pane == pane {
+                crate::point_eraser::clear_cursor_on_exit(&mut ctrl);
+                crate::point_eraser::sync_ui_props(&ctrl, &win);
+            }
+            if ctrl.transform.active.is_none() && ctrl.workspace.split.active_pane == pane {
+                ctrl.transform.last_cursor_mode = crate::transform::SelectionCursorMode::Default;
+                crate::transform::sync_cursor_mode(&ctrl, &win);
+            }
+        } else if let Some((pane, px, py)) = hover_xy {
+            let mut ctrl = ctrl_rc.borrow_mut();
+            if crate::point_eraser::update_hover_cursor(&mut ctrl, pane, px, py) {
+                crate::point_eraser::sync_ui_props(&ctrl, &win);
+            } else {
+                crate::transform::update_hover_cursor(&mut ctrl, Some(&win), pane, px, py);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_pen_ffi {
+    use super::{
+        apply_win_pen_sample, WinPenEventKind, WinPenLiveSnapshot, WinPenSample, WIN_PEN_LIVE,
+        WIN_PT_PEN,
+    };
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
+    use std::ffi::c_void;
+    use std::rc::Rc;
+
+    const WM_KILLFOCUS: u32 = 0x0008;
+    const WM_NCDESTROY: u32 = 0x0082;
+    const WM_POINTERUPDATE: u32 = 0x0245;
+    const WM_POINTERDOWN: u32 = 0x0246;
+    const WM_POINTERUP: u32 = 0x0247;
+    const WM_POINTERENTER: u32 = 0x0249;
+    const WM_POINTERLEAVE: u32 = 0x024A;
+    const WM_POINTERCAPTURECHANGED: u32 = 0x024C;
+    const SUBCLASS_ID: usize = 0x4B50_454E; // "KPEN"
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct WinPoint {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct WinPointerInfo {
+        pointer_type: u32,
+        pointer_id: u32,
+        frame_id: u32,
+        pointer_flags: u32,
+        source_device: *mut c_void,
+        hwnd_target: *mut c_void,
+        pt_pixel_location: WinPoint,
+        pt_himetric_location: WinPoint,
+        pt_pixel_location_raw: WinPoint,
+        pt_himetric_location_raw: WinPoint,
+        dw_time: u32,
+        history_count: u32,
+        input_data: i32,
+        dw_key_states: u32,
+        performance_count: u64,
+        button_change_type: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct WinPointerPenInfo {
+        pointer_info: WinPointerInfo,
+        pen_flags: u32,
+        pen_mask: u32,
+        pressure: u32,
+        rotation: u32,
+        tilt_x: i32,
+        tilt_y: i32,
+    }
+
+    // Compile-time x64 Win32 ABI layout verification.
+    #[cfg(target_pointer_width = "64")]
+    const _: () = {
+        assert!(
+            std::mem::size_of::<WinPointerInfo>() == 96,
+            "Win32 x64 POINTER_INFO must be exactly 96 bytes"
+        );
+        assert!(
+            std::mem::size_of::<WinPointerPenInfo>() == 120,
+            "Win32 x64 POINTER_PEN_INFO must be exactly 120 bytes"
+        );
+    };
+
+    type SubclassProc =
+        unsafe extern "system" fn(*mut c_void, u32, usize, isize, usize, usize) -> isize;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetPointerType(pointer_id: u32, pointer_type: *mut u32) -> i32;
+        fn GetPointerPenInfo(pointer_id: u32, pen_info: *mut WinPointerPenInfo) -> i32;
+        fn ScreenToClient(hwnd: *mut c_void, lp_point: *mut WinPoint) -> i32;
+        fn GetDpiForWindow(hwnd: *mut c_void) -> u32;
+    }
+
+    #[link(name = "comctl32")]
+    unsafe extern "system" {
+        fn SetWindowSubclass(
+            hwnd: *mut c_void,
+            pfn_subclass: SubclassProc,
+            u_id_subclass: usize,
+            dw_ref_data: usize,
+        ) -> i32;
+        fn DefSubclassProc(hwnd: *mut c_void, u_msg: u32, w_param: usize, l_param: isize) -> isize;
+        fn RemoveWindowSubclass(
+            hwnd: *mut c_void,
+            pfn_subclass: SubclassProc,
+            u_id_subclass: usize,
+        ) -> i32;
+    }
+
+    struct PenHookContext {
+        ctrl: Rc<RefCell<crate::AppController>>,
+        weak: slint::Weak<crate::MainWindow>,
+        queue: VecDeque<WinPenSample>,
+        drain_scheduled: bool,
+    }
+
+    thread_local! {
+        static INSTALLED: Cell<bool> = const { Cell::new(false) };
+        static HOOK_CTX: RefCell<Option<PenHookContext>> = const { RefCell::new(None) };
+    }
+
+    fn decode_pt_pen(hwnd: *mut c_void, msg: u32, w_param: usize) -> Option<WinPenSample> {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Win32 GET_POINTERID_WPARAM is explicitly the low 16 bits of wParam"
+        )]
+        let pointer_id = (w_param & 0xFFFF) as u32;
+        let mut ptype: u32 = 0;
+        // SAFETY: `GetPointerType` writes a plain `u32` pointer type; fails cleanly on non-pen or 0 return.
+        if unsafe { GetPointerType(pointer_id, &raw mut ptype) } == 0 || ptype != WIN_PT_PEN {
+            return None;
+        }
+        let mut pen_info = WinPointerPenInfo {
+            pointer_info: WinPointerInfo {
+                pointer_type: 0,
+                pointer_id: 0,
+                frame_id: 0,
+                pointer_flags: 0,
+                source_device: std::ptr::null_mut(),
+                hwnd_target: std::ptr::null_mut(),
+                pt_pixel_location: WinPoint { x: 0, y: 0 },
+                pt_himetric_location: WinPoint { x: 0, y: 0 },
+                pt_pixel_location_raw: WinPoint { x: 0, y: 0 },
+                pt_himetric_location_raw: WinPoint { x: 0, y: 0 },
+                dw_time: 0,
+                history_count: 0,
+                input_data: 0,
+                dw_key_states: 0,
+                performance_count: 0,
+                button_change_type: 0,
+            },
+            pen_flags: 0,
+            pen_mask: 0,
+            pressure: 0,
+            rotation: 0,
+            tilt_x: 0,
+            tilt_y: 0,
+        };
+        // SAFETY: `pen_info` is a valid initialized x64 `POINTER_PEN_INFO` buffer (120 bytes).
+        if unsafe { GetPointerPenInfo(pointer_id, &raw mut pen_info) } == 0 {
+            // Win32 drivers sometimes tear down pointer info before delivering WM_POINTERLEAVE.
+            return matches!(msg, WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED)
+                .then(|| WinPenSample::from_raw_flags(0.0, 0.0, 0, 0, 0, WinPenEventKind::Leave));
+        }
+        if matches!(msg, WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED) {
+            return Some(WinPenSample::from_raw_flags(
+                0.0,
+                0.0,
+                0,
+                0,
+                0,
+                WinPenEventKind::Leave,
+            ));
+        }
+        let mut pt = pen_info.pointer_info.pt_pixel_location;
+        // SAFETY: `hwnd` is the subclassed window handle and `pt` is a valid stack `POINT`.
+        if unsafe { ScreenToClient(hwnd, &raw mut pt) } == 0 {
+            return None;
+        }
+        // SAFETY: `GetDpiForWindow` returns 0 if unavailable; fall back safely to 96 DPI (1.0x).
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "window DPI and client pixel coordinates fit comfortably within f32"
+        )]
+        let (x_px, y_px) = {
+            let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+            (pt.x as f32 / scale, pt.y as f32 / scale)
+        };
+        Some(WinPenSample::from_raw_flags(
+            x_px,
+            y_px,
+            pen_info.pointer_info.pointer_flags,
+            pen_info.pen_flags,
+            pen_info.pressure,
+            if msg == WM_POINTERLEAVE {
+                WinPenEventKind::Leave
+            } else {
+                WinPenEventKind::Active
+            },
+        ))
+    }
+
+    fn enqueue_pt_pen_sample(sample: WinPenSample) {
+        WIN_PEN_LIVE.with(|c| {
+            c.set(WinPenLiveSnapshot {
+                in_range: sample.in_range,
+                eraser: sample.in_range && sample.eraser_or_inverted,
+                barrel: sample.in_range && sample.barrel,
+                pressure_01: sample.pressure_01,
+            });
+        });
+
+        let should_schedule = HOOK_CTX.with(|slot| {
+            let Ok(mut guard) = slot.try_borrow_mut() else {
+                return false;
+            };
+            let Some(ctx) = guard.as_mut() else {
+                return false;
+            };
+            // Cap queue length to keep memory bounded under bursty digitizer reports.
+            if ctx.queue.len() >= 128 {
+                let _ = ctx.queue.pop_front();
+            }
+            ctx.queue.push_back(sample);
+            if ctx.drain_scheduled {
+                false
+            } else {
+                ctx.drain_scheduled = true;
+                true
+            }
+        });
+
+        if should_schedule {
+            type DrainBatch = (
+                Option<(
+                    Rc<RefCell<crate::AppController>>,
+                    slint::Weak<crate::MainWindow>,
+                )>,
+                Vec<WinPenSample>,
+            );
+            let _ = slint::invoke_from_event_loop(|| {
+                let (ctrl_weak, samples): DrainBatch = HOOK_CTX.with(|slot| {
+                    let Ok(mut guard) = slot.try_borrow_mut() else {
+                        return (None, Vec::new());
+                    };
+                    let Some(ctx) = guard.as_mut() else {
+                        return (None, Vec::new());
+                    };
+                    ctx.drain_scheduled = false;
+                    let batch: Vec<WinPenSample> = ctx.queue.drain(..).collect();
+                    (Some((Rc::clone(&ctx.ctrl), ctx.weak.clone())), batch)
+                });
+                if let Some((ctrl_rc, weak)) = ctrl_weak {
+                    for s in samples {
+                        apply_win_pen_sample(&ctrl_rc, &weak, s);
+                    }
+                }
+            });
+        }
+    }
+
+    unsafe extern "system" fn pen_subclass_proc(
+        hwnd: *mut c_void,
+        msg: u32,
+        w_param: usize,
+        l_param: isize,
+        u_id_subclass: usize,
+        _dw_ref_data: usize,
+    ) -> isize {
+        if matches!(
+            msg,
+            WM_POINTERENTER
+                | WM_POINTERUPDATE
+                | WM_POINTERDOWN
+                | WM_POINTERUP
+                | WM_POINTERLEAVE
+                | WM_POINTERCAPTURECHANGED
+        ) {
+            if let Some(sample) = decode_pt_pen(hwnd, msg, w_param) {
+                enqueue_pt_pen_sample(sample);
+            }
+        } else if msg == WM_KILLFOCUS {
+            // Clear live snapshot on focus loss so stale flags can never hijack mouse input.
+            let was_in_range = WIN_PEN_LIVE.with(|c| c.get().in_range);
+            if was_in_range {
+                enqueue_pt_pen_sample(WinPenSample::from_raw_flags(
+                    0.0,
+                    0.0,
+                    0,
+                    0,
+                    0,
+                    WinPenEventKind::Leave,
+                ));
+            }
+        } else if msg == WM_NCDESTROY {
+            WIN_PEN_LIVE.with(|c| c.set(WinPenLiveSnapshot::default()));
+            HOOK_CTX.with(|slot| {
+                let _ = slot.borrow_mut().take();
+            });
+            INSTALLED.with(|c| c.set(false));
+            // SAFETY: removing this exact subclass callback on WM_NCDESTROY.
+            let _ = unsafe { RemoveWindowSubclass(hwnd, pen_subclass_proc, u_id_subclass) };
+        }
+        // SAFETY: always forward every message unchanged so mouse/touch/winit are untouched.
+        unsafe { DefSubclassProc(hwnd, msg, w_param, l_param) }
+    }
+
+    pub(super) fn ensure_installed(
+        slint_win: &slint::Window,
+        ctrl_rc: &Rc<RefCell<crate::AppController>>,
+        weak: &slint::Weak<crate::MainWindow>,
+    ) {
+        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use slint::winit_030::WinitWindowAccessor;
+
+        if INSTALLED.with(Cell::get) {
+            return;
+        }
+        let hwnd_opt = slint_win
+            .with_winit_window(|w| {
+                let handle = w.window_handle().ok()?;
+                match handle.as_raw() {
+                    RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as *mut c_void),
+                    _ => None,
+                }
+            })
+            .flatten();
+        let Some(hwnd) = hwnd_opt else {
+            return;
+        };
+        HOOK_CTX.with(|slot| {
+            *slot.borrow_mut() = Some(PenHookContext {
+                ctrl: Rc::clone(ctrl_rc),
+                weak: weak.clone(),
+                queue: VecDeque::with_capacity(16),
+                drain_scheduled: false,
+            });
+        });
+        // SAFETY: `hwnd` is a live Win32 HWND on the UI thread; fails gracefully if return is 0.
+        let ok = unsafe { SetWindowSubclass(hwnd, pen_subclass_proc, SUBCLASS_ID, 0) };
+        if ok != 0 {
+            INSTALLED.with(|c| c.set(true));
+        } else {
+            HOOK_CTX.with(|slot| {
+                let _ = slot.borrow_mut().take();
+            });
+        }
+    }
+}
+
+/// Installs the dormant, `PT_PEN`-filtered Windows dynamic stylus subclass hook once.
+/// Zero-cost no-op on Linux/macOS and completely silent on non-stylus Windows devices.
+pub(crate) fn ensure_win_pen_hook(
+    slint_win: &slint::Window,
+    ctrl_rc: &std::rc::Rc<std::cell::RefCell<crate::AppController>>,
+    weak: &slint::Weak<crate::MainWindow>,
+) {
+    #[cfg(target_os = "windows")]
+    win_pen_ffi::ensure_installed(slint_win, ctrl_rc, weak);
+    #[cfg(not(target_os = "windows"))]
+    let _ = (slint_win, ctrl_rc, weak);
+}
+
+#[cfg(test)]
+mod dynamic_stylus_tests {
+    use super::*;
+
+    fn pen_hover(x: f32, y: f32, barrel: u32, eraser: u32) -> WinPenSample {
+        WinPenSample::from_raw_flags(
+            x,
+            y,
+            WIN_POINTER_FLAG_INRANGE,
+            barrel | eraser,
+            0,
+            WinPenEventKind::Active,
+        )
+    }
+
+    fn pen_contact(x: f32, y: f32, barrel: u32) -> WinPenSample {
+        WinPenSample::from_raw_flags(
+            x,
+            y,
+            WIN_POINTER_FLAG_INRANGE | WIN_POINTER_FLAG_INCONTACT,
+            barrel,
+            665,
+            WinPenEventKind::Active,
+        )
+    }
+
+    fn pen_leave(x: f32, y: f32) -> WinPenSample {
+        WinPenSample::from_raw_flags(x, y, 0, 0, 0, WinPenEventKind::Leave)
+    }
+
+    #[test]
+    fn single_barrel_press_while_closed_does_not_open_radial_wheel() {
+        let mut st = StylusBarrelState::default();
+        let t0 = Instant::now();
+        let a1 = st.on_pen_sample(
+            pen_hover(120.0, 140.0, WIN_PEN_FLAG_BARREL, 0),
+            t0,
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(
+            !a1.iter()
+                .any(|a| matches!(a, StylusBarrelAction::OpenRadialWheel { .. })),
+            "single barrel press must not pop radial wheel"
+        );
+    }
+
+    #[test]
+    fn double_barrel_press_within_400ms_opens_radial_at_slot_zero() {
+        let mut st = StylusBarrelState::default();
+        let t0 = Instant::now();
+        let _ = st.on_pen_sample(
+            pen_hover(200.0, 220.0, WIN_PEN_FLAG_BARREL, 0),
+            t0,
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        let _ = st.on_pen_sample(
+            pen_hover(200.0, 220.0, 0, 0),
+            t0 + Duration::from_millis(80),
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        let a2 = st.on_pen_sample(
+            pen_hover(204.0, 222.0, WIN_PEN_FLAG_BARREL, 0),
+            t0 + Duration::from_millis(320),
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(a2.iter().any(|a| matches!(
+            a,
+            StylusBarrelAction::OpenRadialWheel {
+                initial_slot: 0,
+                ..
+            }
+        )));
+        assert_eq!(st.highlighted_index(), 0);
+        assert!(st.consume_suppressed_contact());
+        assert!(!st.consume_suppressed_contact());
+    }
+
+    #[test]
+    fn double_barrel_press_over_400ms_apart_stays_closed() {
+        let mut st = StylusBarrelState::default();
+        let t0 = Instant::now();
+        let _ = st.on_pen_sample(
+            pen_hover(100.0, 100.0, WIN_PEN_FLAG_BARREL, 0),
+            t0,
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        let _ = st.on_pen_sample(
+            pen_hover(100.0, 100.0, 0, 0),
+            t0 + Duration::from_millis(120),
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        let a2 = st.on_pen_sample(
+            pen_hover(100.0, 100.0, WIN_PEN_FLAG_BARREL, 0),
+            t0 + Duration::from_millis(500),
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(
+            !a2.iter()
+                .any(|a| matches!(a, StylusBarrelAction::OpenRadialWheel { .. })),
+            "barrel presses spaced > 400 ms must NOT open radial wheel"
+        );
+    }
+
+    #[test]
+    fn barrel_held_continuously_counts_only_single_rising_edge() {
+        let mut st = StylusBarrelState::default();
+        let t0 = Instant::now();
+        for step in 0..8_u64 {
+            let actions = st.on_pen_sample(
+                pen_hover(150.0, 150.0, WIN_PEN_FLAG_BARREL, 0),
+                t0 + Duration::from_millis(step * 40),
+                RadialWheelStatus::Closed,
+                SketchTool::Ink,
+                RADIAL_SLICE_COUNT,
+            );
+            assert!(
+                !actions
+                    .iter()
+                    .any(|a| matches!(a, StylusBarrelAction::OpenRadialWheel { .. })),
+                "held barrel auto-repeat frame {step} must NOT trigger double-click"
+            );
+        }
+    }
+
+    #[test]
+    fn radial_open_steps_with_wrap_around_and_debounces_under_120ms() {
+        let mut st = StylusBarrelState::default();
+        let t0 = Instant::now();
+        let _ = st.on_pen_sample(
+            pen_hover(200.0, 200.0, WIN_PEN_FLAG_BARREL, 0),
+            t0,
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            4,
+        );
+        let _ = st.on_pen_sample(
+            pen_hover(200.0, 200.0, 0, 0),
+            t0 + Duration::from_millis(60),
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            4,
+        );
+        let _ = st.on_pen_sample(
+            pen_hover(200.0, 200.0, WIN_PEN_FLAG_BARREL, 0),
+            t0 + Duration::from_millis(200),
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            4,
+        );
+        assert_eq!(st.highlighted_index(), 0);
+
+        let _ = st.on_pen_sample(
+            pen_hover(200.0, 200.0, 0, 0),
+            t0 + Duration::from_millis(220),
+            RadialWheelStatus::Open,
+            SketchTool::Ink,
+            4,
+        );
+        let bounce = st.on_pen_sample(
+            pen_hover(200.0, 200.0, WIN_PEN_FLAG_BARREL, 0),
+            t0 + Duration::from_millis(250),
+            RadialWheelStatus::Open,
+            SketchTool::Ink,
+            4,
+        );
+        assert!(
+            !bounce
+                .iter()
+                .any(|a| matches!(a, StylusBarrelAction::StepRadialSlot { .. })),
+            "rapid barrel bounce < 120 ms must be debounced"
+        );
+
+        let mut offset_ms = 400_u64;
+        for expected in [1_usize, 2, 3, 0] {
+            let _ = st.on_pen_sample(
+                pen_hover(200.0, 200.0, 0, 0),
+                t0 + Duration::from_millis(offset_ms - 30),
+                RadialWheelStatus::Open,
+                SketchTool::Ink,
+                4,
+            );
+            let act = st.on_pen_sample(
+                pen_hover(200.0, 200.0, WIN_PEN_FLAG_BARREL, 0),
+                t0 + Duration::from_millis(offset_ms),
+                RadialWheelStatus::Open,
+                SketchTool::Ink,
+                4,
+            );
+            assert!(
+                act.iter().any(|a| matches!(
+                    a,
+                    StylusBarrelAction::StepRadialSlot { next_slot } if *next_slot == expected
+                )),
+                "expected step to slot {expected}, got {act:?}"
+            );
+            offset_ms += 200;
+        }
+    }
+
+    #[test]
+    fn barrel_press_while_in_contact_is_ignored() {
+        let mut st = StylusBarrelState::default();
+        let t0 = Instant::now();
+        let _ = st.on_pen_sample(
+            pen_contact(100.0, 100.0, WIN_PEN_FLAG_BARREL),
+            t0,
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        let _ = st.on_pen_sample(
+            pen_contact(110.0, 105.0, 0),
+            t0 + Duration::from_millis(60),
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        let a2 = st.on_pen_sample(
+            pen_contact(120.0, 110.0, WIN_PEN_FLAG_BARREL),
+            t0 + Duration::from_millis(160),
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(a2.is_empty(), "mid-stroke barrel press must be ignored");
+    }
+
+    #[test]
+    fn eraser_and_inverted_flags_stash_and_restore_previous_tool() {
+        let mut st = StylusBarrelState::default();
+        let t0 = Instant::now();
+        let swap = st.on_pen_sample(
+            pen_hover(80.0, 90.0, 0, WIN_PEN_FLAG_ERASER | WIN_PEN_FLAG_INVERTED),
+            t0,
+            RadialWheelStatus::Closed,
+            SketchTool::Arrow,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(swap.iter().any(|a| matches!(
+            a,
+            StylusBarrelAction::SwapToEraser {
+                previous_tool: SketchTool::Arrow
+            }
+        )));
+
+        let restore = st.on_pen_sample(
+            pen_hover(82.0, 92.0, 0, 0),
+            t0 + Duration::from_millis(200),
+            RadialWheelStatus::Closed,
+            SketchTool::Eraser,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(restore.iter().any(|a| matches!(
+            a,
+            StylusBarrelAction::RestoreTool {
+                tool: SketchTool::Arrow
+            }
+        )));
+    }
+
+    #[test]
+    fn pointer_leave_restores_mid_erase_tool_and_resets_barrel_state() {
+        let mut st = StylusBarrelState::default();
+        let t0 = Instant::now();
+        let _ = st.on_pen_sample(
+            pen_hover(100.0, 100.0, WIN_PEN_FLAG_BARREL, WIN_PEN_FLAG_ERASER),
+            t0,
+            RadialWheelStatus::Closed,
+            SketchTool::Box,
+            RADIAL_SLICE_COUNT,
+        );
+        let leave = st.on_pen_sample(
+            pen_leave(100.0, 100.0),
+            t0 + Duration::from_millis(80),
+            RadialWheelStatus::Closed,
+            SketchTool::Eraser,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(leave.iter().any(|a| matches!(
+            a,
+            StylusBarrelAction::PointerLeave {
+                restore_tool: Some(SketchTool::Box)
+            }
+        )));
+        assert!(!st.is_pen_in_range());
+
+        let reenter = st.on_pen_sample(
+            pen_hover(100.0, 100.0, WIN_PEN_FLAG_BARREL, 0),
+            t0 + Duration::from_millis(180),
+            RadialWheelStatus::Closed,
+            SketchTool::Box,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(
+            !reenter
+                .iter()
+                .any(|a| matches!(a, StylusBarrelAction::OpenRadialWheel { .. })),
+            "WM_POINTERLEAVE must reset transient barrel double-click state"
+        );
+    }
+
+    #[test]
+    fn window_pen_to_pane_coords_accounts_for_268px_sidebar_and_vertical_split_headers() {
+        let (x, y) = window_pen_to_pane_coords(
+            Point2D { x: 400.0, y: 500.0 },
+            PaneTapLayout {
+                zen_mode: false,
+                sidebar_open: true,
+                split_enabled: true,
+                split_horizontal: false,
+                is_secondary: true,
+                primary_pane_wh: (600.0, 300.0),
+            },
+        );
+        assert!((x - 132.0).abs() < 0.1);
+        assert!((y - 95.0).abs() < 0.1); // 500 - 44 - 28 - 300 - 5 - 28 = 95
+    }
+
+    #[test]
+    fn exact_400ms_and_120ms_boundaries_and_flag_combinations_work() {
+        // Exact 400 ms opens, 401 ms stays closed.
+        let mut st = StylusBarrelState::default();
+        let t0 = Instant::now();
+        let _ = st.on_pen_sample(
+            pen_hover(10.0, 10.0, WIN_PEN_FLAG_BARREL, 0),
+            t0,
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        let _ = st.on_pen_sample(
+            pen_hover(10.0, 10.0, 0, 0),
+            t0 + Duration::from_millis(50),
+            RadialWheelStatus::Closed,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(st
+            .on_pen_sample(
+                pen_hover(10.0, 10.0, WIN_PEN_FLAG_BARREL, 0),
+                t0 + Duration::from_millis(400),
+                RadialWheelStatus::Closed,
+                SketchTool::Ink,
+                RADIAL_SLICE_COUNT,
+            )
+            .iter()
+            .any(|a| matches!(a, StylusBarrelAction::OpenRadialWheel { .. })));
+
+        // Exact 119 ms debounced, 120 ms steps.
+        let _ = st.on_pen_sample(
+            pen_hover(10.0, 10.0, 0, 0),
+            t0 + Duration::from_millis(420),
+            RadialWheelStatus::Open,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(!st
+            .on_pen_sample(
+                pen_hover(10.0, 10.0, WIN_PEN_FLAG_BARREL, 0),
+                t0 + Duration::from_millis(519),
+                RadialWheelStatus::Open,
+                SketchTool::Ink,
+                RADIAL_SLICE_COUNT,
+            )
+            .iter()
+            .any(|a| matches!(a, StylusBarrelAction::StepRadialSlot { .. })));
+        let _ = st.on_pen_sample(
+            pen_hover(10.0, 10.0, 0, 0),
+            t0 + Duration::from_millis(519),
+            RadialWheelStatus::Open,
+            SketchTool::Ink,
+            RADIAL_SLICE_COUNT,
+        );
+        assert!(st
+            .on_pen_sample(
+                pen_hover(10.0, 10.0, WIN_PEN_FLAG_BARREL, 0),
+                t0 + Duration::from_millis(520),
+                RadialWheelStatus::Open,
+                SketchTool::Ink,
+                RADIAL_SLICE_COUNT,
+            )
+            .iter()
+            .any(|a| matches!(a, StylusBarrelAction::StepRadialSlot { next_slot: 1 })));
+    }
+
+    #[test]
+    fn secondbutton_and_single_eraser_or_inverted_flags_work() {
+        let t0 = Instant::now();
+        // SECONDBUTTON counts as barrel ONLY on contact, never on hover.
+        let sec_hover = WinPenSample::from_raw_flags(
+            10.0,
+            10.0,
+            WIN_POINTER_FLAG_INRANGE | WIN_POINTER_FLAG_SECONDBUTTON,
+            0,
+            0,
+            WinPenEventKind::Active,
+        );
+        assert!(!sec_hover.barrel);
+        let sec_contact = WinPenSample::from_raw_flags(
+            10.0,
+            10.0,
+            WIN_POINTER_FLAG_INRANGE | WIN_POINTER_FLAG_INCONTACT | WIN_POINTER_FLAG_SECONDBUTTON,
+            0,
+            512,
+            WinPenEventKind::Active,
+        );
+        assert!(sec_contact.barrel);
+        assert!((sec_contact.pressure_01.unwrap_or(0.0) - 0.5).abs() < 0.01);
+
+        // Single ERASER or INVERTED flag each trigger SwapToEraser; already-Eraser does not overwrite stash.
+        let mut es = StylusBarrelState::default();
+        assert!(es
+            .on_pen_sample(
+                pen_hover(5.0, 5.0, 0, WIN_PEN_FLAG_ERASER),
+                t0,
+                RadialWheelStatus::Closed,
+                SketchTool::Eraser,
+                RADIAL_SLICE_COUNT,
+            )
+            .iter()
+            .all(|a| !matches!(a, StylusBarrelAction::SwapToEraser { .. })));
+        let mut inv = StylusBarrelState::default();
+        assert!(inv
+            .on_pen_sample(
+                pen_hover(5.0, 5.0, 0, WIN_PEN_FLAG_INVERTED),
+                t0,
+                RadialWheelStatus::Closed,
+                SketchTool::Text,
+                RADIAL_SLICE_COUNT,
+            )
+            .iter()
+            .any(|a| matches!(
+                a,
+                StylusBarrelAction::SwapToEraser {
+                    previous_tool: SketchTool::Text
+                }
+            )));
     }
 }
