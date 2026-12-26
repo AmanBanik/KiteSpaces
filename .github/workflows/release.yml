@@ -23,6 +23,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ubuntu-22.04-glibc235
+          cache-on-failure: false
 
       - name: Install Linux graphics and packaging dependencies
         run: |
