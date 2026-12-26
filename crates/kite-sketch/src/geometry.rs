@@ -153,23 +153,10 @@ fn build_free_text_plan(
     font: SketchFontFamilyAlias,
     font_size_pt: f32,
     style: ResolvedStyle,
-    rng: &mut SplitMix64,
-    paths: &mut Vec<VectorPath>,
+    _rng: &mut SplitMix64,
+    _paths: &mut Vec<VectorPath>,
 ) -> TextLayoutPlan {
-    if let Some(fc) = style.fill_color {
-        if style.fill_style != FillStyle::None {
-            let poly = rect_corners(norm);
-            append_polygon_fill(
-                &poly,
-                fc,
-                style.fill_style,
-                style.stroke_width,
-                style.roughness,
-                rng,
-                paths,
-            );
-        }
-    }
+    // Plain text and converted STEM symbols never inherit closed-shape fills or hatches.
     fonts::layout_text(content, font, font_size_pt, style.stroke_color, norm)
 }
 

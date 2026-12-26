@@ -406,6 +406,9 @@ pub fn snap_ink_element_in_tab(
         .ok_or_else(|| MlError::InvalidInput("ink stroke has zero coordinates".to_owned()))?;
     let (bounds, font_size_pt) = tight_freetext_geometry(min_x, min_y, max_x, max_y);
 
+    let mut text_style = target_el.style;
+    text_style.fill = None;
+    text_style.fill_style = kite_sketch::FillStyle::None;
     let replacement = SketchElement {
         id: new_element_id,
         page_index: target_el.page_index,
@@ -416,7 +419,7 @@ pub fn snap_ink_element_in_tab(
             font: SketchFontFamily::Roboto,
             font_size_pt,
         },
-        style: target_el.style,
+        style: text_style,
     };
 
     // Push full pre-snap document so Ctrl+Z reverts to raw ink and Ctrl+Y redoes to snapped text.
@@ -571,6 +574,9 @@ fn apply_beautified_tokens(
                 }
                 let assigned_id = *next_element_id;
                 *next_element_id = next_element_id.saturating_add(1);
+                let mut text_style = lead_el.style.clone();
+                text_style.fill = None;
+                text_style.fill_style = kite_sketch::FillStyle::None;
                 new_text_elements.push(SketchElement {
                     id: assigned_id,
                     page_index: target_page,
@@ -581,7 +587,7 @@ fn apply_beautified_tokens(
                         font: SketchFontFamily::Roboto,
                         font_size_pt: effective_font_size_pt,
                     },
-                    style: lead_el.style.clone(),
+                    style: text_style,
                 });
             }
             BeautifiedTokenKind::PreservedRawInk {

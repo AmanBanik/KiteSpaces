@@ -158,28 +158,45 @@ fn median_sorted(values: &mut [f32]) -> f32 {
     values[values.len() / 2]
 }
 
-fn should_merge_strokes(a: PageRectPt, b: PageRectPt, ref_h: f32) -> bool {
+fn rect_span(r: PageRectPt) -> f32 {
+    rect_w(r).max(rect_h(r)).max(1.0)
+}
+
+fn should_merge_strokes(a: PageRectPt, b: PageRectPt, ref_span: f32) -> bool {
     let overlap_x = (a.right.min(b.right) - a.left.max(b.left)).max(0.0);
     let overlap_y = (a.bottom.min(b.bottom) - a.top.max(b.top)).max(0.0);
     let min_w = rect_w(a).min(rect_w(b)).max(1.0);
     let gap_x = (a.left.max(b.left) - a.right.min(b.right)).max(0.0);
     let gap_y = (a.top.max(b.top) - a.bottom.min(b.bottom)).max(0.0);
 
-    // 1. Overlapping crossbars/intersecting strokes (+, x, ħ, θ, φ, ψ, ≠, ×)
+    // 1. Overlapping crossbars/intersecting strokes (+, x, π, τ, θ, φ, ≠, ×)
     if overlap_x > 0.0 && overlap_y > 0.0 {
         return true;
     }
 
-    // 2. Stacked bars with shared horizontal footprint (=, ≤, ≥, ≈, ÷) or i/j diacritics
+    // 2. Stacked bars with shared horizontal footprint (=, ≤, ≥, ≈, ÷, gapped π/τ).
+    //    Tall stroke + flat bar requires a tighter vertical gap so fraction numerators
+    //    floating above a wide fraction bar stay separate from the bar.
     let x_ratio = overlap_x / min_w;
-    if x_ratio >= 0.35 && gap_y <= 0.55 * ref_h {
+    let a_flat = rect_h(a) <= 0.45 * rect_w(a);
+    let b_flat = rect_h(b) <= 0.45 * rect_w(b);
+    let both_flat = a_flat && b_flat;
+    let stacked_limit = if both_flat { 0.55 } else { 0.25 } * ref_span;
+    if x_ratio >= 0.35 && gap_y <= stacked_limit {
         return true;
     }
 
-    // 3. Tiny dot or crossbar centered above/across a taller stem (i, ħ top stroke, t crossbar)
-    let b_small = rect_h(b) < 0.35 * ref_h || rect_w(b) < 0.35 * ref_h;
-    let a_small = rect_h(a) < 0.35 * ref_h || rect_w(a) < 0.35 * ref_h;
-    (b_small || a_small) && gap_x <= 0.15 * ref_h && gap_y <= 0.55 * ref_h
+    // 3. Small dot (e.g., i/÷) directly above/beside a stem — require centroid proximity
+    //    so adjacent English word letters on a baseline stay isolated, and ignore wide bars
+    //    (e.g., fraction bars) that are merely thin vertically.
+    let b_dot = rect_span(b) < 0.35 * ref_span;
+    let a_dot = rect_span(a) < 0.35 * ref_span;
+    let cx_a = f32::midpoint(a.left, a.right);
+    let cx_b = f32::midpoint(b.left, b.right);
+    (b_dot || a_dot)
+        && gap_x <= 0.12 * ref_span
+        && gap_y <= 0.50 * ref_span
+        && (overlap_x > 0.0 || (cx_a - cx_b).abs() <= 0.65 * ref_span)
 }
 
 fn find_root(parent: &mut [usize], mut x: usize) -> usize {
@@ -230,8 +247,8 @@ fn cluster_ink_items(items: &[RawInkItem]) -> Result<Vec<StrokeCluster>, MlError
         return Ok(Vec::new());
     }
 
-    let mut heights: Vec<f32> = valid.iter().map(|i| rect_h(i.bounds)).collect();
-    let ref_h = median_sorted(&mut heights).clamp(14.0, 72.0);
+    let mut spans: Vec<f32> = valid.iter().map(|i| rect_span(i.bounds)).collect();
+    let ref_span = median_sorted(&mut spans).clamp(18.0, 72.0);
 
     // Union-find across spatially co-located strokes (supports arbitrary stroke drawing order).
     let n = valid.len();
@@ -239,7 +256,7 @@ fn cluster_ink_items(items: &[RawInkItem]) -> Result<Vec<StrokeCluster>, MlError
 
     for i in 0..n {
         for j in (i + 1)..n {
-            if should_merge_strokes(valid[i].bounds, valid[j].bounds, ref_h) {
+            if should_merge_strokes(valid[i].bounds, valid[j].bounds, ref_span) {
                 let ri = find_root(&mut parent, i);
                 let rj = find_root(&mut parent, j);
                 if ri != rj {
@@ -774,11 +791,48 @@ pub fn should_suppress_live_cluster(strokes: &[Vec<(f32, f32)>]) -> bool {
     if stroke_count == 1 && width > 4.5 * height && width > 64.0 {
         return true;
     }
-    // Multi-stroke horizontal word/signature (keeps wide 1-2 stroke `=`, `≈`, `→`, `∞` untouched).
-    if stroke_count >= 3 && width > 2.5 * height {
+    // Multi-stroke horizontal word/signature: suppress only when strokes form >= 3
+    // horizontally disjoint x-intervals (keeps wide 3-stroke `π`, `≠`, `≡` alive!).
+    if stroke_count >= 3 && width > 2.5 * height && count_disjoint_x_runs(strokes) >= 3 {
         return true;
     }
     false
+}
+
+fn count_disjoint_x_runs(strokes: &[Vec<(f32, f32)>]) -> usize {
+    let mut intervals: Vec<(f32, f32)> = strokes
+        .iter()
+        .filter_map(|s| {
+            let mut lx = f32::INFINITY;
+            let mut rx = f32::NEG_INFINITY;
+            for &(x, y) in s {
+                if x.is_finite() && y.is_finite() {
+                    lx = lx.min(x);
+                    rx = rx.max(x);
+                }
+            }
+            if lx.is_finite() {
+                Some((lx, rx))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if intervals.is_empty() {
+        return 0;
+    }
+    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut runs = 1_usize;
+    let mut cur_end = intervals[0].1;
+    for &(l, r) in intervals.iter().skip(1) {
+        if l > cur_end {
+            runs += 1;
+            cur_end = r;
+        } else {
+            cur_end = cur_end.max(r);
+        }
+    }
+    runs
 }
 
 /// Returns `true` for unambiguous STEM operators, relations, and calculus symbols that
@@ -809,9 +863,6 @@ fn is_unambiguous_math_op(symbol: &str) -> bool {
             | "√"
             | "∈"
             | "∉"
-            | "⊂"
-            | "∪"
-            | "∩"
             | "∀"
     )
 }
@@ -820,9 +871,9 @@ fn is_unambiguous_math_op(symbol: &str) -> bool {
 /// `AMAN`) *before* packing/replacement so isolated letters are never hijacked into
 /// STEM look-alikes (`B -> β`, `r -> -`).
 ///
-/// A horizontal baseline run of `>= 3` clusters spaced within `1.25x` median row height
+/// A horizontal baseline run of `>= 3` clusters spaced within `0.90x` median row height
 /// is forced back to raw ink (`confidence = 0.0`) iff it contains **zero** unambiguous
-/// math operators and fewer than `2/3` of its clusters were accepted as STEM symbols.
+/// math operators and at least one cluster was not accepted as a STEM symbol.
 fn suppress_word_runs_in_place(evaluated: &mut [EvaluatedCluster], min_conf: f32) {
     if evaluated.len() < 3 {
         return;
@@ -873,7 +924,7 @@ fn suppress_word_runs_in_place(evaluated: &mut [EvaluatedCluster], min_conf: f32
             .map(|&i| rect_h(evaluated[i].cluster.bounds))
             .collect();
         let row_med_h = median_sorted(&mut row_heights).clamp(16.0, 64.0);
-        let max_gap_x = 1.25 * row_med_h;
+        let max_gap_x = 0.90 * row_med_h;
 
         let mut run: Vec<usize> = vec![row_idxs[0]];
         for &idx in row_idxs.iter().skip(1) {
@@ -905,8 +956,9 @@ fn maybe_suppress_single_run(evaluated: &mut [EvaluatedCluster], run: &[usize], 
         .iter()
         .filter(|&&i| evaluated[i].confidence >= min_conf)
         .count();
-    // Suppress word run when fewer than 2/3 of letter slots matched STEM symbols.
-    if accepted_count * 3 < run.len() * 2 {
+    // Suppress entire word run when zero unambiguous math ops appear and ANY letter slot
+    // failed STEM recognition (cleanly blocks `man` = `π, ?, ∩` and `α man` = `α, π, ?, ∩`).
+    if accepted_count < run.len() {
         for &i in run {
             evaluated[i].confidence = 0.0;
         }
@@ -1076,6 +1128,16 @@ mod tests {
         ];
         suppress_word_runs_in_place(&mut october, 0.70);
         assert!(october.iter().all(|e| e.confidence == 0.0));
+
+        // `α man` where `m -> π`, `a -> ?`, `n -> ∩` (NO unambiguous math op!) -> entire run suppressed!
+        let mut alpha_man = vec![
+            make_ev(10.0, "α", 0.92),
+            make_ev(32.0, "π", 0.77),
+            make_ev(54.0, "", 0.0),
+            make_ev(76.0, "∩", 0.98),
+        ];
+        suppress_word_runs_in_place(&mut alpha_man, 0.70);
+        assert!(alpha_man.iter().all(|e| e.confidence == 0.0));
 
         // `α + β` -> unambiguous operator `+`, ALL kept!
         let mut math_expr = vec![

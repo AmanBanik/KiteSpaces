@@ -22,9 +22,10 @@ use kite_core_types::{PageIndex, PageRectPt, Point2D, Rgba8};
 use lopdf::dictionary;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use skrifa::instance::{LocationRef, Size};
-use skrifa::{FontRef, MetadataProvider};
+use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 
-use crate::fonts::{subset_font_for_glyphs, SubsetFontOutput};
+use crate::fonts::{font_bytes, subset_font_for_glyphs, SubsetFontOutput};
 use crate::geometry::build_render_plan;
 use crate::{
     ArrowHeadStyle, ElementRenderPlan, FillStyle, SketchDocument, SketchElement, SketchError,
@@ -139,6 +140,221 @@ struct SharedPdfFont {
     font_id: ObjectId,
 }
 
+fn family_subset_seed(family: SketchFontFamily) -> u64 {
+    match family {
+        SketchFontFamily::HandLettered => 1,
+        SketchFontFamily::Roboto => 2,
+        SketchFontFamily::Virgil => 3,
+        SketchFontFamily::FiraCode => 4,
+    }
+}
+
+/// Returns `true` when `text_plan` must be rendered as pure PDF vector outlines inside `/AP`
+/// (eliminating Acrobat `Cannot extract the embedded font` errors and missing-glyph `.notdef`
+/// for non-ASCII STEM symbols, `∝`, and `OTTO`/CFF `Virgil-Regular.otf`).
+fn should_emit_vector_text_outlines(text_plan: &TextLayoutPlan) -> bool {
+    text_plan.font == SketchFontFamily::Virgil
+        || text_plan.glyphs.iter().any(|g| !g.unicode.is_ascii())
+}
+
+struct PdfOutlinePen<'a> {
+    ops: &'a mut String,
+    page_box: PdfPageBox,
+    origin_x_pt: f32,
+    origin_y_pt: f32,
+    cur: (f32, f32),
+    emitted: usize,
+}
+
+impl OutlinePen for PdfOutlinePen<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        let (px, py) = self.page_box.to_pdf_point(Point2D {
+            x: self.origin_x_pt + x,
+            y: self.origin_y_pt - y,
+        });
+        let _ = writeln!(self.ops, "{px:.3} {py:.3} m");
+        self.cur = (x, y);
+        self.emitted += 1;
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        let (px, py) = self.page_box.to_pdf_point(Point2D {
+            x: self.origin_x_pt + x,
+            y: self.origin_y_pt - y,
+        });
+        let _ = writeln!(self.ops, "{px:.3} {py:.3} l");
+        self.cur = (x, y);
+        self.emitted += 1;
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        let (px, py) = self.cur;
+        let c1x = px + (2.0_f32 / 3.0_f32) * (cx0 - px);
+        let c1y = py + (2.0_f32 / 3.0_f32) * (cy0 - py);
+        let c2x = x + (2.0_f32 / 3.0_f32) * (cx0 - x);
+        let c2y = y + (2.0_f32 / 3.0_f32) * (cy0 - y);
+        self.curve_to(c1x, c1y, c2x, c2y, x, y);
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        let (x1, y1) = self.page_box.to_pdf_point(Point2D {
+            x: self.origin_x_pt + cx0,
+            y: self.origin_y_pt - cy0,
+        });
+        let (x2, y2) = self.page_box.to_pdf_point(Point2D {
+            x: self.origin_x_pt + cx1,
+            y: self.origin_y_pt - cy1,
+        });
+        let (x3, y3) = self.page_box.to_pdf_point(Point2D {
+            x: self.origin_x_pt + x,
+            y: self.origin_y_pt - y,
+        });
+        let _ = writeln!(
+            self.ops,
+            "{x1:.3} {y1:.3} {x2:.3} {y2:.3} {x3:.3} {y3:.3} c"
+        );
+        self.cur = (x, y);
+        self.emitted += 1;
+    }
+
+    fn close(&mut self) {
+        let _ = writeln!(self.ops, "h");
+    }
+}
+
+/// Emits pure stroked cubic-Bezier path for `∝` (`U+221D`, absent from all 4 bundled fonts),
+/// matching `crates/kite-ui/ui/ghost_pill.slint`.
+fn emit_propto_vector_ops(
+    ops: &mut String,
+    origin_x_pt: f32,
+    baseline_y_pt: f32,
+    font_size_pt: f32,
+    page_box: PdfPageBox,
+    color: Rgba8,
+    gs_registry: &mut ExtGStateRegistry,
+) {
+    let gs_name = gs_registry.intern(color.a, color.a);
+    let s = font_size_pt / 24.0_f32;
+    let top_y = baseline_y_pt - font_size_pt * 0.78_f32;
+    let map = |vx: f32, vy: f32| {
+        page_box.to_pdf_point(Point2D {
+            x: origin_x_pt + vx * s,
+            y: top_y + vy * s,
+        })
+    };
+    let (r, g, b) = (
+        f32::from(color.r) / 255.0,
+        f32::from(color.g) / 255.0,
+        f32::from(color.b) / 255.0,
+    );
+    let stroke_w = (font_size_pt * (2.1 / 14.0)).max(0.6);
+    let _ = writeln!(ops, "q");
+    let _ = writeln!(ops, "/{gs_name} gs");
+    let _ = writeln!(ops, "{r:.4} {g:.4} {b:.4} RG");
+    let _ = writeln!(ops, "{stroke_w:.3} w 1 J 1 j");
+    let (x0, y0) = map(21.0, 6.0);
+    let _ = writeln!(ops, "{x0:.3} {y0:.3} m");
+    let segs: [[(f32, f32); 3]; 6] = [
+        [(17.5, 6.0), (14.8, 9.4), (12.5, 12.0)],
+        [(10.2, 14.6), (8.1, 17.0), (5.5, 17.0)],
+        [(3.4, 17.0), (2.0, 15.1), (2.0, 12.0)],
+        [(2.0, 8.9), (3.4, 7.0), (5.5, 7.0)],
+        [(8.1, 7.0), (10.2, 9.4), (12.5, 12.0)],
+        [(14.8, 14.6), (17.5, 18.0), (21.0, 18.0)],
+    ];
+    for [c1, c2, end] in segs {
+        let (x1, y1) = map(c1.0, c1.1);
+        let (x2, y2) = map(c2.0, c2.1);
+        let (x3, y3) = map(end.0, end.1);
+        let _ = writeln!(ops, "{x1:.3} {y1:.3} {x2:.3} {y2:.3} {x3:.3} {y3:.3} c");
+    }
+    let _ = writeln!(ops, "S");
+    let _ = writeln!(ops, "Q");
+}
+
+fn emit_vector_text_outlines(
+    ops: &mut String,
+    text_plan: &TextLayoutPlan,
+    page_box: PdfPageBox,
+    gs_registry: &mut ExtGStateRegistry,
+) -> Result<(), SketchError> {
+    let primary_font = FontRef::new(font_bytes(text_plan.font))
+        .map_err(|e| SketchError::FontSubset(format!("font parse failed: {e}")))?;
+    let fallback_font = FontRef::new(font_bytes(SketchFontFamily::FiraCode))
+        .map_err(|e| SketchError::FontSubset(format!("FiraCode parse failed: {e}")))?;
+    let primary_cmap = primary_font.charmap();
+    let fallback_cmap = fallback_font.charmap();
+
+    let gs_name = gs_registry.intern(text_plan.color.a, text_plan.color.a);
+    let (r, g, b) = (
+        f32::from(text_plan.color.r) / 255.0,
+        f32::from(text_plan.color.g) / 255.0,
+        f32::from(text_plan.color.b) / 255.0,
+    );
+
+    let mut path_buf = String::with_capacity(text_plan.glyphs.len() * 192);
+    let mut total_emitted = 0_usize;
+    let mut propto_positions: Vec<(f32, f32)> = Vec::new();
+
+    for glyph in &text_plan.glyphs {
+        if glyph.unicode == '∝' {
+            propto_positions.push((glyph.x_pt, glyph.y_pt));
+            continue;
+        }
+        let outline_opt = primary_cmap
+            .map(glyph.unicode)
+            .and_then(|gid| primary_font.outline_glyphs().get(gid))
+            .or_else(|| {
+                fallback_cmap
+                    .map(glyph.unicode)
+                    .and_then(|gid| fallback_font.outline_glyphs().get(gid))
+            })
+            .or_else(|| {
+                primary_font
+                    .outline_glyphs()
+                    .get(GlyphId::new(u32::from(glyph.original_gid)))
+            });
+        let Some(outline) = outline_opt else {
+            continue;
+        };
+        let mut pen = PdfOutlinePen {
+            ops: &mut path_buf,
+            page_box,
+            origin_x_pt: glyph.x_pt,
+            origin_y_pt: glyph.y_pt,
+            cur: (0.0, 0.0),
+            emitted: 0,
+        };
+        let settings =
+            DrawSettings::unhinted(Size::new(text_plan.font_size_pt), LocationRef::default());
+        let _ = outline.draw(settings, &mut pen);
+        total_emitted += pen.emitted;
+    }
+
+    if total_emitted > 0 {
+        let _ = writeln!(ops, "q");
+        let _ = writeln!(ops, "/{gs_name} gs");
+        let _ = writeln!(ops, "{r:.4} {g:.4} {b:.4} rg");
+        ops.push_str(&path_buf);
+        let _ = writeln!(ops, "f");
+        let _ = writeln!(ops, "Q");
+    }
+
+    for (ox, oy) in propto_positions {
+        emit_propto_vector_ops(
+            ops,
+            ox,
+            oy,
+            text_plan.font_size_pt,
+            page_box,
+            text_plan.color,
+            gs_registry,
+        );
+    }
+
+    Ok(())
+}
+
 fn collect_shared_fonts_for_document(
     pdf_doc: &mut Document,
     doc_annotations: &SketchDocument,
@@ -147,7 +363,7 @@ fn collect_shared_fonts_for_document(
     for element in &doc_annotations.elements {
         let plan = build_render_plan(element);
         if let Some(text_plan) = plan.text {
-            if !text_plan.glyphs.is_empty() {
+            if !text_plan.glyphs.is_empty() && !should_emit_vector_text_outlines(&text_plan) {
                 let entry = glyphs_by_family.entry(text_plan.font).or_default();
                 for g in text_plan.glyphs {
                     entry.push((g.original_gid, g.unicode));
@@ -159,7 +375,8 @@ fn collect_shared_fonts_for_document(
     let mut shared = HashMap::with_capacity(glyphs_by_family.len());
     for (family, pairs) in glyphs_by_family {
         let subset = subset_font_for_glyphs(family, &pairs)?;
-        let font_id = embed_subset_type0_font(pdf_doc, 1, family, &subset)?;
+        let font_id =
+            embed_subset_type0_font(pdf_doc, family_subset_seed(family), family, &subset)?;
         shared.insert(family, SharedPdfFont { subset, font_id });
     }
     Ok(shared)
@@ -653,7 +870,9 @@ fn build_appearance_stream(
     let mut embedded_font_id: Option<ObjectId> = None;
     if let Some(text_plan) = &plan.text {
         if !text_plan.glyphs.is_empty() {
-            if let Some(shared) = shared_fonts.get(&text_plan.font) {
+            if should_emit_vector_text_outlines(text_plan) {
+                emit_vector_text_outlines(&mut ops, text_plan, page_box, &mut gs_registry)?;
+            } else if let Some(shared) = shared_fonts.get(&text_plan.font) {
                 embedded_font_id = Some(shared.font_id);
                 emit_text_ops(
                     &mut ops,
@@ -1074,7 +1293,12 @@ fn compute_pdf_bbox(plan: &ElementRenderPlan, page_box: PdfPageBox) -> [f32; 4] 
         let pad_v = finite_or_zero(text.font_size_pt).max(1.0);
         for glyph in &text.glyphs {
             bbox.left = bbox.left.min(glyph.x_pt);
-            bbox.right = bbox.right.max(glyph.x_pt + glyph.advance_pt);
+            let advance = if glyph.unicode == '∝' {
+                glyph.advance_pt.max(pad_v)
+            } else {
+                glyph.advance_pt
+            };
+            bbox.right = bbox.right.max(glyph.x_pt + advance);
             bbox.top = bbox.top.min(glyph.y_pt - pad_v);
             bbox.bottom = bbox.bottom.max(glyph.y_pt + pad_v * 0.4);
         }
@@ -1833,8 +2057,13 @@ mod tests {
                     let content = s.get_plain_content().unwrap_or_default();
                     let ops_str = String::from_utf8_lossy(&content);
                     assert!(
-                        ops_str.contains("BT\n/F1 ") && ops_str.contains(" Tj\nET"),
-                        "text /AP stream must emit BT /F1 ... Tj ET: {ops_str}"
+                        ops_str.contains(" m\n")
+                            && (ops_str.contains(" c\n") || ops_str.contains(" l\n")),
+                        "Unicode text /AP stream must emit vector outline paths: {ops_str}"
+                    );
+                    assert!(
+                        !ops_str.contains("BT\n/F1 "),
+                        "Unicode text /AP stream must not emit embedded font operators: {ops_str}"
                     );
 
                     let resources = s
@@ -1843,32 +2072,10 @@ mod tests {
                         .and_then(Object::as_dict);
                     assert!(resources.is_ok(), "/AP stream must have /Resources");
                     if let Ok(res_dict) = resources {
-                        let f1_ref = res_dict
-                            .get_deref(b"Font", pdf_doc)
-                            .and_then(Object::as_dict)
-                            .and_then(|f| f.get(b"F1"))
-                            .and_then(Object::as_reference);
-                        assert!(f1_ref.is_ok(), "/Resources /Font /F1 must exist");
-                        if let Ok(f1_id) = f1_ref {
-                            let f1_dict = pdf_doc.get_dictionary(f1_id);
-                            assert!(f1_dict.is_ok(), "F1 font dictionary must exist");
-                            if let Ok(fd) = f1_dict {
-                                assert_eq!(
-                                    fd.get(b"Subtype").and_then(Object::as_name).ok(),
-                                    Some(b"Type0".as_slice()),
-                                    "embedded font must be Type0"
-                                );
-                                assert_eq!(
-                                    fd.get(b"Encoding").and_then(Object::as_name).ok(),
-                                    Some(b"Identity-H".as_slice()),
-                                    "Type0 font must use Identity-H encoding"
-                                );
-                                assert!(
-                                    fd.has(b"ToUnicode") && fd.has(b"DescendantFonts"),
-                                    "Type0 font must include /ToUnicode and /DescendantFonts"
-                                );
-                            }
-                        }
+                        assert!(
+                            !res_dict.has(b"Font"),
+                            "Unicode text /AP stream must not embed /Font (avoids Acrobat extraction error)"
+                        );
                     }
                 }
             }
@@ -3206,5 +3413,104 @@ mod tests {
             }
         }
         let _ = engine.close_document(doc_id);
+    }
+
+    #[test]
+    fn stem_symbols_export_as_pure_vector_ap_outlines_with_unicode_contents() {
+        let raw_pdf = build_rotated_test_pdf([0.0, 0.0, 612.0, 792.0], None, &[None]);
+        let mut pdf_doc = Document::load_mem(&raw_pdf).expect("load minimal pdf");
+        let mut sketch = SketchDocument::new();
+        for (idx, sym) in ["α", "θ", "∝"].iter().enumerate() {
+            let x = 80.0 + f32::from(u8::try_from(idx).unwrap_or(0)) * 60.0;
+            sketch.add_element(SketchElement {
+                id: u64::try_from(idx + 1).unwrap_or(1),
+                page_index: 0,
+                seed: 42,
+                kind: SketchKind::FreeText {
+                    bounds: PageRectPt {
+                        left: x,
+                        top: 120.0,
+                        right: x + 36.0,
+                        bottom: 160.0,
+                    },
+                    text: (*sym).to_owned(),
+                    font: SketchFontFamily::HandLettered,
+                    font_size_pt: 28.0,
+                },
+                style: SketchStyle {
+                    stroke: Rgba8::new(15, 23, 42, 255),
+                    fill: Some(Rgba8::new(220, 38, 38, 128)),
+                    fill_style: FillStyle::Hachure,
+                    ..SketchStyle::default()
+                },
+            });
+        }
+
+        save_annotations_to_pdf_document(&mut pdf_doc, &sketch)
+            .expect("vector outline /AP export must succeed");
+
+        let page_id = pdf_doc.get_pages().get(&1).copied().expect("page 1");
+        let page = pdf_doc
+            .get_object(page_id)
+            .and_then(Object::as_dict)
+            .expect("page dict");
+        let annots = page
+            .get(b"Annots")
+            .and_then(Object::as_array)
+            .expect("annots array");
+        assert_eq!(annots.len(), 3);
+
+        for (idx, expected) in ["α", "θ", "∝"].iter().enumerate() {
+            let annot_id = annots[idx].as_reference().expect("annot ref");
+            let annot = pdf_doc
+                .get_object(annot_id)
+                .and_then(Object::as_dict)
+                .expect("annot dict");
+            let ap = annot.get(b"AP").and_then(Object::as_dict).expect("AP dict");
+            let n_id = ap
+                .get(b"N")
+                .and_then(Object::as_reference)
+                .expect("AP/N ref");
+            let stream = pdf_doc
+                .get_object(n_id)
+                .and_then(Object::as_stream)
+                .expect("AP/N stream");
+
+            // Zero embedded font dependency for STEM glyphs (eliminates Acrobat font error).
+            if let Ok(res) = stream.dict.get(b"Resources").and_then(Object::as_dict) {
+                assert!(
+                    !res.has(b"Font"),
+                    "STEM symbol {expected} must NOT embed /Font inside /AP"
+                );
+            }
+
+            let decompressed = stream
+                .decompressed_content()
+                .unwrap_or_else(|_| stream.content.clone());
+            let content = String::from_utf8_lossy(&decompressed);
+            assert!(
+                content.contains(" m\n") && content.contains(" c\n"),
+                "expected vector Bezier ops for {expected}"
+            );
+            assert!(
+                !content.contains("0.8627 0.1490"),
+                "FreeText fill bleed must NOT paint red hatch box behind {expected}"
+            );
+
+            // Verify /Contents preserves exact Unicode symbol for search/comments.
+            let raw_contents = annot
+                .get(b"Contents")
+                .and_then(Object::as_str)
+                .expect("Contents bytes");
+            assert!(raw_contents.len() >= 4 && raw_contents[0] == 0xFE && raw_contents[1] == 0xFF);
+            let units: Vec<u16> = raw_contents[2..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
+            let decoded = String::from_utf16(&units).expect("UTF-16BE Contents");
+            assert_eq!(decoded, *expected);
+        }
     }
 }

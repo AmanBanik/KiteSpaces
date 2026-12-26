@@ -12,8 +12,8 @@ use std::time::Instant;
 
 use kite_core_types::{
     DocId, EngineError, OutlineNode, PageIndex, PageRectPt, PdfLinkTarget, PdfPageLink,
-    PinSnippetSpec, Point2D, ReadingMode, RenderPreset, Rgba8, TextCharBox, TextSearchHit,
-    ZoomMode, MAX_ZOOM_PCT, MIN_ZOOM_PCT,
+    PinSnippetSpec, Point2D, ReadingMode, RenderPreset, TextCharBox, TextSearchHit, ZoomMode,
+    MAX_ZOOM_PCT, MIN_ZOOM_PCT,
 };
 use kite_crypto::{validate_and_wrap, CryptoError, EncryptOptions, PdfPermissions, ProtectionMode};
 use kite_pdf_engine::{PdfEngine, PdfEngineConfig};
@@ -23,7 +23,7 @@ use kite_sketch::{
 };
 use kite_utils::{ExportImageFormat, PageSizePreset, PptxExportMode};
 use slint::language::{DragAction, PointerEvent, PointerEventButton, PointerEventKind};
-use slint::{Color, Image, ModelRc, SharedString, VecModel};
+use slint::{Image, ModelRc, SharedString, VecModel};
 use thiserror::Error;
 use tracing::{info, warn};
 use zeroize::{Zeroize as _, Zeroizing};
@@ -38,7 +38,9 @@ pub mod ml_bridge;
 pub mod multi_select;
 pub mod os_integration;
 pub mod perf_state;
+pub mod point_eraser;
 pub mod print;
+pub mod selection_menu;
 pub mod sketch_bridge;
 pub mod snappy_controller;
 pub mod snappy_ghost;
@@ -47,6 +49,7 @@ pub mod startup;
 pub mod stylus;
 pub mod theme_contrast;
 pub mod toolkit_bridge;
+pub mod transform;
 pub mod workspace;
 pub mod zoom;
 
@@ -356,6 +359,8 @@ pub(crate) struct AppController {
     zen_pill_timer: Option<slint::Timer>,
     ghost: snappy_ghost::GhostUiState,
     multi_select: multi_select::MultiSelectState,
+    transform: transform::TransformState,
+    point_eraser: point_eraser::PointEraserState,
     last_down_pointer_kind: stylus::PointerKind,
     tile_image_cache: TileImageCache,
     zoom_debounce: ZoomDebounceState,
@@ -455,6 +460,8 @@ impl AppController {
             zen_pill_timer: None,
             ghost: snappy_ghost::GhostUiState::default(),
             multi_select: multi_select::MultiSelectState::default(),
+            transform: transform::TransformState::default(),
+            point_eraser: point_eraser::PointEraserState::default(),
             last_down_pointer_kind: stylus::PointerKind::Mouse,
             tile_image_cache: TileImageCache::default(),
             zoom_debounce: ZoomDebounceState::default(),
@@ -1245,6 +1252,15 @@ impl AppController {
             tab.rotation_steps_cw,
             &mut live_ui,
         );
+        transform::append_handles_for_pane(
+            self,
+            pane,
+            &tab.annotations,
+            layouts,
+            viewport,
+            tab.rotation_steps_cw,
+            &mut live_ui,
+        );
         (
             sketch_overlay.paths.iter().map(bridge_path_to_ui).collect(),
             sketch_overlay.texts.iter().map(bridge_text_to_ui).collect(),
@@ -1424,6 +1440,7 @@ impl AppController {
         self.sync_secondary_pane_ui(window);
         snappy_ghost::sync_ghost_to_window(self, window);
         multi_select::sync_ui_props(self, window);
+        point_eraser::sync_ui_props(self, window);
         self.sync_active_tab_panel(window);
         self.sync_modal_dialogs(window);
         self.checkpoint_active_session_if_needed();
@@ -2643,6 +2660,8 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     }
     snappy_ghost::wire_ghost_callbacks(window, controller, &weak_win);
     multi_select::wire_callbacks(window, controller, &weak_win);
+    selection_menu::wire_callbacks(window, controller, &weak_win);
+    point_eraser::wire_callbacks(window, controller, &weak_win);
 
     {
         let ctrl_rc = Rc::clone(controller);
@@ -3232,8 +3251,15 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let ctrl_rc = Rc::clone(controller);
         let weak = weak_win.clone();
         window.on_pointer_input(move |pane_id, event, x_px, y_px| {
-            let _ =
-                handle_slint_pointer_event(&ctrl_rc, index_to_pane(pane_id), &event, x_px, y_px);
+            let win_opt = weak.upgrade();
+            let _ = handle_slint_pointer_event(
+                &ctrl_rc,
+                win_opt.as_ref(),
+                index_to_pane(pane_id),
+                &event,
+                x_px,
+                y_px,
+            );
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
@@ -3247,8 +3273,15 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
             } else {
                 MoveButtonState::Hovering
             };
-            if handle_slint_pointer_move(&ctrl_rc, index_to_pane(pane_id), x_px, y_px, state) {
+            let pane = index_to_pane(pane_id);
+            if handle_slint_pointer_move(&ctrl_rc, pane, x_px, y_px, state) {
                 sync_weak_ui(&ctrl_rc, &weak);
+            } else if state == MoveButtonState::Hovering
+                && point_eraser::update_hover_cursor(&mut ctrl_rc.borrow_mut(), pane, x_px, y_px)
+            {
+                if let Some(win) = weak.upgrade() {
+                    point_eraser::sync_ui_props(&ctrl_rc.borrow(), &win);
+                }
             }
         });
     }
@@ -3900,35 +3933,10 @@ fn usize_to_i32_saturating(val: usize) -> i32 {
     i32::try_from(val).unwrap_or(i32::MAX)
 }
 
-fn rgba8_to_slint_color(c: Rgba8) -> Color {
-    Color::from_argb_u8(c.a, c.r, c.g, c.b)
-}
-
-fn bridge_path_to_ui(p: &crate::sketch_bridge::UiSketchPath) -> UiSketchPath {
-    UiSketchPath {
-        commands: SharedString::from(p.path_data.as_str()),
-        stroke_color: rgba8_to_slint_color(p.stroke_color),
-        stroke_width: p.stroke_width_px,
-        has_stroke: p.stroke_width_px > 0.0 && p.stroke_color.a > 0,
-        fill_color: p
-            .fill_color
-            .map_or_else(|| Color::from_argb_u8(0, 0, 0, 0), rgba8_to_slint_color),
-        has_fill: p.fill_color.is_some_and(|c| c.a > 0),
-    }
-}
-
-fn bridge_text_to_ui(t: &crate::sketch_bridge::UiSketchText) -> UiSketchText {
-    UiSketchText {
-        text: SharedString::from(t.text.as_str()),
-        x: t.x_px,
-        y: t.y_px,
-        width: t.width_px,
-        height: t.height_px,
-        font_size: t.font_size_px,
-        hand_lettered: t.font_family == SketchFontFamily::HandLettered,
-        color: rgba8_to_slint_color(t.color),
-    }
-}
+use transform::{
+    bridge_path_to_ui, bridge_text_to_ui, classify_slint_pointer_kind,
+    convert_page_rect_to_highlight, HardwareNibState,
+};
 
 fn save_active_tab_pdf(ctrl_rc: &Rc<RefCell<AppController>>, target: SaveTarget) {
     let snapshot = {
@@ -4039,32 +4047,9 @@ fn delete_selected_active_tab(ctrl_rc: &Rc<RefCell<AppController>>) -> bool {
     deleted
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HardwareNibState {
-    Inactive,
-    Active,
-}
-
-fn classify_slint_pointer_kind(event: &PointerEvent, nib: HardwareNibState) -> PointerKind {
-    if nib == HardwareNibState::Active && event.touch_finger_id == 0 {
-        return match event.button {
-            PointerEventButton::Right | PointerEventButton::Other => PointerKind::PenBarrel,
-            PointerEventButton::Back => PointerKind::PenEraser,
-            _ => PointerKind::PenNib,
-        };
-    }
-    if event.touch_finger_id > 0 {
-        return PointerKind::Touch;
-    }
-    match event.button {
-        PointerEventButton::Right | PointerEventButton::Other => PointerKind::PenBarrel,
-        PointerEventButton::Back => PointerKind::PenEraser,
-        _ => PointerKind::Mouse,
-    }
-}
-
 fn handle_slint_pointer_event(
     ctrl_rc: &Rc<RefCell<AppController>>,
+    win: Option<&MainWindow>,
     pane: PaneId,
     event: &PointerEvent,
     x_px: f32,
@@ -4117,6 +4102,12 @@ fn handle_slint_pointer_event(
         }
     }
 
+    if matches!(phase, PointerPhase::Up | PointerPhase::Cancel)
+        && (transform::handle_pointer_event(&mut ctrl, pane, phase, x_px, y_px)
+            || point_eraser::handle_pointer_event(&mut ctrl, pane, phase, x_px, y_px))
+    {
+        return true;
+    }
     if ctrl.stylus.active_tool == SketchTool::Browse && kind == PointerKind::Mouse {
         return handle_browse_mouse_event(&mut ctrl, pane, phase, event.button, x_px, y_px);
     }
@@ -4129,6 +4120,24 @@ fn handle_slint_pointer_event(
         ctrl.ghost.dismiss_active_on_draw();
         ctrl.last_down_pointer_kind = kind;
     }
+    if phase == PointerPhase::Down && kind == PointerKind::PenBarrel {
+        if selection_menu::try_open_on_secondary(
+            &mut ctrl,
+            win,
+            pane,
+            x_px,
+            y_px,
+            selection_menu::SecondaryTrigger::RightClickOrBarrel,
+        ) {
+            return true;
+        }
+        ctrl.radial_pane = pane;
+    } else if kind != PointerKind::PenEraser
+        && (transform::handle_pointer_event(&mut ctrl, pane, phase, x_px, y_px)
+            || point_eraser::handle_pointer_event(&mut ctrl, pane, phase, x_px, y_px))
+    {
+        return true;
+    }
     if ctrl.stylus.active_tool == SketchTool::MultiSelect && kind != PointerKind::PenBarrel {
         let shift = if event.modifiers.shift {
             multi_select::ShiftModifier::Held
@@ -4136,9 +4145,6 @@ fn handle_slint_pointer_event(
             multi_select::ShiftModifier::Up
         };
         return multi_select::handle_pointer_event(&mut ctrl, pane, phase, shift, x_px, y_px);
-    }
-    if phase == PointerPhase::Down && kind == PointerKind::PenBarrel {
-        ctrl.radial_pane = pane;
     }
 
     dispatch_pointer_sample(&mut ctrl, pane, kind, phase, x_px, y_px)
@@ -4314,7 +4320,10 @@ fn handle_slint_pointer_move(
 
     let kind = ctrl.last_pointer_kind;
     ctrl.active_pointer_pane = pane;
-    if multi_select::handle_move_if_active(&mut ctrl, pane, x_px, y_px) {
+    if transform::handle_move_if_active(&mut ctrl, pane, x_px, y_px)
+        || point_eraser::handle_move_if_active(&mut ctrl, pane, x_px, y_px)
+        || multi_select::handle_move_if_active(&mut ctrl, pane, x_px, y_px)
+    {
         return true;
     }
     let _ = dispatch_pointer_sample(&mut ctrl, pane, kind, PointerPhase::Move, x_px, y_px);
@@ -4737,6 +4746,9 @@ fn commit_pending_text_styled(
         bottom: pending.anchor_pt.y + 44.0,
     };
 
+    let mut text_style = style;
+    text_style.fill = None;
+    text_style.fill_style = kite_sketch::FillStyle::None;
     if let Some(tab) = ctrl.workspace.tab_for_pane_mut(target_pane) {
         tab.undo_redo.push_snapshot(&tab.annotations);
         tab.annotations.add_element(SketchElement {
@@ -4749,48 +4761,11 @@ fn commit_pending_text_styled(
                 font,
                 font_size_pt,
             },
-            style,
+            style: text_style,
         });
         tab.dirty = true;
     }
     ctrl.next_element_id = ctrl.next_element_id.saturating_add(1);
-}
-
-fn convert_page_rect_to_highlight(
-    layout: &PageLayoutRect,
-    rotation_steps_cw: u8,
-    rect: PageRectPt,
-    kind: i32,
-) -> UiHighlightRect {
-    let p0 = page_pt_to_viewport_px_2d(
-        layout,
-        0.0,
-        0.0,
-        rotation_steps_cw,
-        Point2D {
-            x: rect.left,
-            y: rect.top,
-        },
-    );
-    let p1 = page_pt_to_viewport_px_2d(
-        layout,
-        0.0,
-        0.0,
-        rotation_steps_cw,
-        Point2D {
-            x: rect.right,
-            y: rect.bottom,
-        },
-    );
-    let x = p0.x.min(p1.x);
-    let y = p0.y.min(p1.y);
-    UiHighlightRect {
-        x,
-        y,
-        width: (p0.x - p1.x).abs().max(2.0),
-        height: (p0.y - p1.y).abs().max(2.0),
-        kind,
-    }
 }
 
 fn try_open_editable_text_at(ctrl: &mut AppController, pane: PaneId, x_px: f32, y_px: f32) -> bool {
@@ -5961,6 +5936,20 @@ fn install_hardware_touch_hook(window: &MainWindow, controller: &Rc<RefCell<AppC
                             primary_pane_wh: ctrl.pane_viewports[0],
                         };
                         let (lx, ly) = stylus::window_tap_to_pane_coords(c, layout);
+                        let win_opt = weak_win.upgrade();
+                        if selection_menu::try_open_on_secondary(
+                            &mut ctrl,
+                            win_opt.as_ref(),
+                            pane,
+                            lx,
+                            ly,
+                            selection_menu::SecondaryTrigger::TwoFingerTap,
+                        ) {
+                            if let Some(win) = win_opt {
+                                ctrl.sync_ui(&win);
+                            }
+                            return EventResult::Propagate;
+                        }
                         let opening = !ctrl.stylus.radial_menu.open;
                         if opening {
                             stylus::record_two_finger_radial_open();
@@ -5972,7 +5961,7 @@ fn install_hardware_touch_hook(window: &MainWindow, controller: &Rc<RefCell<AppC
                             center_y_px: ly,
                             active_tool: ctrl.stylus.active_tool,
                         };
-                        if let Some(win) = weak_win.upgrade() {
+                        if let Some(win) = win_opt {
                             if opening {
                                 win.set_active_menu(-1);
                             }

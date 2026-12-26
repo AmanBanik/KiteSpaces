@@ -78,6 +78,14 @@ export component MainWindow inherits Window {
     in property <bool> ghost-has-alt: false;
     in property <int> multi-select-mode: 0;
     in property <bool> multi-select-has-group: false;
+    in property <bool> sel-menu-has-ink: false;
+    in property <bool> sel-menu-has-text: false;
+    property <int> sel-menu-pending-open: -1;
+    in property <int> eraser-mode: 0;
+    in property <bool> eraser-cursor-visible: false;
+    in property <float> eraser-cursor-x: 0;
+    in property <float> eraser-cursor-y: 0;
+    in property <float> eraser-cursor-size: 16;
     in-out property <bool> annotate-open: false;
     in-out property <bool> space-pan-held: false;
     property <int> prev-tool-before-space: 0;
@@ -255,6 +263,8 @@ export component MainWindow inherits Window {
     callback set-multi-select-mode(int);
     callback convert-selected-group();
     callback delete-selected-group();
+    callback sel-menu-action(int);
+    callback set-eraser-mode(int);
 
     callback select-sidebar-section(int);
     callback jump-to-page(int);
@@ -626,7 +636,7 @@ export component MainWindow inherits Window {
                 && !root.shortcuts-dialog-open
                 && !root.confirm-dialog-open
                 && !root.print-dialog-open
-                && !(root.sidebar-open && root.sidebar-section == 1))
+                && !(root.sidebar-open && !root.zen-mode && root.sidebar-section == 1 && sidebar.search-has-focus))
             {
                 if (root.ghost-visible) {
                     root.accept-ghost-suggestion(0);
@@ -651,7 +661,7 @@ export component MainWindow inherits Window {
                 && !root.shortcuts-dialog-open
                 && !root.confirm-dialog-open
                 && !root.print-dialog-open
-                && !(root.sidebar-open && root.sidebar-section == 1 && sidebar.search-has-focus))
+                && !(root.sidebar-open && !root.zen-mode && root.sidebar-section == 1 && sidebar.search-has-focus))
             {
                 root.radial-dismiss();
                 root.annotate-open = !root.annotate-open;
@@ -966,17 +976,6 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // Non-blocking Snappy v2 inline frosted ghost suggestion pill
-                    if (root.ghost-visible && !root.radial-open && root.active-menu < 0): GhostPill {
-                        x: root.ghost-x * 1px;
-                        y: root.ghost-y * 1px;
-                        primary-symbol: root.ghost-primary;
-                        alt-symbol: root.ghost-alt;
-                        has-alt: root.ghost-has-alt;
-                        accept-slot(slot) => { root.accept-ghost-suggestion(slot); }
-                        dismiss => { root.dismiss-ghost-suggestion(); }
-                    }
-
                     // Anchored non-colliding hover tooltip pill (hidden when menus/radial open)
                     if (root.hover-tip != "" && root.active-menu < 0 && !root.radial-open): Rectangle {
                         x: clamp(root.hover-tip-x - self.width / 2, 12px, max(12px, parent.width - self.width - 12px));
@@ -1108,7 +1107,7 @@ export component MainWindow inherits Window {
                         y: root.annotate-open ? (parent.height - self.height - 14px) : (parent.height + 8px);
                         animate y { duration: 150ms; easing: ease-out; }
                         max-bar-width: max(260px, parent.width - 24px);
-                        visible-bar: !root.zen-mode && root.page-count > 0 && root.annotate-open;
+                        visible-bar: root.page-count > 0 && root.annotate-open;
                         active-menu: root.active-menu;
                         hover-tip-x <=> root.hover-tip-x;
                         hover-tip-top <=> root.hover-tip-top;
@@ -1187,6 +1186,30 @@ export component MainWindow inherits Window {
                         undo => { root.undo(); }
                         redo => { root.redo(); }
                         save-pdf => { root.save-pdf(); }
+                    }
+
+                    // Point Eraser rectangular block cursor overlay (Track B #9)
+                    if (root.eraser-cursor-visible && root.active-tool == 8 && root.eraser-mode == 1): Rectangle {
+                        x: root.eraser-cursor-x * 1px;
+                        y: root.eraser-cursor-y * 1px;
+                        width: root.eraser-cursor-size * 1px;
+                        height: root.eraser-cursor-size * 1px;
+                        border-radius: 2px;
+                        background: KiteTheme.glass-bg;
+                        opacity: 0.65;
+                        border-width: 1.5px;
+                        border-color: KiteTheme.text-primary;
+                    }
+
+                    // Non-blocking Snappy v2 inline frosted ghost suggestion pill (topmost in canvas-area so Zen dock never obscures it)
+                    if (root.ghost-visible && !root.radial-open && root.active-menu < 0): GhostPill {
+                        x: root.ghost-x * 1px;
+                        y: root.ghost-y * 1px;
+                        primary-symbol: root.ghost-primary;
+                        alt-symbol: root.ghost-alt;
+                        has-alt: root.ghost-has-alt;
+                        accept-slot(slot) => { root.accept-ghost-suggestion(slot); }
+                        dismiss => { root.dismiss-ghost-suggestion(); }
                     }
                 }
             }
@@ -1310,6 +1333,7 @@ export component MainWindow inherits Window {
     ToastPill {
         x: root.width - self.width - 16px;
         y: root.zen-mode ? 16px : (root.split-active ? 80px : 52px);
+        max-toast-width: min(420px, max(200px, root.width - 32px));
         visible-toast: root.status-banner != "";
         message: root.status-banner;
         dismiss => { root.dismiss-status-banner(); }
@@ -1818,6 +1842,57 @@ export component MainWindow inherits Window {
             else if (id == 3) { root.convert-selected-group(); }
             else if (id == 4) { root.delete-selected-group(); }
         }
+        dismiss => { root.active-menu = -1; }
+    }
+
+    // 9 = Contextual Selection Action Menu (right-click / 2-finger tap on active selection)
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 9;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: root.menu-anchor-y + 4px;
+        anchor-w: root.menu-anchor-w;
+        menu-width: 196px;
+        items: [
+            { id: 0, label: "Change Color...", shortcut: "",    active: false, enabled: true,                  separator-before: false },
+            { id: 1, label: "Font...",         shortcut: "",    active: false, enabled: root.sel-menu-has-text, separator-before: false },
+            { id: 2, label: "Snappy Convert",  shortcut: "",    active: false, enabled: root.sel-menu-has-ink,  separator-before: true },
+            { id: 3, label: "Delete",          shortcut: "Del", active: false, enabled: true,                  separator-before: true },
+        ];
+        item-selected(id) => {
+            if (id == 0 || id == 1) {
+                root.sel-menu-pending-open = id == 0 ? 5 : 4;
+            } else {
+                root.sel-menu-pending-open = -1;
+                root.sel-menu-action(id);
+            }
+        }
+        dismiss => {
+            if (root.sel-menu-pending-open >= 0) {
+                root.active-menu = root.sel-menu-pending-open;
+                root.sel-menu-pending-open = -1;
+            } else {
+                root.active-menu = -1;
+            }
+        }
+    }
+
+    // 10 = Eraser ▾ (Whole-Stroke / Point Partial Eraser)
+    KiteDropdown {
+        width: 100%;
+        height: 100%;
+        open: root.active-menu == 10;
+        anchor-x: root.menu-anchor-x;
+        anchor-y: root.menu-anchor-y;
+        anchor-w: root.menu-anchor-w;
+        anchor-above: true;
+        menu-width: 220px;
+        items: [
+            { id: 0, label: "Whole-Stroke Eraser",    shortcut: "", active: root.active-tool == 8 && root.eraser-mode == 0, enabled: true, separator-before: false },
+            { id: 1, label: "Point Eraser (Partial)", shortcut: "", active: root.active-tool == 8 && root.eraser-mode == 1, enabled: true, separator-before: false },
+        ];
+        item-selected(id) => { root.set-eraser-mode(id); }
         dismiss => { root.active-menu = -1; }
     }
 }

@@ -512,6 +512,7 @@ pub(crate) fn wire_callbacks(
             {
                 let mut ctrl = ctrl_rc.borrow_mut();
                 ctrl.multi_select.set_mode_from_index(idx);
+                ctrl.lasso_mode = crate::LassoMode::None;
                 ctrl.stylus.set_active_tool(SketchTool::MultiSelect);
             }
             crate::sync_weak_ui(&ctrl_rc, &weak);

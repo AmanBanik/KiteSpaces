@@ -339,17 +339,19 @@ export component FloatingToolbar inherits Rectangle {
                 }
             }
 
-            // 6. Erase
+            // 6. Eraser ▾ (Whole-Stroke / Point Eraser)
             VerticalLayout {
                 alignment: center;
                 DockIconPill {
                     icon-path: KiteIcons.eraser;
-                    tooltip: "Erase Sketch Stroke";
+                    show-caret: true;
+                    tooltip: "Eraser (Whole-Stroke / Point)";
                     hover-tip <=> root.hover-tip;
                     hover-tip-x <=> root.hover-tip-x;
                     hover-tip-top <=> root.hover-tip-top;
-                    active: root.active-tool == 8;
-                    clicked(_, _, _) => { root.select-tool(8); }
+                    active: root.active-tool == 8 || root.active-menu == 10;
+                    min-w: 38px;
+                    clicked(ax, ay, aw) => { root.open-dock-menu(10, ax, ay, aw); }
                 }
             }
 

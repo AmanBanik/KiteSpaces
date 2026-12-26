@@ -252,25 +252,47 @@ impl GhostDwellTracker {
     }
 
     fn is_within_cluster(&self, candidate: PageRectPt) -> bool {
-        let mut heights: Vec<f32> = self
+        let mut spans: Vec<f32> = self
             .strokes
             .iter()
-            .map(|s| (s.bounds.bottom - s.bounds.top).max(1.0))
+            .map(|s| {
+                (s.bounds.bottom - s.bounds.top)
+                    .max(s.bounds.right - s.bounds.left)
+                    .max(1.0)
+            })
             .collect();
-        heights.push((candidate.bottom - candidate.top).max(1.0));
-        heights.sort_by(f32::total_cmp);
-        let median_h = heights[heights.len() / 2].clamp(14.0, 96.0);
-        let max_gap = 1.5 * median_h;
+        spans.push(
+            (candidate.bottom - candidate.top)
+                .max(candidate.right - candidate.left)
+                .max(1.0),
+        );
+        spans.sort_by(f32::total_cmp);
+        let ref_span = spans[spans.len() / 2].clamp(18.0, 96.0);
 
         let mut cluster = self.strokes[0].bounds;
         for s in self.strokes.iter().skip(1) {
             cluster = union_rect(cluster, s.bounds);
         }
+        let overlap_x =
+            (candidate.right.min(cluster.right) - candidate.left.max(cluster.left)).max(0.0);
+        let min_w = (candidate.right - candidate.left)
+            .min(cluster.right - cluster.left)
+            .max(1.0);
         let gap_x =
             (candidate.left.max(cluster.left) - candidate.right.min(cluster.right)).max(0.0);
         let gap_y =
             (candidate.top.max(cluster.top) - candidate.bottom.min(cluster.bottom)).max(0.0);
-        gap_x <= max_gap && gap_y <= max_gap
+
+        // 1. Touching / intersecting strokes (`π`, `τ`, `≠`, `+`, `×`, `θ`, `φ`)
+        if gap_x <= 0.10 * ref_span && gap_y <= 0.10 * ref_span {
+            return true;
+        }
+        // 2. Vertically stacked with shared horizontal footprint (`=`, `≤`, `≥`, `≈`, `÷`, gapped `π`/`τ`)
+        if overlap_x / min_w >= 0.35 && gap_y <= 0.50 * ref_span {
+            return true;
+        }
+        // Non-overlapping horizontal neighbors (`α` followed by `m`/`a`/`n`) stay isolated!
+        false
     }
 
     /// Evaluates the buffered cluster once the `800 ms` dwell timer expires.
@@ -397,7 +419,7 @@ pub fn project_ghost_pill_pos(
     };
     let pill_h = 30.0_f32;
     let x = sx.clamp(12.0, (viewport_w - pill_w - 12.0).max(12.0));
-    let y = (sy - pill_h - 8.0).clamp(12.0, (viewport_h - pill_h - 12.0).max(12.0));
+    let y = (sy - pill_h - 8.0).clamp(12.0, (viewport_h - pill_h - 68.0).max(12.0));
     Some((x, y))
 }
 
@@ -422,12 +444,15 @@ pub fn accept_ghost_suggestion(
         return false;
     }
 
-    let style = tab
+    let mut style = tab
         .annotations
         .elements
         .iter()
         .find(|e| e.id == suggestion.style_ref_id)
         .map_or_else(SketchStyle::default, |e| e.style.clone());
+    // Converted STEM symbols must never inherit closed-shape fill or hatch patterns.
+    style.fill = None;
+    style.fill_style = kite_sketch::FillStyle::None;
 
     let before_count = tab.annotations.elements.len();
     let snapshot = tab.annotations.clone();
@@ -806,6 +831,72 @@ mod tests {
             latex: symbol.to_owned(),
             probability: prob,
         }
+    }
+
+    #[test]
+    fn dwell_cluster_merges_flat_top_pi_and_isolates_alpha_from_man() {
+        let mut tracker = GhostDwellTracker::default();
+        // Flat top bar of `π` (tiny height h=2, wide w=36) followed by two vertical legs.
+        tracker.push_stroke(
+            PaneId::Primary,
+            1,
+            0,
+            1,
+            vec![(10.0, 10.0), (46.0, 10.0)],
+            PageRectPt {
+                left: 10.0,
+                top: 9.0,
+                right: 46.0,
+                bottom: 11.0,
+            },
+        );
+        tracker.push_stroke(
+            PaneId::Primary,
+            1,
+            0,
+            2,
+            vec![(18.0, 11.0), (18.0, 42.0)],
+            PageRectPt {
+                left: 17.0,
+                top: 11.0,
+                right: 19.0,
+                bottom: 42.0,
+            },
+        );
+        tracker.push_stroke(
+            PaneId::Primary,
+            1,
+            0,
+            3,
+            vec![(38.0, 12.0), (38.0, 42.0)],
+            PageRectPt {
+                left: 37.0,
+                top: 12.0,
+                right: 39.0,
+                bottom: 42.0,
+            },
+        );
+        assert_eq!(tracker.strokes.len(), 3, "3-stroke π must stay merged");
+
+        // Neighboring horizontal word letter `m` separated by 12pt starts a fresh cluster.
+        tracker.push_stroke(
+            PaneId::Primary,
+            1,
+            0,
+            4,
+            vec![(58.0, 20.0), (88.0, 42.0)],
+            PageRectPt {
+                left: 58.0,
+                top: 20.0,
+                right: 88.0,
+                bottom: 42.0,
+            },
+        );
+        assert_eq!(
+            tracker.strokes.len(),
+            1,
+            "horizontally separated neighbor letter must NOT merge into preceding symbol"
+        );
     }
 
     #[test]

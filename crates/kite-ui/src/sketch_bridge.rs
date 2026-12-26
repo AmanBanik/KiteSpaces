@@ -1274,6 +1274,15 @@ pub(crate) fn apply_style_patch_to_element(elem: &mut SketchElement, patch: Styl
             color_idx,
             fill_style_idx,
         } => {
+            if !matches!(
+                elem.kind,
+                SketchKind::Rectangle { .. }
+                    | SketchKind::Ellipse { .. }
+                    | SketchKind::Diamond { .. }
+                    | SketchKind::Callout { .. }
+            ) {
+                return false;
+            }
             let effective_style =
                 if fill_style_idx % 4 == 0 && color_idx % SKETCH_FILL_COLORS.len() != 0 {
                     1
@@ -1290,6 +1299,15 @@ pub(crate) fn apply_style_patch_to_element(elem: &mut SketchElement, patch: Styl
             fill_style_idx,
             fill_color_idx,
         } => {
+            if !matches!(
+                elem.kind,
+                SketchKind::Rectangle { .. }
+                    | SketchKind::Ellipse { .. }
+                    | SketchKind::Diamond { .. }
+                    | SketchKind::Callout { .. }
+            ) {
+                return false;
+            }
             let base = SKETCH_FILL_COLORS[fill_color_idx % SKETCH_FILL_COLORS.len()]
                 .unwrap_or(elem.style.stroke);
             let (fs, fill) = fill_rgba_for_style(base, fill_style_idx);
@@ -2050,5 +2068,42 @@ mod tests {
             !live_paths.is_empty(),
             "zero-size Callout click preview must render paths without panicking"
         );
+    }
+
+    #[test]
+    fn freetext_ignores_fill_style_and_fill_color_patches() {
+        let mut elem = SketchElement {
+            id: 7,
+            page_index: 0,
+            seed: 1,
+            kind: SketchKind::FreeText {
+                bounds: PageRectPt {
+                    left: 40.0,
+                    top: 40.0,
+                    right: 120.0,
+                    bottom: 70.0,
+                },
+                text: "α".to_owned(),
+                font: SketchFontFamily::FiraCode,
+                font_size_pt: 16.0,
+            },
+            style: SketchStyle::default(),
+        };
+        assert!(!apply_style_patch_to_element(
+            &mut elem,
+            StylePatch::FillStyle {
+                fill_style_idx: 2,
+                fill_color_idx: 1,
+            }
+        ));
+        assert!(!apply_style_patch_to_element(
+            &mut elem,
+            StylePatch::FillColor {
+                color_idx: 1,
+                fill_style_idx: 1,
+            }
+        ));
+        assert_eq!(elem.style.fill_style, FillStyle::None);
+        assert_eq!(elem.style.fill, None);
     }
 }
