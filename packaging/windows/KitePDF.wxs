@@ -101,9 +101,21 @@
         <RemoveRegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="KitePDF.PDF" />
         <!-- Register current KiteSpaces.PDF ProgID cleanly for Open With & uninstall -->
         <RegistryValue Root="HKLM" Key="Software\Classes\KiteSpaces.PDF" Value="KiteSpaces Document" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\KiteSpaces.PDF" Name="FriendlyTypeName" Value="KiteSpaces Document" Type="string" />
         <RegistryValue Root="HKLM" Key="Software\Classes\KiteSpaces.PDF\DefaultIcon" Value="[IconsDir]kitespaces.ico,0" Type="string" />
         <RegistryValue Root="HKLM" Key="Software\Classes\KiteSpaces.PDF\shell\open\command" Value="&quot;[INSTALLFOLDER]kitespaces.exe&quot; &quot;%1&quot;" Type="string" />
         <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="KiteSpaces.PDF" Value="" Type="string" />
+        <!-- Friendly app name so Windows 11 Open With / Suggested apps displays "KiteSpaces" instead of "kitespaces.exe" -->
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\kitespaces.exe" Name="FriendlyAppName" Value="KiteSpaces" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\kitespaces.exe\DefaultIcon" Value="[IconsDir]kitespaces.ico,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\kitespaces.exe\shell\open\command" Value="&quot;[INSTALLFOLDER]kitespaces.exe&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\kitespaces.exe\SupportedTypes" Name=".pdf" Value="" Type="string" />
+        <!-- Capabilities + RegisteredApplications so "KiteSpaces" appears in Windows 11 Settings -> Default apps search -->
+        <RegistryValue Root="HKLM" Key="Software\KiteSpaces\Capabilities" Name="ApplicationName" Value="KiteSpaces" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\KiteSpaces\Capabilities" Name="ApplicationDescription" Value="Lightweight iGPU PDF Reader &amp; Sketch Studio" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\KiteSpaces\Capabilities" Name="ApplicationIcon" Value="[IconsDir]kitespaces.ico,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\KiteSpaces\Capabilities\FileAssociations" Name=".pdf" Value="KiteSpaces.PDF" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="KiteSpaces" Value="Software\KiteSpaces\Capabilities" Type="string" />
       </Component>
     </ComponentGroup>
 

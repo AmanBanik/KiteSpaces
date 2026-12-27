@@ -1,4 +1,4 @@
-//! OneNote-style Point / Partial Eraser (`Track B` Feature #9).
+//! Point / Partial Eraser (`Track B` Feature #9).
 //!
 //! Splits and trims [`SketchKind::Ink`] polylines cleanly at the erased segment instead
 //! of deleting the entire stroke, preserving pressure/timestamps/style, dropping tiny
@@ -30,7 +30,7 @@ pub enum EraserMode {
     /// Existing mode: removes the entire touched element.
     #[default]
     WholeStroke,
-    /// OneNote-style mode: splits/trims ink strokes at the erased region.
+    /// Partial-stroke mode: splits/trims ink strokes at the erased region.
     Point,
 }
 

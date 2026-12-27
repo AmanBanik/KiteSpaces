@@ -206,38 +206,99 @@ pub fn uninstall_linux_default_viewer() -> Result<(), OsIntegrationError> {
 }
 
 /// Builds user-scoped Windows registry `(key_path, value_name, value_data)` entries under
-/// `HKCU\Software\Classes` requiring zero administrator elevation.
+/// `HKCU\Software` requiring zero administrator elevation.
+///
+/// Includes the `KiteSpaces.PDF` `ProgID` (matching the per-machine MSI registration),
+/// `Applications\kitespaces.exe\FriendlyAppName`, and `Capabilities` / `RegisteredApplications`
+/// so Windows 11 Settings -> Default apps displays and searches **`KiteSpaces`** properly.
 pub fn build_windows_progid_entries(exec_path: &Path) -> Vec<(String, String, String)> {
     let exec_str: String = exec_path
         .to_string_lossy()
         .chars()
         .filter(|&c| !matches!(c, '\r' | '\n' | '\0') && !c.is_control())
         .collect();
+    let app_name = exec_str
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("kitespaces.exe");
+    let app_key = format!(r"HKCU\Software\Classes\Applications\{app_name}");
     vec![
         (
-            r"HKCU\Software\Classes\KitePDF.Document".to_owned(),
+            r"HKCU\Software\Classes\KiteSpaces.PDF".to_owned(),
             String::new(),
             "KiteSpaces Document".to_owned(),
         ),
         (
-            r"HKCU\Software\Classes\KitePDF.Document\DefaultIcon".to_owned(),
+            r"HKCU\Software\Classes\KiteSpaces.PDF".to_owned(),
+            "FriendlyTypeName".to_owned(),
+            "KiteSpaces Document".to_owned(),
+        ),
+        (
+            r"HKCU\Software\Classes\KiteSpaces.PDF\DefaultIcon".to_owned(),
             String::new(),
             format!("\"{exec_str}\",0"),
         ),
         (
-            r"HKCU\Software\Classes\KitePDF.Document\shell\open\command".to_owned(),
+            r"HKCU\Software\Classes\KiteSpaces.PDF\shell\open\command".to_owned(),
             String::new(),
             format!("\"{exec_str}\" \"%1\""),
         ),
         (
             r"HKCU\Software\Classes\.pdf\OpenWithProgids".to_owned(),
-            "KitePDF.Document".to_owned(),
+            "KiteSpaces.PDF".to_owned(),
             String::new(),
+        ),
+        (
+            app_key.clone(),
+            "FriendlyAppName".to_owned(),
+            "KiteSpaces".to_owned(),
+        ),
+        (
+            format!(r"{app_key}\DefaultIcon"),
+            String::new(),
+            format!("\"{exec_str}\",0"),
+        ),
+        (
+            format!(r"{app_key}\shell\open\command"),
+            String::new(),
+            format!("\"{exec_str}\" \"%1\""),
+        ),
+        (
+            format!(r"{app_key}\SupportedTypes"),
+            ".pdf".to_owned(),
+            String::new(),
+        ),
+        (
+            r"HKCU\Software\KiteSpaces\Capabilities".to_owned(),
+            "ApplicationName".to_owned(),
+            "KiteSpaces".to_owned(),
+        ),
+        (
+            r"HKCU\Software\KiteSpaces\Capabilities".to_owned(),
+            "ApplicationDescription".to_owned(),
+            "Lightweight iGPU PDF Reader & Sketch Studio".to_owned(),
+        ),
+        (
+            r"HKCU\Software\KiteSpaces\Capabilities".to_owned(),
+            "ApplicationIcon".to_owned(),
+            format!("\"{exec_str}\",0"),
+        ),
+        (
+            r"HKCU\Software\KiteSpaces\Capabilities\FileAssociations".to_owned(),
+            ".pdf".to_owned(),
+            "KiteSpaces.PDF".to_owned(),
+        ),
+        (
+            r"HKCU\Software\RegisteredApplications".to_owned(),
+            "KiteSpaces".to_owned(),
+            r"Software\KiteSpaces\Capabilities".to_owned(),
         ),
     ]
 }
 
-/// Registers `KitePDF`'s `ProgID` under `HKCU\Software\Classes` using `reg.exe` without elevation.
+/// Registers `KiteSpaces`'s `ProgID` and Default Apps capabilities under `HKCU\Software`
+/// using `reg.exe` without elevation.
 ///
 /// # Errors
 /// Returns [`OsIntegrationError::UnsupportedPlatform`] on non-Windows platforms,
@@ -254,6 +315,16 @@ pub fn install_windows_default_viewer(exec_path: &Path) -> Result<(), OsIntegrat
     #[cfg(target_os = "windows")]
     {
         validate_exec_path(exec_path)?;
+        // Best-effort cleanup of legacy KitePDF.Document HKCU registration from earlier builds.
+        let _ = run_windows_reg_delete(&[
+            "delete",
+            r"HKCU\Software\Classes\.pdf\OpenWithProgids",
+            "/v",
+            "KitePDF.Document",
+            "/f",
+        ]);
+        let _ =
+            run_windows_reg_delete(&["delete", r"HKCU\Software\Classes\KitePDF.Document", "/f"]);
         for (key_path, value_name, value_data) in build_windows_progid_entries(exec_path) {
             run_windows_reg_add(&key_path, &value_name, &value_data)?;
         }
@@ -261,7 +332,8 @@ pub fn install_windows_default_viewer(exec_path: &Path) -> Result<(), OsIntegrat
     }
 }
 
-/// Removes `KitePDF`'s `ProgID` registration under `HKCU\Software\Classes` using `reg.exe`.
+/// Removes `KiteSpaces`'s `ProgID` and Default Apps registration under `HKCU\Software`
+/// using `reg.exe` (including legacy `KitePDF.Document` keys if present).
 ///
 /// # Errors
 /// Returns [`OsIntegrationError::UnsupportedPlatform`] on non-Windows platforms, or
@@ -274,6 +346,27 @@ pub fn uninstall_windows_default_viewer() -> Result<(), OsIntegrationError> {
 
     #[cfg(target_os = "windows")]
     {
+        run_windows_reg_delete(&[
+            "delete",
+            r"HKCU\Software\RegisteredApplications",
+            "/v",
+            "KiteSpaces",
+            "/f",
+        ])?;
+        run_windows_reg_delete(&["delete", r"HKCU\Software\KiteSpaces\Capabilities", "/f"])?;
+        run_windows_reg_delete(&[
+            "delete",
+            r"HKCU\Software\Classes\Applications\kitespaces.exe",
+            "/f",
+        ])?;
+        run_windows_reg_delete(&[
+            "delete",
+            r"HKCU\Software\Classes\.pdf\OpenWithProgids",
+            "/v",
+            "KiteSpaces.PDF",
+            "/f",
+        ])?;
+        run_windows_reg_delete(&["delete", r"HKCU\Software\Classes\KiteSpaces.PDF", "/f"])?;
         run_windows_reg_delete(&[
             "delete",
             r"HKCU\Software\Classes\.pdf\OpenWithProgids",
@@ -382,9 +475,12 @@ fn run_windows_reg_add(
     value_name: &str,
     value_data: &str,
 ) -> Result<(), OsIntegrationError> {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
 
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut cmd = Command::new(windows_reg_exe_path());
+    cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.args(["add", key_path]);
     if value_name.is_empty() {
         cmd.arg("/ve");
@@ -406,9 +502,14 @@ fn run_windows_reg_add(
 
 #[cfg(target_os = "windows")]
 fn run_windows_reg_delete(args: &[&str]) -> Result<(), OsIntegrationError> {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    let output = Command::new(windows_reg_exe_path()).args(args).output()?;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let output = Command::new(windows_reg_exe_path())
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(args)
+        .output()?;
     if output.status.success() {
         return Ok(());
     }
@@ -511,24 +612,48 @@ mod tests {
 
     #[test]
     fn builds_non_elevated_windows_hkcu_progid_entries() {
-        let entries = build_windows_progid_entries(Path::new(r"C:\Users\dev\kitepdf.exe"));
+        let entries = build_windows_progid_entries(Path::new(r"C:\Users\dev\kitespaces.exe"));
         assert!(
             entries
                 .iter()
-                .all(|(key, _, _)| key.starts_with(r"HKCU\Software\Classes\")),
+                .all(|(key, _, _)| key.starts_with(r"HKCU\Software\")),
             "all registry keys are user-scoped HKCU"
         );
         assert!(
             entries
                 .iter()
-                .any(|(key, _, _)| key == r"HKCU\Software\Classes\KitePDF.Document"),
-            "ProgID root entry present"
+                .any(|(key, _, _)| key == r"HKCU\Software\Classes\KiteSpaces.PDF"),
+            "KiteSpaces.PDF ProgID root entry present"
         );
         assert!(
             entries.iter().any(|(key, name, _)| {
-                key == r"HKCU\Software\Classes\.pdf\OpenWithProgids" && name == "KitePDF.Document"
+                key == r"HKCU\Software\Classes\.pdf\OpenWithProgids" && name == "KiteSpaces.PDF"
             }),
             ".pdf OpenWithProgids entry present"
+        );
+        assert!(
+            entries.iter().any(|(key, name, val)| {
+                key == r"HKCU\Software\Classes\Applications\kitespaces.exe"
+                    && name == "FriendlyAppName"
+                    && val == "KiteSpaces"
+            }),
+            "FriendlyAppName entry present"
+        );
+        assert!(
+            entries.iter().any(|(key, name, val)| {
+                key == r"HKCU\Software\RegisteredApplications"
+                    && name == "KiteSpaces"
+                    && val == r"Software\KiteSpaces\Capabilities"
+            }),
+            "RegisteredApplications entry present"
+        );
+        assert!(
+            entries.iter().any(|(key, name, val)| {
+                key == r"HKCU\Software\KiteSpaces\Capabilities\FileAssociations"
+                    && name == ".pdf"
+                    && val == "KiteSpaces.PDF"
+            }),
+            "Capabilities FileAssociations entry present"
         );
     }
 

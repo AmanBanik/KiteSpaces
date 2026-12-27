@@ -1162,7 +1162,7 @@ pub(crate) fn append_handles_for_pane(
             has_stroke: true,
         });
     }
-    // OneNote-style top-center circular rotation handle (only when selection contains rotatable ink/line).
+    // Top-center circular rotation handle (only when selection contains rotatable ink/line).
     if has_rotatable_element(doc, &ids) {
         let top_mid = Point2D {
             x: f32::midpoint(bbox.left, bbox.right),

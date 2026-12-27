@@ -584,24 +584,41 @@ fn os_integration_desktop_progid_cli_and_low_power_gpu_preference() {
         "desktop entry registers application/pdf"
     );
 
-    let progid_entries = build_windows_progid_entries(Path::new(r"C:\Users\student\kitepdf.exe"));
+    let progid_entries =
+        build_windows_progid_entries(Path::new(r"C:\Users\student\kitespaces.exe"));
     assert!(
         progid_entries
             .iter()
-            .all(|(key, _, _)| key.starts_with(r"HKCU\Software\Classes\")),
+            .all(|(key, _, _)| key.starts_with(r"HKCU\Software\")),
         "all Windows registry entries are non-elevated HKCU"
     );
     assert!(
         progid_entries
             .iter()
-            .any(|(key, _, _)| key == r"HKCU\Software\Classes\KitePDF.Document"),
-        "KitePDF.Document ProgID root present"
+            .any(|(key, _, _)| key == r"HKCU\Software\Classes\KiteSpaces.PDF"),
+        "KiteSpaces.PDF ProgID root present"
     );
     assert!(
         progid_entries.iter().any(|(key, name, _)| {
-            key == r"HKCU\Software\Classes\.pdf\OpenWithProgids" && name == "KitePDF.Document"
+            key == r"HKCU\Software\Classes\.pdf\OpenWithProgids" && name == "KiteSpaces.PDF"
         }),
         ".pdf OpenWithProgids association present"
+    );
+    assert!(
+        progid_entries.iter().any(|(key, name, val)| {
+            key == r"HKCU\Software\Classes\Applications\kitespaces.exe"
+                && name == "FriendlyAppName"
+                && val == "KiteSpaces"
+        }),
+        "FriendlyAppName entry present"
+    );
+    assert!(
+        progid_entries.iter().any(|(key, name, val)| {
+            key == r"HKCU\Software\RegisteredApplications"
+                && name == "KiteSpaces"
+                && val == r"Software\KiteSpaces\Capabilities"
+        }),
+        "RegisteredApplications entry present"
     );
 
     let cli = CliArgs::try_parse_from([

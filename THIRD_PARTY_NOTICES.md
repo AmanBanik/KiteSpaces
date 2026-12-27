@@ -1,6 +1,11 @@
 # Third-Party Notices & Attributions
 
-KiteSpaces bundles the following open-source fonts and community artwork:
+KiteSpaces bundles the following open-source libraries, runtime weights, fonts, and community artwork:
+
+## Native Rendering & ML Runtimes
+- **PDFium** (Chromium `8179`, via `bblanchon/pdfium-binaries` — `https://github.com/bblanchon/pdfium-binaries`) — Licensed under the **BSD 3-Clause License**. Used for standards-compliant PDF rendering and text extraction (`libpdfium.so` / `pdfium.dll`).
+- **ONNX Runtime** (`v1.20.1`, `https://github.com/microsoft/onnxruntime`) — Licensed under the **MIT License**. Loaded lazily strictly on demand for optional selection OCR (`libonnxruntime.so` / `onnxruntime.dll`).
+- **PP-OCRv4 English Recognition Weights** (`en_PP-OCRv4_rec_infer.onnx`, `https://huggingface.co/breezedeus/cnocr-ppocr-en_PP-OCRv4`) — Licensed under the **Apache License 2.0**.
 
 ## Bundled Fonts
 - **Roboto** (`assets/fonts/Roboto-Regular.ttf`) — Apache License 2.0 (`assets/fonts/Roboto-LICENSE.txt`).
@@ -11,6 +16,7 @@ KiteSpaces bundles the following open-source fonts and community artwork:
 ## Visual Identity & Palettes
 - Adaptive 5-stop accent palettes inspired by `@yahyavision` (X).
 - `v1.00` Welcome halftone background artwork inspired by `@imsethidev` (X).
+- See `assets/branding/CREDITS.md` for full provenance and redistribution status.
 
 ## Snappy Handwriting Recognition Training Data (`M6.5-D`)
 Production Snappy symbol recognition weights are trained exclusively on commercial-clean datasets (zero `CC BY-NC-SA` or academic/non-commercial datasets):
