@@ -120,6 +120,8 @@ Latest release: **[KiteSpaces `v1.0.0` Release Page](https://github.com/AmanBani
   ./KiteSpaces-1.0.0-x86_64.AppImage
   ```
 
+See our [Code signing policy](docs/code-signing-policy.md) — planned free code signing provided by SignPath.io, certificate by SignPath Foundation.
+
 ---
 
 ## Release & Quality Tracker
