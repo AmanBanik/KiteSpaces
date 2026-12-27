@@ -9,7 +9,9 @@
 
 **A low-power, iGPU-first PDF reader, vector sketch studio, offline math recognizer, lazy-loaded OCR viewer, and offline PDF toolkit — built in Rust for Windows 11 and Linux.**
 
-<!-- TODO(v1.0.0): Insert light/dark hero screenshot & short sketch-studio GIF here -->
+<p align="center">
+  <img src="docs/media/hero_img.png" alt="KiteSpaces v1.0.0 desktop welcome interface with frosted glass card and halftone tram artwork" width="90%" />
+</p>
 
 ---
 
@@ -58,31 +60,41 @@ KiteSpaces does **not** try to beat pure readers like SumatraPDF on raw installe
 
 | Metric | **KiteSpaces v1.0.0** *(MIT / Apache-2.0)* | **Adobe Acrobat Reader** *(Proprietary)* | **Foxit PDF Reader** *(Proprietary Freeware)* | **SumatraPDF** *(GPLv3)* |
 | :--- | :--- | :--- | :--- | :--- |
-| **Installer Size** | **34.8 MB** (`.msi`) / **36.0 MB** (`.deb`) / **42.2 MB** (`.AppImage`) | ~426 – 771 MB | ~200+ MB | ~6 – 11 MB |
+| **Installer Size** | **36.7 MB** (`.msi`) / **41.6 MB** (`.zip`) / **36.0 MB** (`.deb`) / **42.2 MB** (`.AppImage`) | ~426 – 771 MB | ~200+ MB | ~6 – 11 MB |
 | **Installed Disk Footprint** | **~121 MB** *(Windows, incl. PDFium + ORT + OCR + 4 fonts)* | ~900 MB – 2.0 GB | ~300 – 500+ MB | ~20 MB |
-| **Typical / Large-PDF RAM** | *Linux:* See [M6 Baseline](docs/benchmarks/M6_BASELINE_REPORT.md) (preliminary)<br>*Windows:* Expected / Pending formal Windows 11 benchmark | ~350 – 820+ MB *(spikes higher on large docs)* | ~150 – 300+ MB *(higher w/ WebView2 & AI add-in)* | ~30 – 100 MB |
+| **Typical / Heavy-PDF RAM** | **244.8 MB** *(Windows 11, heavy scanned PDF, `0%` CPU — see below)*<br>*Linux:* See [M6 Baseline](docs/benchmarks/M6_BASELINE_REPORT.md) | **890.3 MB** *(same PDF, + `48.9 MB` background helpers)* | ~150 – 300+ MB *(higher w/ WebView2 & AI add-in)* | ~30 – 100 MB |
 | **Cold Boot Time** | *Linux:* See [V1.00 Report](docs/benchmarks/V1_00_BENCHMARK_REPORT.md)<br>*Windows:* Expected / Pending formal Windows 11 benchmark | ~2 – 5+ s *(background services)* | ~2 – 4+ s *(slower w/ AI Assistant)* | < 0.5 s |
 | **Platforms** | **Windows 11 + Linux** (`.deb`, `.AppImage`) | Windows, macOS *(no Linux)* | Windows, macOS *(no active Linux)* | Windows-first *(no native Linux)* |
 | **Sketch + Offline Math/OCR + Toolkit** | **Built-in** *(OCR lazy-loaded)* | Basic comments *(paid Pro for full tools)* | Basic comments *(paid upsells)* | **No** *(pure reader)* |
 | **Telemetry / Cloud Upsells** | **Zero** *(100% offline)* | Yes *(Cloud, AI upsells, updater)* | Yes *(Connected services, AI upsells)* | **Zero** |
 
-> Full methodology, reproducible commands, and verified M6 automated numbers live in [docs/benchmarks/V1_00_BENCHMARK_REPORT.md](docs/benchmarks/V1_00_BENCHMARK_REPORT.md) and [docs/benchmarks/M6_BASELINE_REPORT.md](docs/benchmarks/M6_BASELINE_REPORT.md).
+<p align="center">
+  <img src="docs/media/ram_comp_tm.png" alt="Windows 11 Task Manager comparison: KiteSpaces at 244.8 MB (0% CPU, 0 Mbps network) vs Adobe Acrobat at 890.3 MB (+ 48.9 MB background processes) on the same heavy scanned PDF" width="76%" />
+</p>
+
+> **Real-world Windows 11 Task Manager snapshot** (same heavy scanned `AEC_Endgame` PDF open in both apps): **KiteSpaces `244.8 MB` (`0%` CPU, `0 Mbps` network)** vs. **Adobe Acrobat `890.3 MB`** app process (`72.5%` lower RAM, `3.6×` lighter — or `73.9%` lower counting Acrobat's `48.8 MB` collaboration + `0.1 MB` updater background processes). Full methodology, reproducible commands, and verified M6 automated numbers live in [docs/benchmarks/V1_00_BENCHMARK_REPORT.md](docs/benchmarks/V1_00_BENCHMARK_REPORT.md) and [docs/benchmarks/M6_BASELINE_REPORT.md](docs/benchmarks/M6_BASELINE_REPORT.md).
 
 ---
 
 ## Installation
 
-<!-- TODO(v1.0.0): Replace pre-release / placeholder install links with final v1.0.0 GitHub Release URLs after G4 -->
+Latest release: **[KiteSpaces `v1.0.0` Release Page](https://github.com/AmanBanik/KiteSpaces/releases/tag/v1.0.0)**
 
-- **Windows 11 (`x64`):** `KiteSpaces-1.0.0-windows-x64.msi` — *Download link pending `v1.0.0` (`G4`) tag.* Branded WiX v5 wizard with license, install path picker, optional Desktop shortcut, PDF file association, and launch-on-exit. *(Also available as portable `.zip`.)*
-  - Verify integrity: `Get-FileHash .\KiteSpaces-1.0.0-windows-x64.msi -Algorithm SHA256`
+| Platform | Package | Size | Checksum |
+| :--- | :--- | ---: | :--- |
+| **Windows 11 (`x64`)** | [KiteSpaces-1.0.0-windows-x64.msi](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-windows-x64.msi) | `36.7 MB` | [`.sha256`](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-windows-x64.msi.sha256) |
+| **Windows 11 (`x64`, portable)** | [KiteSpaces-1.0.0-windows-x64.zip](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-windows-x64.zip) | `41.6 MB` | [`.sha256`](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-windows-x64.zip.sha256) |
+| **Linux (`amd64`, Debian/Ubuntu 22.04+)** | [kitespaces_1.0.0_amd64.deb](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/kitespaces_1.0.0_amd64.deb) | `36.0 MB` | [`.sha256`](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/kitespaces_1.0.0_amd64.deb.sha256) |
+| **Linux (`x86_64`, portable)** | [KiteSpaces-1.0.0-x86_64.AppImage](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-x86_64.AppImage) | `42.2 MB` | [`.sha256`](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-x86_64.AppImage.sha256) |
+
+- **Windows 11:** Branded WiX v5 wizard with license, install path picker, optional Desktop shortcut, PDF file association, and launch-on-exit. Verify with `Get-FileHash .\KiteSpaces-1.0.0-windows-x64.msi -Algorithm SHA256`.
   - **SmartScreen note:** The initial `v1.0.0` Windows installer is **unsigned**; Windows SmartScreen may show an unrecognized-publisher prompt until free OSS Authenticode signing via **SignPath Foundation** is enabled in a post-release update.
-- **Linux (`amd64` Debian / Ubuntu 22.04+):**
+- **Linux (Debian / Ubuntu 22.04+):**
   ```bash
   sudo apt install ./kitespaces_1.0.0_amd64.deb
   ```
   Recommends `xdg-desktop-portal` and `zenity` for native file dialogs.
-- **Linux (`x86_64` Portable AppImage):**
+- **Linux (Portable AppImage):**
   ```bash
   chmod +x KiteSpaces-1.0.0-x86_64.AppImage
   ./KiteSpaces-1.0.0-x86_64.AppImage
@@ -97,10 +109,11 @@ KiteSpaces does **not** try to beat pure readers like SumatraPDF on raw installe
 - [x] **`#![forbid(unsafe_code)]`** enforced across all **6 / 8** pure-Rust crates; `0` non-test `.unwrap()` / `.expect()`
 - [x] **Supply-chain hardening:** SHA-256 pinned native downloads (`PDFium chromium/8179`, `ONNX Runtime v1.20.1`, `PP-OCRv4`, `appimagetool 1.9.1`), online `cargo deny check` green, least-privilege CI workflow permissions
 - [x] **Windows 11 & Linux parity:** Embedded `.ico` + dynamic PE `VERSIONINFO`, deduplicated `HKLM`/`HKCU` Default Apps entries, canonical `kitespaces.desktop` / `kitespaces.png` / `StartupWMClass=kitespaces` across `.deb`, `AppImage`, and `--register-default-viewer`
-- [ ] Final creator redistribution clearance / replacement review for `assets/branding/CREDITS.md`
-- [ ] Formal Windows 11 cold-boot & active-RAM benchmark pass (`docs/benchmarks/V1_00_BENCHMARK_REPORT.md`)
-- [ ] Tag & publish unsigned **`v1.0.0`** GitHub Release (`G4`)
-- [ ] Post-release: **SignPath Foundation** Windows Authenticode signing (`v1.0.1`) & static **GitHub Pages** site
+- [x] Final creator redistribution clearance recorded in `assets/branding/CREDITS.md` (written email permission, 2026-12-27)
+- [x] Side-by-side Windows 11 single-PDF RAM snapshot (`244.8 MB` vs `890.3 MB` Acrobat on `AEC_Endgame`)
+- [x] Tag & publish unsigned **`v1.0.0`** GitHub Release (`G4`)
+- [ ] Formal Windows 11 timed cold-boot & multi-tab stress benchmark table (`docs/benchmarks/V1_00_BENCHMARK_REPORT.md`)
+- [ ] Post-release: **SignPath Foundation** Windows Authenticode signing (`v1.0.1`, also shipping `field-offset 0.3.8`) & static **GitHub Pages** site
 
 ---
 

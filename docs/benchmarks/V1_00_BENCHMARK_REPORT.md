@@ -4,15 +4,16 @@
 
 ---
 
-## 1. Verified `v1.0.0` (`pre.29`) Artifact Sizes & Footprint
+## 1. Verified `v1.0.0` Published Artifact Sizes & Footprint
 
-Measured from the CI release packages produced on `v1.00` (bundling `PDFium chromium/8179`, `ONNX Runtime v1.20.1`, `PP-OCRv4` weights, embedded `47.4 KB` INT8 Snappy STEM 2D-CNN, 4 bundled fonts, icons, and notices):
+Measured from the published GitHub Release **`v1.0.0`** packages (bundling `PDFium chromium/8179`, `ONNX Runtime v1.20.1`, `PP-OCRv4` weights, embedded `47.4 KB` INT8 Snappy STEM 2D-CNN, 4 bundled fonts, icons, and notices):
 
 | Artifact / Footprint | Size | Platform / Notes |
 | :--- | ---: | :--- |
-| `KiteSpaces-1.0.0-pre.29-windows-x64.msi` | **34.8 MB** | Branded WiX v5 installer (per-machine) |
-| `kitespaces_1.0.0-pre.29_amd64.deb` | **36.0 MB** | Ubuntu 22.04+ (`libc6 >= 2.35`) Debian package |
-| `KiteSpaces-1.0.0-pre.29-x86_64.AppImage` | **42.2 MB** | Portable self-contained Linux AppImage |
+| `KiteSpaces-1.0.0-windows-x64.msi` | **36.7 MB** (`35.0 MiB`, `36,696,064 B`) | Branded WiX v5 installer (per-machine) |
+| `KiteSpaces-1.0.0-windows-x64.zip` | **41.6 MB** (`39.7 MiB`, `41,605,644 B`) | Portable Windows bundle |
+| `kitespaces_1.0.0_amd64.deb` | **36.0 MB** (`34.4 MiB`, `36,037,000 B`) | Ubuntu 22.04+ (`libc6 >= 2.35`) Debian package |
+| `KiteSpaces-1.0.0-x86_64.AppImage` | **42.2 MB** (`40.3 MiB`, `42,207,736 B`) | Portable self-contained Linux AppImage |
 | Windows Installed Disk Footprint | **~121 MB** | Includes `kitespaces.exe`, `pdfium.dll`, `onnxruntime.dll`, models, fonts, icons & notices |
 | Embedded Snappy 2D-CNN | **47.4 KB** | Compiled into binary (`tract-onnx`, zero external path fragility) |
 | Idle OCR Runtime Overhead | **0 MB loaded** | `ONNX Runtime` + `PP-OCRv4` lazy-loaded strictly on demand |
@@ -44,13 +45,19 @@ Measured via `cargo bench -p kite-ui --bench kite_bench` (`--release`, `opt-leve
 
 > **Note:** On headless cold sweep runs, embedded high-DPI raster images decode synchronously; in interactive viewing, background prefetch and stale-scale preview tiles keep UI scrolling fluid. The current `v1.0.0` `47.4 KB` INT8 `32×32` DS-CNN replaced the M6 `38.4 KB` baseline model; formal `v1.0.0` end-to-end timings will be recorded alongside the Windows 11 pass below.
 
-### B. Windows 11 — Release-Binary Measurements (Pending)
+### B. Windows 11 — Release-Binary Measurements (Partial Snapshot + Pending Timed Pass)
+
+Side-by-side Windows 11 Task Manager comparison opening the exact same heavy scanned **`AEC_Endgame`** PDF in both **KiteSpaces** and **Adobe Acrobat**:
+
+<p align="center">
+  <img src="../media/ram_comp_tm.png" alt="Windows 11 Task Manager comparison: KiteSpaces 244.8 MB vs Adobe Acrobat 890.3 MB (+ 48.9 MB background processes)" width="76%" />
+</p>
 
 | Metric | Measured Result | Status |
 | :--- | :--- | :--- |
+| **Heavy Scanned PDF (`AEC_Endgame`) RAM** | **244.8 MB** (`0%` CPU, `0 MB/s` disk, `0 Mbps` network) vs. **Adobe Acrobat `890.3 MB`** (`0.1%` CPU) + `48.8 MB` collaboration + `0.1 MB` updater (`939.2 MB` total) — **72.5% lower** than Acrobat's app process alone (`73.9%` incl. background helpers) | **Verified (Task Manager screenshot)** |
 | Cold Boot (`window_shown` / `render: first_after` / `bootstrap_complete`) | *TBD* | `Expected / Pending formal Windows 11 benchmark` |
 | Idle 0-Tab Working Set (Welcome screen) | *TBD* | `Expected / Pending formal Windows 11 benchmark` |
-| Single Large Vector PDF Active RAM | *TBD* | `Expected / Pending formal Windows 11 benchmark` |
 | 5-Tab + Split View + `PgDark` Peak Working Set | *TBD* | `Expected / Pending formal Windows 11 benchmark` |
 | Idle iGPU / dGPU Utilization | *TBD* | `Expected / Pending formal Windows 11 benchmark` |
 | Warm Launch Latency | *TBD* | `Expected / Pending formal Windows 11 benchmark` |
@@ -97,9 +104,9 @@ Reference figures come from official vendor system requirements, published compa
 
 | Metric | **KiteSpaces v1.0.0** *(MIT / Apache-2.0)* | **Adobe Acrobat Reader** *(Proprietary)* | **Foxit PDF Reader** *(Proprietary Freeware)* | **SumatraPDF** *(GPLv3)* |
 | :--- | :--- | :--- | :--- | :--- |
-| **Installer Size** | **34.8 MB** (`.msi`) / **36.0 MB** (`.deb`) / **42.2 MB** (`.AppImage`) | ~426 – 771 MB | ~200+ MB | ~6 – 11 MB |
+| **Installer Size** | **36.7 MB** (`.msi`) / **41.6 MB** (`.zip`) / **36.0 MB** (`.deb`) / **42.2 MB** (`.AppImage`) | ~426 – 771 MB | ~200+ MB | ~6 – 11 MB |
 | **Installed Disk Footprint** | **~121 MB** *(Windows, incl. PDFium + ORT + OCR + 4 fonts)* | ~900 MB – 2.0 GB | ~300 – 500+ MB | ~20 MB |
-| **Typical / Large-PDF RAM** | *Linux:* See Section 2A<br>*Windows:* `Expected / Pending formal Windows 11 benchmark` | ~350 – 820+ MB *(spikes higher on large docs)* | ~150 – 300+ MB *(higher w/ WebView2 & AI add-in)* | ~30 – 100 MB |
+| **Typical / Heavy-PDF RAM** | **244.8 MB** *(Windows 11, heavy scanned PDF — see Section 2B)*<br>*Linux:* See Section 2A | **890.3 MB** *(same PDF, + `48.9 MB` background helpers)* | ~150 – 300+ MB *(higher w/ WebView2 & AI add-in)* | ~30 – 100 MB |
 | **Cold Boot Time** | *Linux:* See Section 2A<br>*Windows:* `Expected / Pending formal Windows 11 benchmark` | ~2 – 5+ s *(background services)* | ~2 – 4+ s *(slower w/ AI Assistant)* | < 0.5 s |
 | **Platforms** | **Windows 11 + Linux** (`.deb`, `.AppImage`) | Windows, macOS *(no Linux)* | Windows, macOS *(no active Linux)* | Windows-first *(no native Linux)* |
 | **Sketch + Offline Math/OCR + Toolkit** | **Built-in** *(OCR lazy-loaded)* | Basic comments *(paid Pro for full tools)* | Basic comments *(paid upsells)* | **No** *(pure reader)* |
