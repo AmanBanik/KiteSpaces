@@ -66,11 +66,36 @@ if (-not $WixCmd) {
     throw "WiX CLI ('wix') not found on PATH; install with 'dotnet tool install --global wix'"
 }
 
-# Normalize version to 4 numeric components for MSI ProductVersion (e.g. 1.0.0.0)
-$CleanSemver = ($Version -replace '^v', '') -split '-' | Select-Object -First 1
-$Parts = $CleanSemver.Split('.')
-while ($Parts.Count -lt 4) { $Parts += "0" }
-$MsiVersion = ($Parts[0..3] -join '.')
+# Map display/artifact version to a sortable 4-part numeric MSI ProductVersion.
+# Windows Installer only compares the first 3 fields (major.minor.build, max 255.255.65534).
+# Pre-releases map below the target stable release (e.g. v1.0.0-pre.23 -> 0.99.23.0) so
+# pre-release upgrades order strictly (0.99.23 -> 0.99.24 -> 1.0.0) in Installed apps,
+# while artifact filenames remain KiteSpaces-1.0.0-pre.XX-windows-x64.msi.
+$TrimmedVersion = $Version -replace '^v', ''
+if ($TrimmedVersion -match '^(\d+)\.(\d+)\.(\d+)-pre\.(\d+)$') {
+    $Maj = [int]$Matches[1]
+    $Min = [int]$Matches[2]
+    $PreNum = [int]$Matches[4]
+    if ($PreNum -lt 0 -or $PreNum -gt 65534) {
+        throw "Pre-release build number '$PreNum' in '$Version' exceeds MSI build field limit (0..65534)"
+    }
+    if ($Min -gt 0) {
+        $MsiMaj = $Maj
+        $MsiMin = $Min - 1
+    } elseif ($Maj -gt 0) {
+        $MsiMaj = $Maj - 1
+        $MsiMin = 99
+    } else {
+        $MsiMaj = 0
+        $MsiMin = 0
+    }
+    $MsiVersion = "$MsiMaj.$MsiMin.$PreNum.0"
+} else {
+    $CleanSemver = $TrimmedVersion -split '-' | Select-Object -First 1
+    $Parts = @($CleanSemver.Split('.'))
+    while ($Parts.Count -lt 4) { $Parts += "0" }
+    $MsiVersion = ($Parts[0..3] -join '.')
+}
 
 $HasProvidersShared = if (Test-Path (Join-Path $StageDir "onnxruntime_providers_shared.dll")) { "1" } else { "0" }
 $LicenseRtf = Join-Path $ScriptDir "LICENSE.rtf"
@@ -82,7 +107,7 @@ foreach ($Asset in @($LicenseRtf, $BannerBmp, $DialogBmp)) {
 $MsiPath = Join-Path $OutDir "$BundleName.msi"
 if (Test-Path $MsiPath) { Remove-Item -Force $MsiPath }
 
-Write-Host "==> Building Windows MSI installer ($MsiPath, version=$MsiVersion)..."
+Write-Host "==> Building Windows MSI installer ($MsiPath, bundle=$Version, msi_version=$MsiVersion)..."
 & $WixCmd.Source build (Join-Path $ScriptDir "KitePDF.wxs") `
     -arch x64 `
     -ext WixToolset.UI.wixext `

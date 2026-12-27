@@ -8,12 +8,21 @@
     Scope="perMachine"
     Compressed="yes">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of KiteSpaces is already installed." />
+    <!--
+      AllowSameVersionUpgrades="yes" prevents duplicate Installed apps entries if a build
+      number is re-spun with the same 3-part MSI ProductVersion (Windows Installer ignores
+      the 4th field). Note: strict ICE61 validation may warn when same-version upgrades are on.
+    -->
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of KiteSpaces is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="KiteSpacesAppIcon" SourceFile="$(var.StageDir)\assets\icons\kitespaces.ico" />
     <Property Id="ARPPRODUCTICON" Value="KiteSpacesAppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/AmanBanik/KiteSpaces" />
+    <!-- Populate InstallLocation in Uninstall registry key even when INSTALLFOLDER is customized -->
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
 
     <!-- Custom branded WiX v5/v4 UI wizard (Welcome, License, Feature/Path Picker, Progress, Launch on Finish) -->
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
