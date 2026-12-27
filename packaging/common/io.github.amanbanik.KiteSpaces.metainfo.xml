@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.amanbanik.KitePDF</id>
+  <id>io.github.amanbanik.KiteSpaces</id>
   <name>KiteSpaces</name>
   <summary>Lightweight iGPU-first PDF reader, Sketch-Vector annotator, Snappy math recognizer, and AES-256 toolkit</summary>
   <metadata_license>CC0-1.0</metadata_license>
@@ -16,7 +16,7 @@
       AES-256 encryption.
     </p>
   </description>
-  <launchable type="desktop-id">kitepdf.desktop</launchable>
+  <launchable type="desktop-id">kitespaces.desktop</launchable>
   <url type="homepage">https://github.com/AmanBanik/KiteSpaces</url>
   <provides>
     <binary>kitespaces</binary>

@@ -21,6 +21,7 @@
     <Icon Id="KiteSpacesAppIcon" SourceFile="$(var.StageDir)\assets\icons\kitespaces.ico" />
     <Property Id="ARPPRODUCTICON" Value="KiteSpacesAppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/AmanBanik/KiteSpaces" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/AmanBanik/KiteSpaces/issues" />
     <!-- Populate InstallLocation in Uninstall registry key even when INSTALLFOLDER is customized -->
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
 

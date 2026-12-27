@@ -49,18 +49,30 @@ fn embed_windows_resources() {
     res.set_icon(&icon_path.to_string_lossy());
     res.set("ProductName", "KiteSpaces");
     res.set("FileDescription", "KiteSpaces");
-    res.set("ProductVersion", "1.0.0");
-    res.set("FileVersion", "1.0.0.0");
+    let pkg_version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_owned());
+    let major: u64 = env::var("CARGO_PKG_VERSION_MAJOR")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let minor: u64 = env::var("CARGO_PKG_VERSION_MINOR")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let patch: u64 = env::var("CARGO_PKG_VERSION_PATCH")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let file_version = format!("{major}.{minor}.{patch}.0");
+    let packed_version = (major << 48) | (minor << 32) | (patch << 16);
+    res.set("ProductVersion", &pkg_version);
+    res.set("FileVersion", &file_version);
     res.set("OriginalFilename", "kitespaces.exe");
     res.set("InternalName", "kitespaces");
     res.set("CompanyName", "Aman Banik");
     res.set("LegalCopyright", "Copyright (c) 2026 Aman Banik");
-    // Explicit numeric VS_FIXEDFILEINFO version (1.0.0.0).
-    res.set_version_info(
-        winresource::VersionInfo::PRODUCTVERSION,
-        0x0001_0000_0000_0000,
-    );
-    res.set_version_info(winresource::VersionInfo::FILEVERSION, 0x0001_0000_0000_0000);
+    // Explicit numeric VS_FIXEDFILEINFO derived dynamically from CARGO_PKG_VERSION.
+    res.set_version_info(winresource::VersionInfo::PRODUCTVERSION, packed_version);
+    res.set_version_info(winresource::VersionInfo::FILEVERSION, packed_version);
 
     if let Err(err) = res.compile() {
         println!("cargo:error=failed to embed Windows icon/VERSIONINFO resources: {err}");

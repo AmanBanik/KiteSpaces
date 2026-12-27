@@ -56,10 +56,12 @@ PPOCR_V4_EN_DICT: tuple[str, ...] = (
 ORT_SPECS = {
     "linux": {
         "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-linux-x64-1.20.1.tgz",
+        "sha256": "67db4dc1561f1e3fd42e619575c82c601ef89849afc7ea85a003abbac1a1a105",
         "primary_lib": "libonnxruntime.so",
     },
     "windows": {
         "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip",
+        "sha256": "78d447051e48bd2e1e778bba378bec4ece11191c9e538cf7b2c4a4565e8f5581",
         "primary_lib": "onnxruntime.dll",
     },
 }
@@ -220,7 +222,7 @@ def stage_ort(repo_root: Path, lib_dir: Path, target_os: str, offline_only: bool
     spec = ORT_SPECS[target_os]
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / ("ort.zip" if target_os == "windows" else "ort.tgz")
-        download_file(spec["url"], archive)
+        download_file(spec["url"], archive, expected_sha256=spec["sha256"])
         if target_os == "linux":
             with tarfile.open(archive, "r:gz") as tar:
                 for member in tar.getmembers():

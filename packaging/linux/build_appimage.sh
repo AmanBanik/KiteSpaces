@@ -65,21 +65,21 @@ python3 "${REPO_ROOT}/packaging/scripts/stage_assets.py" \
   ${OFFLINE_FLAG} \
   ${ALLOW_MISSING_PPOCR}
 
-install -m 0644 "${REPO_ROOT}/packaging/common/kitepdf.desktop" \
-  "${APPDIR}/kitepdf.desktop"
-install -m 0644 "${REPO_ROOT}/packaging/common/kitepdf.desktop" \
-  "${APPDIR}/usr/share/applications/kitepdf.desktop"
-install -m 0644 "${REPO_ROOT}/packaging/common/io.github.amanbanik.KitePDF.metainfo.xml" \
-  "${APPDIR}/usr/share/metainfo/io.github.amanbanik.KitePDF.metainfo.xml"
+install -m 0644 "${REPO_ROOT}/packaging/common/kitespaces.desktop" \
+  "${APPDIR}/kitespaces.desktop"
+install -m 0644 "${REPO_ROOT}/packaging/common/kitespaces.desktop" \
+  "${APPDIR}/usr/share/applications/kitespaces.desktop"
+install -m 0644 "${REPO_ROOT}/packaging/common/io.github.amanbanik.KiteSpaces.metainfo.xml" \
+  "${APPDIR}/usr/share/metainfo/io.github.amanbanik.KiteSpaces.metainfo.xml"
 
 install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-256.png" \
-  "${APPDIR}/kitepdf.png"
+  "${APPDIR}/kitespaces.png"
 install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-256.png" \
   "${APPDIR}/.DirIcon"
 install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-256.png" \
-  "${APPDIR}/usr/share/icons/hicolor/256x256/apps/kitepdf.png"
+  "${APPDIR}/usr/share/icons/hicolor/256x256/apps/kitespaces.png"
 install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-512.png" \
-  "${APPDIR}/usr/share/icons/hicolor/512x512/apps/kitepdf.png"
+  "${APPDIR}/usr/share/icons/hicolor/512x512/apps/kitespaces.png"
 
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/bin/sh
@@ -103,11 +103,16 @@ if [ -z "${APPIMAGETOOL}" ]; then
     echo "Error: appimagetool not found and --offline mode enabled" >&2
     exit 1
   fi
-  TOOL_PATH="${REPO_ROOT}/target/pkg-appimage/appimagetool-x86_64.AppImage"
-  echo "==> Fetching appimagetool-x86_64.AppImage..."
-  curl --proto '=https' --tlsv1.2 -fsSL \
-    "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" \
-    -o "${TOOL_PATH}"
+  APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+  APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+  TOOL_PATH="${REPO_ROOT}/target/pkg-appimage/appimagetool-1.9.1-x86_64.AppImage"
+  echo "==> Fetching pinned appimagetool 1.9.1 (SHA-256 verified)..."
+  curl --proto '=https' --tlsv1.2 -fsSL "${APPIMAGETOOL_URL}" -o "${TOOL_PATH}"
+  if ! echo "${APPIMAGETOOL_SHA256}  ${TOOL_PATH}" | sha256sum -c -; then
+    rm -f "${TOOL_PATH}"
+    echo "Error: SHA-256 mismatch for appimagetool-1.9.1-x86_64.AppImage" >&2
+    exit 1
+  fi
   chmod 0755 "${TOOL_PATH}"
   APPIMAGETOOL="${TOOL_PATH}"
 fi

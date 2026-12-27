@@ -65,15 +65,10 @@ python3 "${REPO_ROOT}/packaging/scripts/stage_assets.py" \
   ${OFFLINE_FLAG} \
   ${ALLOW_MISSING_PPOCR}
 
-sed 's/^Icon=kitepdf$/Icon=kitespaces/' \
-  "${REPO_ROOT}/packaging/common/kitepdf.desktop" \
-  > "${PKG_ROOT}/usr/share/applications/kitespaces.desktop"
-chmod 0644 "${PKG_ROOT}/usr/share/applications/kitespaces.desktop"
-sed -e 's|<id>io\.github\.amanbanik\.KitePDF</id>|<id>io.github.amanbanik.KiteSpaces</id>|' \
-    -e 's|<launchable type="desktop-id">kitepdf\.desktop</launchable>|<launchable type="desktop-id">kitespaces.desktop</launchable>|' \
-  "${REPO_ROOT}/packaging/common/io.github.amanbanik.KitePDF.metainfo.xml" \
-  > "${PKG_ROOT}/usr/share/metainfo/io.github.amanbanik.KiteSpaces.metainfo.xml"
-chmod 0644 "${PKG_ROOT}/usr/share/metainfo/io.github.amanbanik.KiteSpaces.metainfo.xml"
+install -m 0644 "${REPO_ROOT}/packaging/common/kitespaces.desktop" \
+  "${PKG_ROOT}/usr/share/applications/kitespaces.desktop"
+install -m 0644 "${REPO_ROOT}/packaging/common/io.github.amanbanik.KiteSpaces.metainfo.xml" \
+  "${PKG_ROOT}/usr/share/metainfo/io.github.amanbanik.KiteSpaces.metainfo.xml"
 
 install -m 0644 "${REPO_ROOT}/assets/icons/kitespaces-icon-64.png" \
   "${PKG_ROOT}/usr/share/icons/hicolor/64x64/apps/kitespaces.png"

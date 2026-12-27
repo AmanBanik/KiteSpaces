@@ -151,12 +151,13 @@ pub fn build_linux_desktop_entry(exec_path: &Path) -> String {
          Name=KiteSpaces\n\
          Comment=Lightweight iGPU PDF Reader & Sketch Studio\n\
          Exec={exec_field} %F\n\
-         Icon=kitepdf\n\
+         Icon=kitespaces\n\
          Terminal=false\n\
          NoDisplay=false\n\
          Categories=Office;Viewer;\n\
          MimeType=application/pdf;\n\
-         StartupNotify=true\n"
+         StartupNotify=true\n\
+         StartupWMClass=kitespaces\n"
     )
 }
 
@@ -458,33 +459,36 @@ fn install_linux_desktop_entry_in(
         .join("256x256")
         .join("apps");
     fs::create_dir_all(&icon_dir)?;
-    let icon_path = icon_dir.join("kitepdf.png");
+    let icon_path = icon_dir.join("kitespaces.png");
     crate::toolkit_bridge::atomic_write_bytes(&icon_path, LINUX_ICON_256_PNG)?;
-    let desktop_path = apps_dir.join("kitepdf.desktop");
+    let desktop_path = apps_dir.join("kitespaces.desktop");
     let content = build_linux_desktop_entry(exec_path);
     crate::toolkit_bridge::atomic_write_bytes(&desktop_path, content.as_bytes())?;
+    // Best-effort cleanup of legacy kitepdf.desktop/kitepdf.png to avoid duplicate launcher entries.
+    let _ = fs::remove_file(apps_dir.join("kitepdf.desktop"));
+    let _ = fs::remove_file(icon_dir.join("kitepdf.png"));
     Ok(desktop_path)
 }
 
 #[cfg(target_os = "linux")]
 fn uninstall_linux_desktop_entry_in(data_home: &Path) -> Result<(), OsIntegrationError> {
     let apps_dir = data_home.join("applications");
-    let desktop_path = apps_dir.join("kitepdf.desktop");
-    match fs::remove_file(&desktop_path) {
-        Ok(()) => {}
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(OsIntegrationError::Io(err)),
-    }
-    let icon_path = data_home
+    let icon_dir = data_home
         .join("icons")
         .join("hicolor")
         .join("256x256")
-        .join("apps")
-        .join("kitepdf.png");
-    match fs::remove_file(&icon_path) {
-        Ok(()) => {}
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(OsIntegrationError::Io(err)),
+        .join("apps");
+    for path in [
+        apps_dir.join("kitespaces.desktop"),
+        apps_dir.join("kitepdf.desktop"),
+        icon_dir.join("kitespaces.png"),
+        icon_dir.join("kitepdf.png"),
+    ] {
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(OsIntegrationError::Io(err)),
+        }
     }
     let _ = std::process::Command::new("update-desktop-database")
         .arg(&apps_dir)
@@ -497,7 +501,7 @@ fn best_effort_linux_mime_sync(desktop_path: &Path) {
     use std::process::Command;
 
     if let Err(err) = Command::new("xdg-mime")
-        .args(["default", "kitepdf.desktop", "application/pdf"])
+        .args(["default", "kitespaces.desktop", "application/pdf"])
         .output()
     {
         tracing::debug!("xdg-mime invocation skipped or failed: {err}");
@@ -819,19 +823,39 @@ mod tests {
     #[test]
     fn linux_desktop_entry_install_and_uninstall_roundtrip() {
         let temp_root =
-            std::env::temp_dir().join(format!("kitepdf_xdg_test_{}", std::process::id()));
+            std::env::temp_dir().join(format!("kitespaces_xdg_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_root);
-
-        let installed = install_linux_desktop_entry_in(&temp_root, Path::new("/usr/bin/kitepdf"))
-            .expect("install in temp XDG dir");
-        assert!(installed.exists(), "desktop file written");
-        let icon_file = temp_root
+        let apps_dir = temp_root.join("applications");
+        let icon_dir = temp_root
             .join("icons")
             .join("hicolor")
             .join("256x256")
-            .join("apps")
-            .join("kitepdf.png");
+            .join("apps");
+        fs::create_dir_all(&apps_dir).expect("create apps dir");
+        fs::create_dir_all(&icon_dir).expect("create icon dir");
+        let stale_desktop = apps_dir.join("kitepdf.desktop");
+        let stale_icon = icon_dir.join("kitepdf.png");
+        fs::write(&stale_desktop, "stale").expect("write stale desktop");
+        fs::write(&stale_icon, b"stale").expect("write stale icon");
+
+        let installed =
+            install_linux_desktop_entry_in(&temp_root, Path::new("/usr/bin/kitespaces"))
+                .expect("install in temp XDG dir");
+        assert_eq!(
+            installed.file_name().and_then(|n| n.to_str()),
+            Some("kitespaces.desktop"),
+            "canonical desktop filename is kitespaces.desktop"
+        );
+        assert!(installed.exists(), "desktop file written");
+        let icon_file = icon_dir.join("kitespaces.png");
         assert!(icon_file.exists(), "hicolor 256px app icon written");
+        assert!(!stale_desktop.exists(), "legacy kitepdf.desktop removed");
+        assert!(!stale_icon.exists(), "legacy kitepdf.png removed");
+        let content = fs::read_to_string(&installed).expect("read desktop file");
+        assert!(
+            content.contains("Icon=kitespaces") && content.contains("StartupWMClass=kitespaces"),
+            "desktop entry sets canonical Icon and StartupWMClass"
+        );
 
         let cr_err = install_linux_desktop_entry_in(&temp_root, Path::new("/usr/bin/kite\rpdf"))
             .expect_err("CR in exec_path must be rejected");

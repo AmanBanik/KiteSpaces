@@ -583,6 +583,14 @@ fn os_integration_desktop_progid_cli_and_low_power_gpu_preference() {
         desktop.contains("MimeType=application/pdf;"),
         "desktop entry registers application/pdf"
     );
+    assert!(
+        desktop.contains("Icon=kitespaces"),
+        "desktop entry sets canonical Icon=kitespaces"
+    );
+    assert!(
+        desktop.contains("StartupWMClass=kitespaces"),
+        "desktop entry sets StartupWMClass=kitespaces"
+    );
 
     let progid_entries =
         build_windows_progid_entries(Path::new(r"C:\Users\student\kitespaces.exe"));
