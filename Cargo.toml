@@ -18,13 +18,13 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/AmanBanik/KiteSpaces"
 
 [workspace.dependencies]
-kite-core-types = { path = "crates/kite-core-types", version = "0.1.0" }
-kite-crypto = { path = "crates/kite-crypto", version = "0.1.0" }
-kite-ml = { path = "crates/kite-ml", version = "0.1.0" }
-kite-pdf-engine = { path = "crates/kite-pdf-engine", version = "0.1.0" }
-kite-sketch = { path = "crates/kite-sketch", version = "0.1.0" }
-kite-tile-cache = { path = "crates/kite-tile-cache", version = "0.1.0" }
-kite-utils = { path = "crates/kite-utils", version = "0.1.0" }
+kite-core-types = { path = "crates/kite-core-types", version = "1.0.0" }
+kite-crypto = { path = "crates/kite-crypto", version = "1.0.0" }
+kite-ml = { path = "crates/kite-ml", version = "1.0.0" }
+kite-pdf-engine = { path = "crates/kite-pdf-engine", version = "1.0.0" }
+kite-sketch = { path = "crates/kite-sketch", version = "1.0.0" }
+kite-tile-cache = { path = "crates/kite-tile-cache", version = "1.0.0" }
+kite-utils = { path = "crates/kite-utils", version = "1.0.0" }
 
 clap = { version = "4.6.10", features = ["derive"] }
 crossbeam-channel = "0.5.17"
@@ -51,6 +51,7 @@ tar = "0.4.46"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tract-onnx = { version = "0.23.11", default-features = false }
+winresource = "0.1.34"
 zeroize = { version = "1.9.2", features = ["derive"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

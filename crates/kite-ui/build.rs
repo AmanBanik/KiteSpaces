@@ -18,10 +18,52 @@ fn main() {
         );
     }
 
+    if target_os == "windows" {
+        embed_windows_resources();
+    }
+
     stage_pdfium_library(&target_os);
 
     if let Err(err) = slint_build::compile("ui/main_window.slint") {
         println!("cargo:error=slint-build failed: {err}");
+        std::process::exit(1);
+    }
+}
+
+fn embed_windows_resources() {
+    let manifest_dir = if let Some(dir) = env::var_os("CARGO_MANIFEST_DIR") {
+        PathBuf::from(dir)
+    } else {
+        println!("cargo:error=CARGO_MANIFEST_DIR not set while embedding Windows resources");
+        std::process::exit(1);
+    };
+    let icon_path = manifest_dir
+        .join("..")
+        .join("..")
+        .join("assets")
+        .join("icons")
+        .join("kitespaces.ico");
+    println!("cargo:rerun-if-changed={}", icon_path.display());
+
+    let mut res = winresource::WindowsResource::new();
+    res.set_icon(&icon_path.to_string_lossy());
+    res.set("ProductName", "KiteSpaces");
+    res.set("FileDescription", "KiteSpaces");
+    res.set("ProductVersion", "1.0.0");
+    res.set("FileVersion", "1.0.0.0");
+    res.set("OriginalFilename", "kitespaces.exe");
+    res.set("InternalName", "kitespaces");
+    res.set("CompanyName", "Aman Banik");
+    res.set("LegalCopyright", "Copyright (c) 2026 Aman Banik");
+    // Explicit numeric VS_FIXEDFILEINFO version (1.0.0.0).
+    res.set_version_info(
+        winresource::VersionInfo::PRODUCTVERSION,
+        0x0001_0000_0000_0000,
+    );
+    res.set_version_info(winresource::VersionInfo::FILEVERSION, 0x0001_0000_0000_0000);
+
+    if let Err(err) = res.compile() {
+        println!("cargo:error=failed to embed Windows icon/VERSIONINFO resources: {err}");
         std::process::exit(1);
     }
 }

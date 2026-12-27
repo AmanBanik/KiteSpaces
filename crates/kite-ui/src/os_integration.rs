@@ -297,8 +297,51 @@ pub fn build_windows_progid_entries(exec_path: &Path) -> Vec<(String, String, St
     ]
 }
 
+/// Parses the string value payload from `reg.exe query <key> (/v <name> | /ve)` stdout.
+pub fn parse_reg_query_value_output(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        for reg_type in ["REG_SZ", "REG_EXPAND_SZ"] {
+            if let Some(idx) = trimmed.find(reg_type) {
+                let after = trimmed.get(idx + reg_type.len()..)?.trim();
+                return Some(after.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Checks whether a Windows `shell\open\command` registry string resolves to `exec_path`
+/// (case-insensitive, normalizing `/` and `\`, ignoring surrounding quotes and trailing args).
+pub fn hklm_command_matches_exec(command_value: &str, exec_path: &Path) -> bool {
+    let trimmed = command_value.trim();
+    let candidate = if let Some(rest) = trimmed.strip_prefix('"') {
+        let Some(end) = rest.find('"') else {
+            return false;
+        };
+        rest.get(..end).unwrap_or_default()
+    } else {
+        trimmed.split_whitespace().next().unwrap_or_default()
+    };
+    if candidate.is_empty() {
+        return false;
+    }
+    let norm_cand = candidate.replace('/', "\\").to_ascii_lowercase();
+    let norm_exec = exec_path
+        .to_string_lossy()
+        .trim()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    !norm_exec.is_empty() && norm_cand == norm_exec
+}
+
 /// Registers `KiteSpaces`'s `ProgID` and Default Apps capabilities under `HKCU\Software`
 /// using `reg.exe` without elevation.
+///
+/// When machine-wide `HKLM` registration (installed by the MSI) already points to the running
+/// executable, skips writing duplicate `HKCU` keys and cleans up any stale `HKCU` duplicates
+/// left by earlier builds so Windows 11 Settings -> Default apps displays a single **`KiteSpaces`**
+/// entry.
 ///
 /// # Errors
 /// Returns [`OsIntegrationError::UnsupportedPlatform`] on non-Windows platforms,
@@ -315,6 +358,12 @@ pub fn install_windows_default_viewer(exec_path: &Path) -> Result<(), OsIntegrat
     #[cfg(target_os = "windows")]
     {
         validate_exec_path(exec_path)?;
+        if is_hklm_registered_for_exec(exec_path) {
+            // MSI already registered this exact binary under HKLM; drop any stale HKCU duplicates.
+            cleanup_hkcu_default_viewer_entries_best_effort();
+            notify_windows_assoc_changed();
+            return Ok(());
+        }
         // Best-effort cleanup of legacy KitePDF.Document HKCU registration from earlier builds.
         let _ = run_windows_reg_delete(&[
             "delete",
@@ -328,6 +377,7 @@ pub fn install_windows_default_viewer(exec_path: &Path) -> Result<(), OsIntegrat
         for (key_path, value_name, value_data) in build_windows_progid_entries(exec_path) {
             run_windows_reg_add(&key_path, &value_name, &value_data)?;
         }
+        notify_windows_assoc_changed();
         Ok(())
     }
 }
@@ -375,6 +425,7 @@ pub fn uninstall_windows_default_viewer() -> Result<(), OsIntegrationError> {
             "/f",
         ])?;
         run_windows_reg_delete(&["delete", r"HKCU\Software\Classes\KitePDF.Document", "/f"])?;
+        notify_windows_assoc_changed();
         Ok(())
     }
 }
@@ -497,6 +548,113 @@ fn run_windows_reg_add(
         Err(OsIntegrationError::CommandFailed(format!(
             "reg.exe add {key_path} failed: {stderr}"
         )))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn run_windows_reg_query_value(key_path: &str, value_name: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = Command::new(windows_reg_exe_path());
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.args(["query", key_path]);
+    if value_name.is_empty() {
+        cmd.arg("/ve");
+    } else {
+        cmd.args(["/v", value_name]);
+    }
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_reg_query_value_output(&stdout)
+}
+
+#[cfg(target_os = "windows")]
+fn is_hklm_registered_for_exec(exec_path: &Path) -> bool {
+    let reg_app =
+        run_windows_reg_query_value(r"HKLM\Software\RegisteredApplications", "KiteSpaces");
+    let progid_cmd = run_windows_reg_query_value(
+        r"HKLM\Software\Classes\KiteSpaces.PDF\shell\open\command",
+        "",
+    );
+    let app_cmd = run_windows_reg_query_value(
+        r"HKLM\Software\Classes\Applications\kitespaces.exe\shell\open\command",
+        "",
+    );
+    let reg_ok = reg_app
+        .as_deref()
+        .is_some_and(|v| v.eq_ignore_ascii_case(r"Software\KiteSpaces\Capabilities"));
+    let progid_ok = progid_cmd
+        .as_deref()
+        .is_some_and(|v| hklm_command_matches_exec(v, exec_path));
+    let app_ok = app_cmd
+        .as_deref()
+        .is_some_and(|v| hklm_command_matches_exec(v, exec_path));
+    reg_ok && progid_ok && app_ok
+}
+
+#[cfg(target_os = "windows")]
+fn cleanup_hkcu_default_viewer_entries_best_effort() {
+    for args in [
+        &[
+            "delete",
+            r"HKCU\Software\RegisteredApplications",
+            "/v",
+            "KiteSpaces",
+            "/f",
+        ][..],
+        &["delete", r"HKCU\Software\KiteSpaces\Capabilities", "/f"][..],
+        &[
+            "delete",
+            r"HKCU\Software\Classes\Applications\kitespaces.exe",
+            "/f",
+        ][..],
+        &[
+            "delete",
+            r"HKCU\Software\Classes\.pdf\OpenWithProgids",
+            "/v",
+            "KiteSpaces.PDF",
+            "/f",
+        ][..],
+        &["delete", r"HKCU\Software\Classes\KiteSpaces.PDF", "/f"][..],
+        &[
+            "delete",
+            r"HKCU\Software\Classes\.pdf\OpenWithProgids",
+            "/v",
+            "KitePDF.Document",
+            "/f",
+        ][..],
+        &["delete", r"HKCU\Software\Classes\KitePDF.Document", "/f"][..],
+    ] {
+        let _ = run_windows_reg_delete(args);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn notify_windows_assoc_changed() {
+    const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+    const SHCNF_IDLIST: u32 = 0x0000;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHChangeNotify(
+            w_event_id: i32,
+            u_flags: u32,
+            dw_item1: *const core::ffi::c_void,
+            dw_item2: *const core::ffi::c_void,
+        );
+    }
+    // SAFETY: `SHChangeNotify` with `SHCNE_ASSOCCHANGED | SHCNF_IDLIST` explicitly accepts null pointers.
+    unsafe {
+        SHChangeNotify(
+            SHCNE_ASSOCCHANGED,
+            SHCNF_IDLIST,
+            core::ptr::null(),
+            core::ptr::null(),
+        );
     }
 }
 
@@ -707,6 +865,37 @@ mod tests {
         let un_err = uninstall_windows_default_viewer()
             .expect_err("must return UnsupportedPlatform on Linux");
         assert!(matches!(un_err, OsIntegrationError::UnsupportedPlatform));
+    }
+
+    #[test]
+    fn parses_reg_query_value_and_matches_hklm_exec() {
+        let sample_default = "\r\nHKEY_LOCAL_MACHINE\\Software\\Classes\\KiteSpaces.PDF\\shell\\open\\command\r\n    (Default)    REG_SZ    \"C:\\Program Files\\KiteSpaces\\kitespaces.exe\" \"%1\"\r\n";
+        let val = parse_reg_query_value_output(sample_default).expect("parsed REG_SZ value");
+        assert_eq!(val, r#""C:\Program Files\KiteSpaces\kitespaces.exe" "%1""#);
+        assert!(
+            hklm_command_matches_exec(
+                &val,
+                Path::new(r"c:\program files\kitespaces\kitespaces.exe")
+            ),
+            "case-insensitive quoted path with spaces matches"
+        );
+        assert!(
+            !hklm_command_matches_exec(&val, Path::new(r"D:\Portable\kitespaces.exe")),
+            "portable binary path does not match MSI HKLM path"
+        );
+        let sample_named = "HKEY_LOCAL_MACHINE\\Software\\RegisteredApplications\n    KiteSpaces    REG_EXPAND_SZ    Software\\KiteSpaces\\Capabilities\n";
+        assert_eq!(
+            parse_reg_query_value_output(sample_named).as_deref(),
+            Some(r"Software\KiteSpaces\Capabilities"),
+            "parsed REG_EXPAND_SZ named value"
+        );
+        assert!(
+            parse_reg_query_value_output(
+                "ERROR: The system was unable to find the specified registry key or value."
+            )
+            .is_none(),
+            "missing key returns None"
+        );
     }
 
     #[test]
