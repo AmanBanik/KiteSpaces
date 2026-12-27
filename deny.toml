@@ -1,6 +1,9 @@
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "Pinned to zbus 5.19.0 by upstream slint 1.19.1 (i-slint-backend-winit, ksni via i-slint-core, and accesskit_unix/atspi). No zbus 5.x patch exists (fixed in zbus 6.9.0). Exposure is local D-Bus DoS only (GHSA-pw6x-mf6v-82h4, CVSS 5.5, no RCE or data leak; desktop app, not a system daemon). Remove once upstream Slint/accesskit/ksni move to zbus >= 6.9.0." },
+]
 
 [licenses]
 version = 2
