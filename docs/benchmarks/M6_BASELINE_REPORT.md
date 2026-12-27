@@ -1,5 +1,7 @@
 # KitePDF v1.00 — M6 Stage 1 Automated Release Benchmark Report
 
+> **Status Notice:** This document is preserved intact as the **Preliminary / Automated M6 Baseline** (Linux/WSLg headless `kite_bench` run prior to `M6.5` backpropagation and final packaging). For verified `v1.0.0` release artifact sizes and formal cross-platform tracking, see [V1_00_BENCHMARK_REPORT.md](V1_00_BENCHMARK_REPORT.md).
+
 **Build Profile:** `--release` (`bench` profile, `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`)  
 **Host / Target:** `linux / x86_64` (WSL2 Ubuntu)  
 **Harness:** `cargo bench -p kite-ui --bench kite_bench` ([kite_bench.rs](../../crates/kite-ui/benches/kite_bench.rs))  
