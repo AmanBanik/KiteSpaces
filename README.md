@@ -58,21 +58,41 @@ Desktop PDF software has been stuck between two frustrating extremes:
 
 KiteSpaces does **not** try to beat pure readers like SumatraPDF on raw installer size — it trades ~25 MB of extra bundled runtime (`PDFium`, `ONNX Runtime`, `PP-OCRv4`, 4 fonts, and icons) for a full vector sketch studio, offline math/OCR, and PDF toolkit at a fraction of Adobe/Foxit's footprint.
 
-| Metric | **KiteSpaces v1.0.0** *(MIT / Apache-2.0)* | **Adobe Acrobat Reader** *(Proprietary)* | **Foxit PDF Reader** *(Proprietary Freeware)* | **SumatraPDF** *(GPLv3)* |
+| Metric | **KiteSpaces v1.0.0** *(MIT / Apache-2.0)* | **Adobe Acrobat DC** *(Proprietary)* | **Foxit PDF Reader** *(Proprietary Freeware)* | **SumatraPDF** *(GPLv3)* |
 | :--- | :--- | :--- | :--- | :--- |
-| **Installer Size** | **36.7 MB** (`.msi`) / **41.6 MB** (`.zip`) / **36.0 MB** (`.deb`) / **42.2 MB** (`.AppImage`) | ~426 – 771 MB | ~200+ MB | ~6 – 11 MB |
-| **Installed Disk Footprint** | **~121 MB** *(Windows, incl. PDFium + ORT + OCR + 4 fonts)* | ~900 MB – 2.0 GB | ~300 – 500+ MB | ~20 MB |
-| **Typical / Heavy-PDF RAM** | **244.8 MB** *(Windows 11, heavy scanned PDF, `0%` CPU — see below)*<br>*Linux:* See [M6 Baseline](docs/benchmarks/M6_BASELINE_REPORT.md) | **890.3 MB** *(same PDF, + `48.9 MB` background helpers)* | ~150 – 300+ MB *(higher w/ WebView2 & AI add-in)* | ~30 – 100 MB |
-| **Cold Boot Time** | *Linux:* See [V1.00 Report](docs/benchmarks/V1_00_BENCHMARK_REPORT.md)<br>*Windows:* Expected / Pending formal Windows 11 benchmark | ~2 – 5+ s *(background services)* | ~2 – 4+ s *(slower w/ AI Assistant)* | < 0.5 s |
+| **Installer Size** | **36.7 MB** (`.msi`) / **41.6 MB** (`.zip`) / **36.0 MB** (`.deb`) / **42.2 MB** (`.AppImage`) | ~426 – 771 MB *(ref.)* | ~200+ MB *(ref.)* | ~6 – 11 MB *(ref.)* |
+| **Installed Disk Footprint** | **86.2 MB** *(Windows, `C:\Program Files\KiteSpaces`)* | **1.27 GB** *(`1,268.4 MB` suite root; `1,247.3 MB` `Acrobat` dir)* | ~300 – 500+ MB *(ref.)* | ~20 MB *(ref.)* |
+| **Typical / Heavy-PDF RAM** | **70.9 MB** idle / **278.1 MB** heavy PDF *(`WorkingSet`, `260.0 MB` Pvt, `0%` idle CPU, 1 proc)*<br>*Linux:* `115.4–165.9 MiB` `VmHWM` ([M6 Baseline](docs/benchmarks/M6_BASELINE_REPORT.md)) | **402.4 MB** idle / **792.5 MB** heavy PDF *(`WorkingSet`, `610.5 MB` Pvt, `0.61%` idle CPU, 6 procs)* | ~150 – 300+ MB *(ref., higher w/ WebView2)* | ~30 – 100 MB *(ref.)* |
+| **Launch-to-Window** | **`31.6 ms`** *(5-run median, warm OS cache, `MainWindowHandle`, no PDF)*<br>*Linux:* `8.45 ms` engine init; `0.71–2.65 ms` vector scroll p50 ([V1.00 Report](docs/benchmarks/V1_00_BENCHMARK_REPORT.md)) | **`103.3 ms`** *(5-run median, warm OS cache, `MainWindowHandle`, no PDF)* | ~2 – 4+ s *(ref., slower w/ AI Assistant)* | < 0.5 s *(ref.)* |
 | **Platforms** | **Windows 11 + Linux** (`.deb`, `.AppImage`) | Windows, macOS *(no Linux)* | Windows, macOS *(no active Linux)* | Windows-first *(no native Linux)* |
 | **Sketch + Offline Math/OCR + Toolkit** | **Built-in** *(OCR lazy-loaded)* | Basic comments *(paid Pro for full tools)* | Basic comments *(paid upsells)* | **No** *(pure reader)* |
 | **Telemetry / Cloud Upsells** | **Zero** *(100% offline)* | Yes *(Cloud, AI upsells, updater)* | Yes *(Connected services, AI upsells)* | **Zero** |
 
+*Same-machine Windows 11 PowerShell harness on a `24.76 MB` scanned PDF against Adobe Acrobat DC `26.3.22210.0` (unsigned `v1.0.0`); Foxit PDF Reader and SumatraPDF remain published reference ranges.*
+
+<details>
+<summary>Benchmark methodology</summary>
+
+- **Same-machine Windows 11 PowerShell harness:** Both KiteSpaces `v1.0.0` (`Product=1.0.0`) and Adobe Acrobat DC (`26.3.22210.0`) measured back-to-back on the exact same machine and `test.pdf` (`24.76 MB` scanned PDF).
+- **Launch-to-Window timing:** 5 consecutive warm-OS-cache runs (no PDF arg) measuring time to first non-zero `MainWindowHandle`, reporting the median (KiteSpaces: `29.7–78.6 ms`, median `31.6 ms`; Acrobat: `101.3–369.3 ms`, median `103.3 ms`).
+- **RAM & Idle CPU:** Total `WorkingSet` and `Private` memory plus 5-second idle CPU% summed across main **and** helper processes (KiteSpaces: 1 process; Acrobat: 4 idle / 6 heavy-PDF processes).
+- **Competitor reference ranges:** Foxit PDF Reader and SumatraPDF values reflect published vendor specs/comparisons rather than same-machine PowerShell runs. Full raw 5-run tables and Linux `kite_bench` numbers live in [docs/benchmarks/V1_00_BENCHMARK_REPORT.md](docs/benchmarks/V1_00_BENCHMARK_REPORT.md) and [docs/benchmarks/M6_BASELINE_REPORT.md](docs/benchmarks/M6_BASELINE_REPORT.md).
+
+</details>
+
+### Engine & Local AI Overhead
+
+| Subsystem | Measured Behavior |
+| :--- | :--- |
+| **Idle CPU / dGPU** | `0%` CPU & `0%` dGPU on `wgpu::PowerPreference::LowPower` (damage-driven render) |
+| **Offline Snappy STEM** | `47.4 KB` INT8 model embedded in binary, `< 1 ms` CPU inference *(defaults OFF)* |
+| **Offline Selection OCR** | `ONNX Runtime v1.20.1` + `PP-OCRv4` lazy-loaded strictly on demand (`0 MB` idle RAM) |
+
 <p align="center">
-  <img src="docs/media/ram_comp_tm.png" alt="Windows 11 Task Manager comparison: KiteSpaces at 244.8 MB (0% CPU, 0 Mbps network) vs Adobe Acrobat at 890.3 MB (+ 48.9 MB background processes) on the same heavy scanned PDF" width="76%" />
+  <img src="docs/media/ram_comp_tm.png" alt="Windows 11 Task Manager spot-check: KiteSpaces at 244.8 MB (0% CPU, 0 Mbps network) vs Adobe Acrobat at 890.3 MB (+ 48.9 MB background processes) on the same heavy scanned PDF" width="76%" />
 </p>
 
-> **Real-world Windows 11 Task Manager snapshot** (same heavy scanned `AEC_Endgame` PDF open in both apps): **KiteSpaces `244.8 MB` (`0%` CPU, `0 Mbps` network)** vs. **Adobe Acrobat `890.3 MB`** app process (`72.5%` lower RAM, `3.6×` lighter — or `73.9%` lower counting Acrobat's `48.8 MB` collaboration + `0.1 MB` updater background processes). Full methodology, reproducible commands, and verified M6 automated numbers live in [docs/benchmarks/V1_00_BENCHMARK_REPORT.md](docs/benchmarks/V1_00_BENCHMARK_REPORT.md) and [docs/benchmarks/M6_BASELINE_REPORT.md](docs/benchmarks/M6_BASELINE_REPORT.md).
+> *Independent Windows 11 Task Manager spot-check* (`AEC_Endgame` scanned PDF): **KiteSpaces `244.8 MB` (`0%` CPU, `0 Mbps` network)** vs. **Adobe Acrobat `890.3 MB`** app process (+ `48.8 MB` collaboration + `0.1 MB` updater = `939.2 MB` total).
 
 ---
 
@@ -110,9 +130,8 @@ Latest release: **[KiteSpaces `v1.0.0` Release Page](https://github.com/AmanBani
 - [x] **Supply-chain hardening:** SHA-256 pinned native downloads (`PDFium chromium/8179`, `ONNX Runtime v1.20.1`, `PP-OCRv4`, `appimagetool 1.9.1`), online `cargo deny check` green, least-privilege CI workflow permissions
 - [x] **Windows 11 & Linux parity:** Embedded `.ico` + dynamic PE `VERSIONINFO`, deduplicated `HKLM`/`HKCU` Default Apps entries, canonical `kitespaces.desktop` / `kitespaces.png` / `StartupWMClass=kitespaces` across `.deb`, `AppImage`, and `--register-default-viewer`
 - [x] Final creator redistribution clearance recorded in `assets/branding/CREDITS.md` (written email permission, 2026-12-27)
-- [x] Side-by-side Windows 11 single-PDF RAM snapshot (`244.8 MB` vs `890.3 MB` Acrobat on `AEC_Endgame`)
+- [x] Same-machine Windows 11 benchmark vs. Adobe Acrobat DC `26.3.22210.0` (`86.2 MB` vs. `1.27 GB` disk, `31.6 ms` vs. `103.3 ms` launch, `70.9/278.1 MB` vs. `402.4/792.5 MB` RAM)
 - [x] Tag & publish unsigned **`v1.0.0`** GitHub Release (`G4`)
-- [ ] Formal Windows 11 timed cold-boot & multi-tab stress benchmark table (`docs/benchmarks/V1_00_BENCHMARK_REPORT.md`)
 - [ ] Post-release: **SignPath Foundation** Windows Authenticode signing (`v1.0.1`, also shipping `field-offset 0.3.8`) & static **GitHub Pages** site
 
 ---

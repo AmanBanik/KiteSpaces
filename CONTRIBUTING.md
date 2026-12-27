@@ -34,6 +34,7 @@ Before proposing or building anything, ask:
    - `kite-sketch`
    - `kite-tile-cache`
    - `kite-utils`
+   - Any PR adding or modifying `unsafe` / `extern` blocks in `crates/kite-pdf-engine` or `crates/kite-ui` requires **explicit maintainer review** and documented `// SAFETY:` invariants.
 2. **No Panics in Production:** Zero `.unwrap()` or `.expect()` calls in non-test production code. Handle errors explicitly and propagate typed errors cleanly.
 3. **Power & Memory Discipline:**
    - Preserve `wgpu::PowerPreference::LowPower` (integrated GPU first; zero discrete-GPU wake on idle).
