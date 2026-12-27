@@ -2072,6 +2072,7 @@ fn apply_bootstrap_payload(
         });
     }
 
+    appearance::apply_prefs_after_bootstrap(ctrl_rc, weak);
     sync_weak_ui(ctrl_rc, weak);
     snappy_ghost::probe_digitizer_async();
     timer.mark("bootstrap_complete");
@@ -2488,7 +2489,8 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
     {
         let (ctrl_rc, weak) = (Rc::clone(controller), weak_win.clone());
         window.on_dismiss_setup_dialog(move || {
-            ctrl_rc.borrow_mut().setup_dialog_open = false;
+            let win_opt = weak.upgrade();
+            appearance::complete_onboarding(&mut ctrl_rc.borrow_mut(), win_opt.as_ref());
             sync_weak_ui(&ctrl_rc, &weak);
         });
     }
@@ -2535,7 +2537,13 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
         let weak = weak_win.clone();
         window.on_register_default_viewer(move || {
             let msg = match handle_register_default_viewer() {
-                Ok(()) => String::from("Registered KiteSpaces as system PDF viewer."),
+                Ok(()) => {
+                    if cfg!(target_os = "windows") {
+                        String::from("Registered! In Settings, search .pdf -> pick KiteSpaces.")
+                    } else {
+                        String::from("Registered KiteSpaces as system PDF viewer.")
+                    }
+                }
                 Err(err) => format!("Registration note: {err}"),
             };
             if let Some(win) = weak.upgrade() {
@@ -2621,7 +2629,8 @@ fn wire_window_callbacks(window: &MainWindow, controller: &Rc<RefCell<AppControl
                     ctrl_rc.borrow_mut().toolkit_dialog_open = false;
                 }
                 EscapeAction::DismissSetupDialog => {
-                    ctrl_rc.borrow_mut().setup_dialog_open = false;
+                    let win_opt = weak.upgrade();
+                    appearance::complete_onboarding(&mut ctrl_rc.borrow_mut(), win_opt.as_ref());
                 }
                 EscapeAction::DismissRadialMenu => {
                     ctrl_rc.borrow_mut().stylus.close_radial_menu();

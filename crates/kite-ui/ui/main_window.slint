@@ -138,6 +138,7 @@ export component MainWindow inherits Window {
     // Setup & Appearance customizer preview modal state
     in-out property <bool> setup-dialog-open: false;
     in property <string> setup-status-message: "";
+    in property <bool> setup-is-first-run: false;
     in-out property <bool> dev-ui-font: false;
     in-out property <int> annotation-font-idx: 0;
     in-out property <float> annotation-font-size: 14.0;
@@ -1322,12 +1323,15 @@ export component MainWindow inherits Window {
             theme-mode: root.theme-mode;
             accent-idx: root.accent-idx;
             dev-ui-font <=> root.dev-ui-font;
+            annotation-font-idx <=> root.annotation-font-idx;
+            is-first-run: root.setup-is-first-run;
             preview-bg-image: root.welcome-bg-image;
             preview-bg-ready: root.welcome-bg-ready;
             status-message: root.setup-status-message;
 
             set-theme-mode(m) => { root.set-theme-mode(m); }
             select-accent(idx) => { root.select-accent(idx); }
+            select-annotation-font(idx) => { root.select-annotation-font(idx); }
             choose-custom-bg => { root.choose-custom-bg(); }
             reset-custom-bg => { root.reset-custom-bg(); }
             register-default-viewer => { root.register-default-viewer(); }

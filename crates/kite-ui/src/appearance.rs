@@ -55,13 +55,30 @@ pub enum AppearanceError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppearancePrefs {
     /// Optional user-selected local Welcome background image path (`OBS-125`).
+    #[serde(default)]
     pub custom_welcome_bg_path: Option<PathBuf>,
     /// When `true`, uses `Fira Code` monospace for dense App UI chrome (`OBS-126`).
+    #[serde(default)]
     pub dev_ui_font: bool,
     /// Active Text/Callout font index (`0 = Patrick Hand, 1 = Virgil, 2 = Fira Code, 3 = Clean Sans`).
+    #[serde(default)]
     pub annotation_font_idx: u8,
     /// Active Text/Callout font size in PostScript points (`10.0..=48.0`).
+    #[serde(default = "default_annotation_font_size")]
     pub annotation_font_size_pt: f32,
+    /// Theme mode preference (`0 = System, 1 = Light, 2 = Dark`).
+    #[serde(default)]
+    pub theme_mode: u8,
+    /// Curated 5-stop accent palette index (`0..=5`).
+    #[serde(default)]
+    pub accent_idx: u8,
+    /// True once the user completes or dismisses the first-run onboarding wizard (`OBS-128`).
+    #[serde(default)]
+    pub onboarding_completed: bool,
+}
+
+const fn default_annotation_font_size() -> f32 {
+    DEFAULT_ANNOTATION_FONT_PT
 }
 
 impl Default for AppearancePrefs {
@@ -71,6 +88,9 @@ impl Default for AppearancePrefs {
             dev_ui_font: false,
             annotation_font_idx: 0,
             annotation_font_size_pt: DEFAULT_ANNOTATION_FONT_PT,
+            theme_mode: 0,
+            accent_idx: 0,
+            onboarding_completed: false,
         }
     }
 }
@@ -173,7 +193,7 @@ pub fn decode_custom_bg_bytes(bytes: &[u8]) -> Result<DecodedRgbaImage, Appearan
     })
 }
 
-/// Loads persisted [`AppearancePrefs`] from `path`, falling back to defaults if absent.
+/// Loads persisted [`AppearancePrefs`] from `path`, falling back to defaults if absent or corrupt.
 pub fn load_appearance_prefs(path: &Path) -> AppearancePrefs {
     let Ok(raw) = fs::read_to_string(path) else {
         return AppearancePrefs::default();
@@ -181,20 +201,122 @@ pub fn load_appearance_prefs(path: &Path) -> AppearancePrefs {
     let mut prefs: AppearancePrefs = serde_json::from_str(&raw).unwrap_or_default();
     prefs.annotation_font_size_pt = clamp_annotation_font_size(prefs.annotation_font_size_pt);
     prefs.annotation_font_idx = prefs.annotation_font_idx.min(3);
+    prefs.theme_mode = prefs.theme_mode.min(2);
+    prefs.accent_idx = prefs.accent_idx.min(5);
     prefs
 }
 
-/// Atomically persists [`AppearancePrefs`] to `path`.
+/// Atomically persists [`AppearancePrefs`] to `path` via sibling temp file + rename.
 ///
 /// # Errors
-/// Returns [`AppearanceError`] on directory creation, serialization, or write failure.
+/// Returns [`AppearanceError`] on directory creation, serialization, sync, or rename failure.
 pub fn save_appearance_prefs(path: &Path, prefs: &AppearancePrefs) -> Result<(), AppearanceError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let json = serde_json::to_string_pretty(prefs)?;
-    fs::write(path, json)?;
+    let tmp_name = format!(
+        ".{}.{}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("appearance.json"),
+        std::process::id()
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    let write_res = (|| -> Result<(), std::io::Error> {
+        use std::io::Write;
+        let mut file = fs::File::create(&tmp_path)?;
+        file.write_all(json.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(AppearanceError::Io(err));
+    }
     Ok(())
+}
+
+/// Applies persisted [`AppearancePrefs`] after `bootstrap_complete` without blocking first paint,
+/// and opens the first-run onboarding wizard once when `onboarding_completed == false`.
+pub(crate) fn apply_prefs_after_bootstrap(
+    ctrl_rc: &std::rc::Rc<std::cell::RefCell<crate::AppController>>,
+    weak: &slint::Weak<crate::MainWindow>,
+) {
+    let prefs = default_appearance_path()
+        .map(|p| load_appearance_prefs(&p))
+        .unwrap_or_default();
+    let should_open_onboarding = !prefs.onboarding_completed;
+    {
+        let mut ctrl = ctrl_rc.borrow_mut();
+        ctrl.workspace.theme_preference = match prefs.theme_mode {
+            1 => crate::workspace::ThemePreference::Light,
+            2 => crate::workspace::ThemePreference::Dark,
+            _ => crate::workspace::ThemePreference::System,
+        };
+        ctrl.workspace.dark_mode = match ctrl.workspace.theme_preference {
+            crate::workspace::ThemePreference::Light => false,
+            crate::workspace::ThemePreference::Dark | crate::workspace::ThemePreference::System => {
+                true
+            }
+        };
+        if let Some(preset) =
+            crate::workspace::AccentPreset::from_index(i32::from(prefs.accent_idx))
+        {
+            ctrl.workspace.accent_preset = preset;
+        }
+        if should_open_onboarding {
+            ctrl.setup_dialog_open = true;
+        }
+    }
+    if let Some(win) = weak.upgrade() {
+        win.set_dev_ui_font(prefs.dev_ui_font);
+        win.set_annotation_font_idx(i32::from(prefs.annotation_font_idx));
+        win.set_annotation_font_size(prefs.annotation_font_size_pt);
+        win.set_setup_is_first_run(should_open_onboarding);
+        let theme = slint::ComponentHandle::global::<crate::KiteTheme<'_>>(&win);
+        theme.set_dev_ui_font(prefs.dev_ui_font);
+        theme.set_annotation_font_idx(i32::from(prefs.annotation_font_idx));
+        theme.set_annotation_font_size(prefs.annotation_font_size_pt);
+        if should_open_onboarding {
+            win.set_setup_status_message(slint::SharedString::new());
+        }
+    }
+}
+
+/// Commits the user's current live theme, palette, and font choices, marks
+/// `onboarding_completed = true` atomically in `appearance.json`, and closes the dialog.
+pub(crate) fn complete_onboarding(
+    ctrl: &mut crate::AppController,
+    window: Option<&crate::MainWindow>,
+) {
+    ctrl.setup_dialog_open = false;
+    let Some(cfg_path) = default_appearance_path() else {
+        return;
+    };
+    let mut prefs = load_appearance_prefs(&cfg_path);
+    prefs.theme_mode = match ctrl.workspace.theme_preference {
+        crate::workspace::ThemePreference::Light => 1,
+        crate::workspace::ThemePreference::Dark => 2,
+        crate::workspace::ThemePreference::System => 0,
+    };
+    prefs.accent_idx = u8::try_from(ctrl.workspace.accent_preset.to_index().max(0))
+        .unwrap_or(0)
+        .min(5);
+    if let Some(win) = window {
+        prefs.dev_ui_font = win.get_dev_ui_font();
+        prefs.annotation_font_idx = u8::try_from(win.get_annotation_font_idx().max(0))
+            .unwrap_or(0)
+            .min(3);
+        prefs.annotation_font_size_pt = clamp_annotation_font_size(win.get_annotation_font_size());
+        win.set_setup_is_first_run(false);
+    }
+    prefs.onboarding_completed = true;
+    if let Err(err) = save_appearance_prefs(&cfg_path, &prefs) {
+        ctrl.status_banner = format!("Could not save appearance preferences: {err}");
+    }
 }
 
 /// Resolves the persisted `appearance.json` path adjacent to `session.json`.
@@ -495,10 +617,58 @@ mod tests {
             dev_ui_font: true,
             annotation_font_idx: 2,
             annotation_font_size_pt: 22.0,
+            theme_mode: 2,
+            accent_idx: 4,
+            onboarding_completed: true,
         };
         save_appearance_prefs(&path, &prefs).expect("save prefs");
         let loaded = load_appearance_prefs(&path);
         assert_eq!(loaded, prefs);
+        // Atomic rename must leave no stray .tmp sibling behind.
+        let entries: Vec<_> = fs::read_dir(&dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["appearance.json"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_and_corrupt_appearance_json_migrate_safely() {
+        let dir = std::env::temp_dir().join(format!(
+            "kitespaces_appearance_migrate_{}",
+            std::process::id()
+        ));
+        let path = dir.join("appearance.json");
+        fs::create_dir_all(&dir).expect("mkdir");
+
+        // Legacy appearance.json without onboarding_completed/theme_mode/accent_idx.
+        fs::write(
+            &path,
+            r#"{
+                "custom_welcome_bg_path": "/tmp/my_wall.png",
+                "dev_ui_font": true,
+                "annotation_font_idx": 1,
+                "annotation_font_size_pt": 18.0
+            }"#,
+        )
+        .expect("write legacy");
+        let migrated = load_appearance_prefs(&path);
+        assert_eq!(
+            migrated.custom_welcome_bg_path,
+            Some(PathBuf::from("/tmp/my_wall.png"))
+        );
+        assert!(migrated.dev_ui_font);
+        assert_eq!(migrated.annotation_font_idx, 1);
+        assert!((migrated.annotation_font_size_pt - 18.0).abs() < 1e-4);
+        assert!(!migrated.onboarding_completed);
+
+        // Corrupt JSON falls back cleanly to defaults without panicking.
+        fs::write(&path, "{not valid json").expect("write corrupt");
+        let fallback = load_appearance_prefs(&path);
+        assert_eq!(fallback, AppearancePrefs::default());
+        assert!(!fallback.onboarding_completed);
         let _ = fs::remove_dir_all(&dir);
     }
 }

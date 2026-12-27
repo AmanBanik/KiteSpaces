@@ -390,8 +390,15 @@ pub fn handle_register_default_viewer() -> Result<(), UiError> {
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         crate::os_integration::install_windows_default_viewer(&exe_path)?;
-        info!("registered KitePDF Windows HKCU ProgID");
+        info!("registered KiteSpaces Windows HKCU ProgID");
+        // Windows 11 blocks silent default-app changes; open Settings straight to Default Apps.
+        let _ = std::process::Command::new("explorer.exe")
+            .arg("ms-settings:defaultapps")
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
         Ok(())
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
