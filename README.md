@@ -108,7 +108,7 @@ Latest release: **[KiteSpaces `v1.0.0` Release Page](https://github.com/AmanBani
 | **Linux (`x86_64`, portable)** | [KiteSpaces-1.0.0-x86_64.AppImage](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-x86_64.AppImage) | `42.2 MB` | [`.sha256`](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-x86_64.AppImage.sha256) |
 
 - **Windows 11:** Branded WiX v5 wizard with license, install path picker, optional Desktop shortcut, PDF file association, and launch-on-exit. Verify with `Get-FileHash .\KiteSpaces-1.0.0-windows-x64.msi -Algorithm SHA256`.
-  - **SmartScreen note:** The initial `v1.0.0` Windows installer is **unsigned**; Windows SmartScreen may show an unrecognized-publisher prompt until free OSS Authenticode signing via **SignPath Foundation** is enabled in a post-release update.
+  - **Windows SmartScreen note:** `v1.0.0` installers are currently unsigned—code signing is on the roadmap (for now, bear with us 🫠). If Windows flags the `.msi`, click **More info → Run anyway**, and feel free to verify the file against the release SHA-256 checksums first.
 - **Linux (Debian / Ubuntu 22.04+):**
   ```bash
   sudo apt install ./kitespaces_1.0.0_amd64.deb
