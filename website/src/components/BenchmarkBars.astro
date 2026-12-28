@@ -1,0 +1,171 @@
+---
+import { BENCHMARK_HEADLINES } from '../lib/site';
+---
+
+<div class="bench-panel card" data-bench-group>
+  <div class="bench-panel-head">
+    <h3>Same-Machine Windows 11 Comparison</h3>
+    <span class="mono bench-sub">KiteSpaces v1.0.0 vs. Adobe Acrobat DC 26.3.22210.0 · 24.76 MB PDF</span>
+  </div>
+
+  <div class="bench-list">
+    {BENCHMARK_HEADLINES.map((item) => {
+      const kitePct = Math.max(4, (item.kiteValue / item.acroValue) * 100).toFixed(1);
+      return (
+        <div class="bench-item">
+          <div class="bench-item-head">
+            <div>
+              <strong>{item.title}</strong>
+              <span class="bench-note">{item.note}</span>
+            </div>
+            <span class="bench-delta mono">{item.delta}</span>
+          </div>
+
+          <div class="bench-row">
+            <span class="bench-label">{item.kiteLabel}</span>
+            <div class="bench-bar-track">
+              <div
+                class="bench-bar-fill is-kite"
+                style={`--target-w: ${kitePct}%;`}
+              />
+            </div>
+            <span class="bench-val mono is-kite-text">{item.kiteDisplay}</span>
+          </div>
+
+          <div class="bench-row">
+            <span class="bench-label is-muted">{item.acroLabel}</span>
+            <div class="bench-bar-track">
+              <div
+                class="bench-bar-fill is-other"
+                style="--target-w: 100%;"
+              />
+            </div>
+            <span class="bench-val mono is-muted">{item.acroDisplay}</span>
+          </div>
+        </div>
+      );
+    })}
+  </div>
+</div>
+
+<style>
+  .bench-panel {
+    padding: clamp(1.25rem, 3vw, 2rem);
+  }
+
+  .bench-panel-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding-bottom: 1.15rem;
+    margin-bottom: 1.35rem;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+
+  .bench-sub {
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+  }
+
+  .bench-list {
+    display: grid;
+    gap: 1.45rem;
+  }
+
+  .bench-item {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .bench-item-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 1rem;
+  }
+
+  .bench-note {
+    margin-left: 0.5rem;
+    font-size: 0.84rem;
+    color: var(--ink-muted);
+  }
+
+  .bench-delta {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--accent-crimson);
+  }
+
+  .bench-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.28rem 0.85rem;
+    align-items: center;
+  }
+
+  @media (min-width: 680px) {
+    .bench-row {
+      grid-template-columns: 205px 1fr 96px;
+    }
+  }
+
+  .bench-label {
+    font-size: 0.86rem;
+    font-weight: 560;
+  }
+
+  .bench-label.is-muted,
+  .bench-val.is-muted {
+    color: var(--ink-muted);
+  }
+
+  .bench-bar-track {
+    width: 100%;
+    height: 11px;
+    border-radius: 999px;
+    background: var(--bar-track);
+    overflow: hidden;
+  }
+
+  .bench-bar-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    transition: width 760ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .bench-bar-fill.is-kite {
+    background: var(--accent-crimson);
+  }
+
+  .bench-bar-fill.is-other {
+    background: var(--bar-other);
+  }
+
+  .bench-panel.is-visible .bench-bar-fill {
+    width: var(--target-w);
+  }
+
+  .bench-val {
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  @media (min-width: 680px) {
+    .bench-val {
+      text-align: right;
+    }
+  }
+
+  .is-kite-text {
+    color: var(--accent-crimson);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bench-bar-fill {
+      width: var(--target-w);
+    }
+  }
+</style>

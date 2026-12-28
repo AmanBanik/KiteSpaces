@@ -1,0 +1,727 @@
+---
+import fs from 'node:fs';
+import path from 'node:path';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
+import BenchmarkBars from '../components/BenchmarkBars.astro';
+import MarginDoodle from '../components/MarginDoodle.astro';
+import { SITE, url } from '../lib/site';
+
+const imagesDir = path.join(process.cwd(), 'public', 'images');
+const shots = [
+  {
+    id: 'welcome',
+    tabLabel: 'Welcome',
+    filename: 'shot-welcome-light.webp',
+    width: 1440,
+    height: 810,
+    alt: 'KiteSpaces Welcome screen in Light Mode with frosted card and halftone tram artwork',
+    caption: 'App-only Welcome screen (Light Mode)',
+    hint: 'Drop 16:10 or 16:9 app-only screenshot (>= 1440px wide) at website/public/images/shot-welcome-light.webp',
+  },
+  {
+    id: 'sketch',
+    tabLabel: 'Sketch & Ink',
+    filename: 'shot-sketch-dark.webp',
+    width: 1600,
+    height: 1000,
+    alt: 'KiteSpaces PDF canvas with rough-vector ink annotations and highlighter in Dark Mode',
+    caption: 'Rough-vector ink, shapes & callouts (Dark Mode)',
+    hint: 'Drop app-only Dark Mode PDF annotation screenshot at website/public/images/shot-sketch-dark.webp',
+  },
+  {
+    id: 'stem',
+    tabLabel: 'Split View STEM',
+    filename: 'shot-split-stem.webp',
+    width: 1600,
+    height: 1000,
+    alt: 'KiteSpaces split-pane view showing Snappy STEM recognition and lazy Selection OCR',
+    caption: 'Split-pane reading (Ctrl+\\) with Snappy STEM & OCR',
+    hint: 'Drop split-view / Snappy STEM screenshot at website/public/images/shot-split-stem.webp',
+  },
+].map((shot) => ({
+  ...shot,
+  exists: fs.existsSync(path.join(imagesDir, shot.filename)),
+}));
+
+const pillars = [
+  {
+    icon: 'cpu' as const,
+    title: 'iGPU-First PDF Engine',
+    body: 'PDFium (chromium/8179) rendered into a bounded 512x512 sliding-window tile cache targeting PowerPreference::LowPower. Damage-driven frames keep idle CPU and dGPU at 0%.',
+  },
+  {
+    icon: 'pen' as const,
+    title: 'Rough-Vector Sketching',
+    body: 'Deterministic hand-drawn ink, shapes, callouts, partial-stroke Point Eraser, and resize/rotation handles. Saved as pure ISO 32000 /AP vector outlines for Acrobat compatibility.',
+  },
+  {
+    icon: 'layers' as const,
+    title: 'Snappy STEM & Lazy OCR',
+    body: 'Embedded 47.4 KB INT8 2D-CNN recognizes handwritten math offline in under 1 ms (defaults OFF). Optional ONNX Runtime + PP-OCRv4 OCR loads only when invoked.',
+  },
+  {
+    icon: 'lock' as const,
+    title: 'Offline PDF Toolkit',
+    body: 'AES-256 (V=5, R=6) encryption with 6-character permutation passcodes, merge, page surgery, Images-to-PDF, batch PNG/JPEG/WebP export, and PDF-to-PPTX — all local.',
+  },
+];
+const appJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebSite',
+      '@id': `${SITE.baseUrl}/#website`,
+      name: SITE.name,
+      url: `${SITE.baseUrl}/`,
+      description:
+        'Official documentation, benchmarks, and downloads for KiteSpaces — offline-first Rust PDF reader and rough-vector sketch studio.',
+      inLanguage: 'en',
+      datePublished: SITE.launchDate,
+      dateModified: SITE.launchDate,
+      publisher: {
+        '@type': 'Person',
+        name: SITE.author.name,
+        url: SITE.author.github,
+      },
+    },
+    {
+      '@type': 'SoftwareApplication',
+      '@id': `${SITE.baseUrl}/#software`,
+      name: SITE.name,
+      softwareVersion: '1.0.0',
+      applicationCategory: 'UtilitiesApplication',
+      applicationSubCategory: 'PDF Reader',
+      operatingSystem: 'Windows 11, Linux',
+      softwareRequirements: 'Windows 11 x64 or Linux x86_64 (Ubuntu 22.04+ / libc6 >= 2.35)',
+      isAccessibleForFree: true,
+      datePublished: SITE.launchDate,
+      dateModified: SITE.launchDate,
+      description:
+        'Low-power, iGPU-first offline PDF reader, vector sketch studio, Snappy STEM math recognizer, lazy-loaded OCR viewer, and offline PDF toolkit built in Rust.',
+      url: `${SITE.baseUrl}/`,
+      downloadUrl: SITE.releaseUrl,
+      releaseNotes: SITE.releaseUrl,
+      codeRepository: SITE.repoUrl,
+      license: `${SITE.repoUrl}/blob/v1.00/LICENSE-MIT`,
+      fileSize: '36.7MB',
+      image: `${SITE.baseUrl}/images/og-card.png`,
+      screenshot: `${SITE.baseUrl}/images/og-card.png`,
+      featureList: [
+        'PDFium (chromium/8179) rendering with bounded 512x512 LowPower tile cache',
+        '0% idle CPU and dGPU spin with damage-driven rendering',
+        'Deterministic rough-vector ink, shapes, callouts, and partial-stroke Point Eraser',
+        'ISO 32000 /AP vector-outline PDF annotation exports compatible with Adobe Acrobat',
+        'Snappy 47.4 KB INT8 32x32 2D-CNN offline STEM math recognizer (defaults OFF)',
+        'Lazy-loaded ONNX Runtime v1.20.1 + PP-OCRv4 Selection OCR (0 MB idle RAM)',
+        'ISO 32000-2 AES-256 (V=5, R=6) PDF encryption with zeroize key scrubbing',
+        'Offline PDF toolkit: merge, page surgery, Images-to-PDF, image export, PDF-to-PPTX',
+      ],
+      author: {
+        '@type': 'Person',
+        name: SITE.author.name,
+        url: SITE.author.github,
+      },
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'USD',
+      },
+    },
+  ],
+};
+---
+
+<BaseLayout
+  title="KiteSpaces — Offline-First PDF Reader & Sketch Studio"
+  jsonLd={appJsonLd}
+>
+  <section class="hero">
+    <div class="hero-backdrop" aria-hidden="true">
+      <img
+        src={url('/images/hero-tram.webp')}
+        alt=""
+        aria-hidden="true"
+        width="1200"
+        height="675"
+        fetchpriority="high"
+        decoding="async"
+        class="hero-backdrop-img"
+      />
+    </div>
+    <div class="hero-wash" aria-hidden="true" />
+
+    <div class="container hero-content">
+      <p class="hero-version mono">v1.0.0 · MIT / Apache-2.0 · Zero Telemetry</p>
+      <h1>
+        Read, sketch, and solve —
+        <span class="marker">offline</span>, on any iGPU.
+      </h1>
+      <p class="hero-lead">
+        A fast, low-power Rust PDF reader, vector sketch studio, offline math recognizer, and PDF
+        toolkit for Windows 11 and Linux. No cloud daemons. No background bloat.
+      </p>
+
+      <div class="hero-ctas">
+        <a
+          id="smart-download-btn"
+          href={url('/download/')}
+          class="btn btn-primary"
+          data-win-url={`${SITE.downloadBase}/KiteSpaces-1.0.0-windows-x64.msi`}
+          data-linux-url={url('/download/#linux')}
+        >
+          <Icon name="download" size={18} />
+          <span id="smart-download-label">Download v1.0.0</span>
+        </a>
+        <a href={url('/docs/')} class="btn btn-secondary">
+          <Icon name="book" size={18} />
+          <span>Read the Docs</span>
+        </a>
+      </div>
+
+      <div class="meta-strip">
+        <span><strong>86.2 MB</strong> disk</span>
+        <span>·</span>
+        <span><strong>31.6 ms</strong> launch</span>
+        <span>·</span>
+        <span><strong>0%</strong> idle CPU</span>
+        <span>·</span>
+        <span><strong>6/8</strong> crates forbid unsafe</span>
+      </div>
+    </div>
+
+    <a href={url('/credits/')} class="hero-credit">
+      Backdrop: Kolkata Tram by @imsethidev
+    </a>
+  </section>
+
+  <!-- 3-Tab Screenshot Switcher -->
+  <section class="section showcase-section">
+    <MarginDoodle
+      variant="hatch"
+      style="right: max(1rem, calc(50% - 620px)); top: 4.5rem;"
+    />
+    <div class="container">
+      <div class="shot-tabs" role="tablist" aria-label="Application screenshots">
+        {shots.map((shot, i) => (
+          <button
+            type="button"
+            role="tab"
+            id={`tab-${shot.id}`}
+            aria-controls={`panel-${shot.id}`}
+            aria-selected={i === 0 ? 'true' : 'false'}
+            class={`shot-tab ${i === 0 ? 'is-active' : ''}`}
+            data-shot-tab={shot.id}
+          >
+            {shot.tabLabel}
+          </button>
+        ))}
+      </div>
+
+      <div class="window-frame">
+        <div class="window-chrome" aria-hidden="true">
+          <span class="chrome-title mono">KiteSpaces v1.0.0</span>
+          <span class="chrome-sub mono" id="shot-window-caption">{shots[0].caption}</span>
+        </div>
+
+        {shots.map((shot, i) => (
+          <div
+            role="tabpanel"
+            id={`panel-${shot.id}`}
+            aria-labelledby={`tab-${shot.id}`}
+            data-shot-panel={shot.id}
+            data-caption={shot.caption}
+            hidden={i !== 0}
+          >
+            {shot.exists ? (
+              <img
+                src={url(`/images/${shot.filename}`)}
+                alt={shot.alt}
+                width={shot.width}
+                height={shot.height}
+                class="shot-img"
+                loading={i === 0 ? 'eager' : 'lazy'}
+                decoding="async"
+              />
+            ) : (
+              <div class="shot-placeholder">
+                <Icon name="image" size={28} />
+                <strong class="shot-ph-title">{shot.tabLabel} screenshot slot</strong>
+                <code class="mono shot-ph-file">website/public/images/{shot.filename}</code>
+                <span class="shot-ph-hint">{shot.hint}</span>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 Core Pillars -->
+  <section class="section">
+    <div class="container">
+      <div class="section-head">
+        <span class="eyebrow">Engine &amp; Craft</span>
+        <h2>Built to stay light without stripping the tools you actually use.</h2>
+        <p class="lead">
+          Pure readers like SumatraPDF stay smaller on disk. Commercial suites grow past 1.2 GB.
+          KiteSpaces sits cleanly in between: full sketching, STEM recognition, lazy OCR, and PDF
+          utilities in 86.2 MB installed.
+        </p>
+      </div>
+
+      <div class="pillars-grid">
+        {pillars.map((pillar) => (
+          <div class="card pillar-card">
+            <span class="pillar-icon">
+              <Icon name={pillar.icon} size={20} />
+            </span>
+            <h3>{pillar.title}</h3>
+            <p>{pillar.body}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- Same-Machine Benchmarks -->
+  <section class="section">
+    <MarginDoodle
+      variant="arrow-right"
+      note="no cloud upsells, ever"
+      style="left: max(1rem, calc(50% - 690px)); top: 6rem;"
+    />
+    <MarginDoodle
+      variant="integral"
+      style="right: max(1rem, calc(50% - 690px)); bottom: 5rem;"
+    />
+    <div class="container">
+      <div class="section-head">
+        <span class="eyebrow">Measured, Not Claimed</span>
+        <h2>
+          Real numbers on the <span class="marker">exact same machine</span>.
+        </h2>
+        <p class="lead">
+          Tested back-to-back on Windows 11 with a 24.76 MB scanned PDF against Adobe Acrobat DC
+          26.3.22210.0 across main and helper processes.
+        </p>
+      </div>
+
+      <BenchmarkBars />
+
+      <div class="bench-actions">
+        <a href={url('/benchmarks/')} class="btn btn-secondary">
+          <span>Full tables &amp; methodology</span>
+          <Icon name="arrow-right" size={16} />
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Quick Install Strip -->
+  <section class="section">
+    <div class="container">
+      <div class="install-strip card">
+        <div>
+          <span class="eyebrow">Get KiteSpaces {SITE.version}</span>
+          <h2 style="margin-top:0.35rem;">Ready for Windows 11 and Linux.</h2>
+          <p class="lead" style="margin-top:0.4rem;">
+            Direct SHA-256 verified installers from GitHub Releases. Zero accounts, zero telemetry.
+          </p>
+        </div>
+
+        <div class="install-links">
+          <a href={`${SITE.downloadBase}/KiteSpaces-1.0.0-windows-x64.msi`} class="btn btn-primary">
+            <Icon name="download" size={16} />
+            <span>Windows .msi (36.7 MB)</span>
+          </a>
+          <a href={url('/download/#linux')} class="btn btn-secondary">
+            <span>Linux .deb / AppImage</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Quiet Builder Note -->
+  <section class="section dev-note-section">
+    <div class="container-narrow">
+      <article class="dev-note card">
+        <span class="eyebrow">A note from the builder</span>
+        <p>Hey, this is Aman.</p>
+        <p>
+          The core idea for KiteSpaces came up during my Sem 3 end-term exam prep, mostly out of
+          frustration. Almost everything I was studying lived in heavy scanned PDFs — lecture notes,
+          derivations, past question papers — and opening them in Acrobat started feeling like a
+          chore. Between the sluggish UI, background processes chewing through RAM, and random AI
+          popups or upsells jumping in while I was just trying to read, it kept getting in the way
+          of actual studying.
+        </p>
+        <p>
+          I didn&apos;t want a cloud suite, a login wall, or a sidebar trying to summarize a page I
+          was already looking at. I just wanted a quiet, offline desktop tool that opens a heavy PDF
+          right away, runs cleanly on integrated graphics, and lets me scribble rough work and
+          diagrams straight onto the page.
+        </p>
+        <p>
+          The moment my exams wrapped up in early December, I finally sat down and started building
+          it in Rust. What started as a post-exam build turned into KiteSpaces — 86.2 MB on disk, 0%
+          idle CPU when a PDF is sitting open, zero telemetry, and no plans to clutter your screen
+          with popups.
+        </p>
+        <p>
+          It&apos;s still early. v1.0.0 is out, the Windows installer is unsigned for now while code
+          signing gets sorted out, and there&apos;s plenty left to polish. If you study or think on
+          top of PDFs and just want your reader to get out of the way, I hope it helps. And if
+          anything breaks, <a href={SITE.issuesUrl} target="_blank" rel="noopener noreferrer">open an issue on GitHub</a> — I actually read them.
+        </p>
+        <p class="hand dev-note-sig">— Aman</p>
+      </article>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .hero {
+    position: relative;
+    overflow: hidden;
+    padding: clamp(3.6rem, 7vw, 6.2rem) 0 clamp(3rem, 5vw, 4.4rem);
+  }
+
+  .hero-backdrop {
+    position: absolute;
+    inset: 0;
+    opacity: 0.72;
+  }
+
+  .hero-backdrop-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 42%;
+    display: block;
+  }
+
+  :global([data-theme='dark']) .hero-backdrop {
+    opacity: 0.38;
+  }
+
+  .hero-wash {
+    position: absolute;
+    inset: 0;
+    background: var(--hero-wash);
+  }
+
+  .hero-content {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 1.15rem;
+    max-width: 780px;
+  }
+
+  .hero-version {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+    letter-spacing: 0.04em;
+    padding: 0.28rem 0.75rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-hairline);
+    background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  }
+
+  .hero-lead {
+    font-size: clamp(1.02rem, 1.8vw, 1.2rem);
+    color: var(--ink-muted);
+    max-width: 58ch;
+  }
+
+  .hero-ctas {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+    margin-top: 0.35rem;
+    width: 100%;
+  }
+
+  @media (max-width: 480px) {
+    .hero-ctas .btn {
+      width: 100%;
+    }
+  }
+
+  .hero-credit {
+    position: relative;
+    z-index: 1;
+    display: inline-block;
+    margin: 2rem auto 0;
+    font-size: 0.76rem;
+    font-family: var(--font-mono);
+    color: var(--ink-muted);
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+    border: 1px solid var(--border-hairline);
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  @media (min-width: 900px) {
+    .hero-credit {
+      position: absolute;
+      left: auto;
+      right: 1.25rem;
+      bottom: 1rem;
+      transform: none;
+      margin: 0;
+    }
+  }
+
+  .showcase-section {
+    padding-top: 0.5rem;
+  }
+
+  .shot-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.4rem;
+    margin-bottom: 1rem;
+  }
+
+  .shot-tab {
+    min-height: 44px;
+    padding: 0 1.05rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-hairline);
+    background: var(--bg-surface);
+    color: var(--ink-muted);
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+  }
+
+  .shot-tab:hover {
+    color: var(--ink-primary);
+    border-color: var(--border-strong);
+  }
+
+  .shot-tab.is-active {
+    color: var(--ink-primary);
+    background: var(--bg-subtle);
+    border-color: var(--accent-crimson);
+  }
+
+  .window-frame {
+    position: relative;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    box-shadow: var(--shadow-soft);
+  }
+
+  .window-chrome {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--border-hairline);
+    background: var(--bg-subtle);
+    font-size: 0.76rem;
+    color: var(--ink-muted);
+  }
+
+  .chrome-title {
+    color: var(--ink-primary);
+    font-weight: 600;
+  }
+
+  .shot-img {
+    width: 100%;
+    height: auto;
+    display: block;
+    background: var(--bg-subtle);
+  }
+
+  .shot-placeholder {
+    aspect-ratio: 16 / 10;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.6rem;
+    padding: 2rem;
+    color: var(--ink-muted);
+    background:
+      repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 14px,
+        color-mix(in srgb, var(--border-hairline) 45%, transparent) 14px,
+        color-mix(in srgb, var(--border-hairline) 45%, transparent) 15px
+      ),
+      var(--bg-surface);
+  }
+
+  .shot-ph-title {
+    font-size: 1rem;
+    color: var(--ink-primary);
+  }
+
+  .shot-ph-file {
+    font-size: 0.82rem;
+    padding: 0.25rem 0.65rem;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--accent-crimson);
+    word-break: break-all;
+  }
+
+  .shot-ph-hint {
+    font-size: 0.86rem;
+    max-width: 52ch;
+  }
+
+  .pillars-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  @media (min-width: 640px) {
+    .pillars-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .pillars-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+
+  .pillar-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .pillar-card p {
+    font-size: 0.92rem;
+    color: var(--ink-muted);
+  }
+
+  .pillar-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    color: var(--accent-crimson);
+    background: var(--accent-crimson-soft);
+  }
+
+  .bench-actions {
+    margin-top: 1.25rem;
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .install-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding: clamp(1.4rem, 3vw, 2.2rem);
+  }
+
+  @media (min-width: 820px) {
+    .install-strip {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+    }
+  }
+
+  .install-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.7rem;
+  }
+
+  .dev-note-section {
+    padding-top: 0.5rem;
+  }
+
+  .dev-note {
+    display: flex;
+    flex-direction: column;
+    gap: 0.88rem;
+    padding: clamp(1.5rem, 3.6vw, 2.5rem);
+    border-left: 3px solid var(--accent-crimson);
+    background: var(--bg-surface);
+  }
+
+  .dev-note p {
+    font-size: 0.98rem;
+    line-height: 1.72;
+    color: var(--ink-primary);
+  }
+
+  .dev-note-sig {
+    font-size: 1.38rem;
+    color: var(--accent-crimson);
+    margin-top: 0.2rem;
+  }
+</style>
+
+<script is:inline>
+  (() => {
+    // Smart OS label & direct link for Windows / Linux
+    const dlBtn = document.getElementById('smart-download-btn');
+    const dlLabel = document.getElementById('smart-download-label');
+    if (dlBtn && dlLabel) {
+      const ua = navigator.userAgent || '';
+      if (/Windows/i.test(ua)) {
+        dlBtn.setAttribute('href', dlBtn.dataset.winUrl || '#');
+        dlLabel.textContent = 'Download v1.0.0 (.msi)';
+      } else if (/Linux/i.test(ua) && !/Android/i.test(ua)) {
+        dlBtn.setAttribute('href', dlBtn.dataset.linuxUrl || '#');
+        dlLabel.textContent = 'Download for Linux';
+      }
+    }
+
+    // 3-tab screenshot switcher
+    const tabs = document.querySelectorAll('[data-shot-tab]');
+    const panels = document.querySelectorAll('[data-shot-panel]');
+    const caption = document.getElementById('shot-window-caption');
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const id = tab.dataset.shotTab;
+        tabs.forEach((t) => {
+          const active = t.dataset.shotTab === id;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', String(active));
+        });
+        panels.forEach((p) => {
+          const match = p.dataset.shotPanel === id;
+          p.hidden = !match;
+          if (match && caption) caption.textContent = p.dataset.caption || '';
+        });
+      });
+    });
+  })();
+</script>

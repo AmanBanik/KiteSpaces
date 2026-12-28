@@ -1,0 +1,192 @@
+---
+import BaseLayout from './BaseLayout.astro';
+
+interface TocItem {
+  id: string;
+  label: string;
+}
+
+interface Props {
+  title: string;
+  description: string;
+  toc: TocItem[];
+  jsonLd?: Record<string, unknown> | Array<Record<string, unknown>>;
+}
+
+const { title, description, toc, jsonLd } = Astro.props;
+---
+
+<BaseLayout title={title} description={description} ogType="article" jsonLd={jsonLd}>
+  <div class="docs-wrap container">
+    <details class="mobile-toc">
+      <summary>On this page</summary>
+      <nav aria-label="Document sections">
+        {toc.map((item) => (
+          <a href={`#${item.id}`}>{item.label}</a>
+        ))}
+      </nav>
+    </details>
+
+    <aside class="docs-sidebar" aria-label="On this page">
+      <span class="docs-toc-head mono">On this page</span>
+      <nav class="docs-toc-links">
+        {toc.map((item) => (
+          <a href={`#${item.id}`}>{item.label}</a>
+        ))}
+      </nav>
+    </aside>
+
+    <article class="docs-article">
+      <slot />
+    </article>
+  </div>
+</BaseLayout>
+
+<style>
+  .docs-wrap {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1.75rem;
+    padding: clamp(1.8rem, 4vw, 3.2rem) 0 2rem;
+    align-items: start;
+  }
+
+  .mobile-toc {
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    padding: 0.25rem 0.9rem;
+  }
+
+  .mobile-toc summary {
+    cursor: pointer;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    font-weight: 650;
+    font-size: 0.92rem;
+    list-style: none;
+  }
+
+  .mobile-toc summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .mobile-toc nav {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 0.75rem;
+    border-top: 1px solid var(--border-hairline);
+    margin-top: 0.2rem;
+    padding-top: 0.5rem;
+  }
+
+  .mobile-toc a {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    color: var(--ink-muted);
+    font-size: 0.92rem;
+  }
+
+  .docs-sidebar {
+    display: none;
+  }
+
+  @media (min-width: 920px) {
+    .docs-wrap {
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 3rem;
+    }
+    .mobile-toc {
+      display: none;
+    }
+    .docs-sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      position: sticky;
+      top: 86px;
+      border-right: 1px solid var(--border-hairline);
+      padding-right: 1.2rem;
+    }
+  }
+
+  .docs-toc-head {
+    font-size: 0.74rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-muted);
+  }
+
+  .docs-toc-links {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .docs-toc-links a {
+    padding: 0.42rem 0.55rem;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    color: var(--ink-muted);
+    transition: color 120ms ease, background 120ms ease;
+  }
+
+  .docs-toc-links a:hover {
+    color: var(--ink-primary);
+    background: var(--bg-subtle);
+    text-decoration: none;
+  }
+
+  .docs-article {
+    max-width: 72ch;
+    min-width: 0;
+  }
+
+  .docs-article :global(h1) {
+    font-size: clamp(1.9rem, 4vw, 2.7rem);
+    margin-bottom: 0.85rem;
+  }
+
+  .docs-article :global(section) {
+    scroll-margin-top: 86px;
+    padding-top: 2.3rem;
+    margin-top: 2.3rem;
+    border-top: 1px solid var(--border-hairline);
+  }
+
+  .docs-article :global(h2) {
+    font-size: 1.48rem;
+    margin-bottom: 0.8rem;
+  }
+
+  .docs-article :global(h3) {
+    font-size: 1.06rem;
+    margin: 1.35rem 0 0.45rem;
+  }
+
+  .docs-article :global(p) {
+    margin-bottom: 0.9rem;
+    color: var(--ink-primary);
+  }
+
+  .docs-article :global(ul) {
+    margin: 0.4rem 0 1rem;
+    padding-left: 1.3rem;
+    color: var(--ink-primary);
+  }
+
+  .docs-article :global(li) {
+    margin-bottom: 0.42rem;
+  }
+
+  .docs-article :global(code:not(pre code)) {
+    font-size: 0.86em;
+    padding: 0.12rem 0.36rem;
+    border-radius: 5px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-hairline);
+  }
+</style>

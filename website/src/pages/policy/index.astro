@@ -1,0 +1,161 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { SITE, breadcrumbJsonLd } from '../../lib/site';
+
+const policyJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebPage',
+      name: 'Privacy, Code Signing & Security Policy — KiteSpaces',
+      description:
+        'Privacy policy (offline, zero telemetry), SignPath Foundation code signing policy, and security reporting for KiteSpaces.',
+      url: `${SITE.baseUrl}/policy/`,
+      datePublished: SITE.launchDate,
+      dateModified: SITE.launchDate,
+      inLanguage: 'en',
+    },
+    breadcrumbJsonLd('Policy', '/policy/'),
+  ],
+};
+---
+
+<BaseLayout
+  title="Policy — KiteSpaces"
+  description="Privacy policy (offline, zero telemetry), SignPath Foundation code signing policy, and security reporting for KiteSpaces."
+  jsonLd={policyJsonLd}
+>
+  <section class="page-hero">
+    <div class="container">
+      <span class="eyebrow">Trust &amp; Governance</span>
+      <h1>Privacy, Code Signing &amp; Security</h1>
+      <p class="lead">
+        Plain-language policies covering offline data handling, planned Windows Authenticode
+        signing via SignPath Foundation, and how to report issues.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container-narrow policy-stack">
+      <article id="privacy" class="card policy-card">
+        <span class="eyebrow">Privacy Policy</span>
+        <h2>100% offline. Zero telemetry.</h2>
+        <p>
+          KiteSpaces runs completely offline. It has no user accounts, no telemetry, no analytics,
+          no cookie banners, and no automatic crash reporting. It does not transmit documents or
+          personal data to external servers.
+        </p>
+        <p>
+          This documentation website follows the same rule: zero Google Analytics, zero third-party
+          font CDNs, zero cookies, and self-hosted fonts and images only.
+        </p>
+      </article>
+
+      <article id="code-signing" class="card policy-card">
+        <span class="eyebrow">Code Signing Policy</span>
+        <h2>SignPath Foundation</h2>
+        <p>
+          Free code signing provided by{' '}
+          <a href="https://signpath.io/" target="_blank" rel="noopener noreferrer">SignPath.io</a>,
+          certificate by{' '}
+          <a href="https://signpath.org/" target="_blank" rel="noopener noreferrer">
+            SignPath Foundation
+          </a>.
+        </p>
+
+        <div class="callout callout-warn">
+          <strong>Current status:</strong> Application pending review. Until SignPath Foundation
+          approval is granted, Windows builds are unsigned and may show a SmartScreen warning.
+        </div>
+
+        <h3>Scope</h3>
+        <p>
+          Only KiteSpaces' own binaries built from this repository by GitHub Actions on tagged
+          releases (<code>kitespaces.exe</code> and the <code>.msi</code> installer) will be signed.
+          Unmodified third-party upstream open-source libraries bundled inside the installer (such
+          as PDFium and ONNX Runtime) are not re-signed with KiteSpaces' certificate.
+        </p>
+
+        <h3>Team Roles</h3>
+        <ul>
+          <li>
+            <strong>Committers and reviewers:</strong> Aman Banik (<code>@AmanBanik</code>) —
+            external pull requests require maintainer review prior to merge.
+          </li>
+          <li>
+            <strong>Approvers:</strong> Aman Banik (<code>@AmanBanik</code>) — each release signing
+            request is approved manually. Multi-factor authentication is enabled on GitHub and
+            SignPath.
+          </li>
+        </ul>
+
+        <h3>Uninstallation</h3>
+        <p>
+          Windows installs can be removed cleanly via{' '}
+          <strong>Settings -&gt; Apps -&gt; Installed apps -&gt; KiteSpaces</strong>.
+        </p>
+      </article>
+
+      <article id="security" class="card policy-card">
+        <span class="eyebrow">Security &amp; Reporting</span>
+        <h2>Memory safety &amp; reporting</h2>
+        <p>
+          Six of the eight workspace crates enforce <code>#![forbid(unsafe_code)]</code>:
+          <code>kite-core-types</code>, <code>kite-crypto</code>, <code>kite-ml</code>,
+          <code>kite-sketch</code>, <code>kite-tile-cache</code>, and <code>kite-utils</code>. All
+          non-test production code passes Clippy pedantic checks with zero <code>.unwrap()</code>
+          or <code>.expect()</code> calls.
+        </p>
+        <p>
+          To report suspicious binaries, packaging discrepancies, or security concerns, open an
+          issue at{' '}
+          <a href={SITE.issuesUrl} target="_blank" rel="noopener noreferrer">
+            {SITE.issuesUrl}
+          </a>.
+        </p>
+      </article>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .policy-stack {
+    display: grid;
+    gap: 1.5rem;
+  }
+
+  .policy-card {
+    scroll-margin-top: 86px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    padding: clamp(1.35rem, 3vw, 2rem);
+  }
+
+  .policy-card h2 {
+    font-size: 1.5rem;
+  }
+
+  .policy-card h3 {
+    font-size: 1.02rem;
+    margin-top: 0.35rem;
+  }
+
+  .policy-card ul {
+    margin: 0;
+    padding-left: 1.25rem;
+  }
+
+  .policy-card li {
+    margin-bottom: 0.38rem;
+  }
+
+  .policy-card code {
+    font-size: 0.86em;
+    padding: 0.1rem 0.35rem;
+    border-radius: 5px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-hairline);
+  }
+</style>

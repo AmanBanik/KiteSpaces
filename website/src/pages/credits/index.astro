@@ -1,0 +1,158 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { SITE, breadcrumbJsonLd, url } from '../../lib/site';
+
+const creditsJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebPage',
+      name: 'Credits — KiteSpaces',
+      description:
+        'Artwork attributions, palette inspiration, and open-source foundations behind KiteSpaces.',
+      url: `${SITE.baseUrl}/credits/`,
+      datePublished: SITE.launchDate,
+      dateModified: SITE.launchDate,
+      inLanguage: 'en',
+    },
+    breadcrumbJsonLd('Credits', '/credits/'),
+  ],
+};
+
+const stack = [
+  { name: 'Rust', role: 'Workspace language, 6/8 crates #![forbid(unsafe_code)]', href: 'https://www.rust-lang.org/' },
+  { name: 'Slint', role: 'Declarative native desktop UI & LowPower WGPU surface', href: 'https://slint.dev/' },
+  { name: 'PDFium', role: 'Standards-compliant PDF rasterizer & text extraction (chromium/8179)', href: 'https://github.com/bblanchon/pdfium-binaries' },
+  { name: 'ONNX Runtime & tract-onnx', role: 'Lazy-loaded Selection OCR (v1.20.1) & embedded Snappy 2D-CNN', href: 'https://github.com/microsoft/onnxruntime' },
+  { name: 'PP-OCRv4', role: 'Apache-2.0 English text recognition weights', href: 'https://huggingface.co/breezedeus/cnocr-ppocr-en_PP-OCRv4' },
+  { name: 'Astro', role: 'Static site generator for this documentation website', href: 'https://astro.build/' },
+];
+---
+
+<BaseLayout
+  title="Credits — KiteSpaces"
+  description="Artwork attributions, palette inspiration, and open-source foundations behind KiteSpaces."
+  jsonLd={creditsJsonLd}
+>
+  <section class="page-hero">
+    <div class="container">
+      <span class="eyebrow">People &amp; Foundations</span>
+      <h1>Credits</h1>
+      <p class="lead">
+        KiteSpaces stands on generous open-source software, open font design, and credited visual
+        inspiration.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container" style="display:grid;gap:2rem;">
+      <div class="credits-grid">
+        <div class="card credit-card">
+          <span class="eyebrow">Artwork (Cleared)</span>
+          <h2>Dev Prasad Sethi (<code>@imsethidev</code>)</h2>
+          <p>
+            Creator of the Kolkata Victoria Memorial &amp; Tram halftone illustration
+            (<code>v1_00_identity_bg.jpg</code>) used as the KiteSpaces v1.0.0 Welcome screen and
+            website hero backdrop.
+          </p>
+          <p class="credit-note">
+            Redistributed with written permission obtained via email on 2026-12-27 for the public
+            open-source repository and Windows/Linux installers with attribution.
+          </p>
+          <a
+            href="https://x.com/imsethidev/status/2127660017847590983"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Original post on X
+          </a>
+        </div>
+
+        <div class="card credit-card">
+          <span class="eyebrow">Color Inspiration</span>
+          <h2><code>@yahyavision</code></h2>
+          <p>
+            Curated 5-stop accent palette inspiration across Deep Ocean, Aurora Night, Matcha Latte,
+            Coral Reef, Grape Soda, and Neon Citrus.
+          </p>
+          <p class="credit-note">
+            Hex color stop combinations credited as design inspiration (no pending release blocker).
+          </p>
+          <a
+            href="https://x.com/yahyavision/status/2127408073782284443"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Original post on X
+          </a>
+        </div>
+      </div>
+
+      <div>
+        <h2 style="margin-bottom:0.85rem;">Core Open-Source Stack</h2>
+        <div class="scroll-x">
+          <table>
+            <thead>
+              <tr>
+                <th>Project</th>
+                <th>Role in KiteSpaces</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stack.map((item) => (
+                <tr>
+                  <td>
+                    <a href={item.href} target="_blank" rel="noopener noreferrer">
+                      <strong>{item.name}</strong>
+                    </a>
+                  </td>
+                  <td>{item.role}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <p class="lead" style="font-size:0.94rem;">
+        See <a href={url('/licenses/')}>Licenses &amp; third-party notices</a> for full dataset,
+        font, and runtime license details.
+      </p>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .credits-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  @media (min-width: 780px) {
+    .credits-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .credit-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    padding: 1.5rem;
+  }
+
+  .credit-note {
+    font-size: 0.9rem;
+    color: var(--ink-muted);
+  }
+
+  .credit-card code {
+    font-size: 0.86em;
+    padding: 0.08rem 0.34rem;
+    border-radius: 5px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-hairline);
+  }
+</style>

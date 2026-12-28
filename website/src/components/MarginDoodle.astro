@@ -1,0 +1,110 @@
+---
+interface Props {
+  variant: 'arrow-right' | 'arrow-left' | 'circle' | 'hatch' | 'integral';
+  note?: string;
+  style?: string;
+  class?: string;
+}
+
+const { variant, note, style = '', class: className = '' } = Astro.props;
+---
+
+<div class={`gutter-doodle ${className}`} style={style} data-reveal aria-hidden="true">
+  {note && <span class="hand doodle-note">{note}</span>}
+  {variant === 'arrow-right' && (
+    <svg width="76" height="36" viewBox="0 0 76 36" fill="none">
+      <path
+        class="draw-path"
+        pathLength="1"
+        d="M4 8 C 20 28, 46 30, 70 18"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+      />
+      <path
+        class="draw-path"
+        pathLength="1"
+        d="M61 13 L 71 17 L 64 26"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+  )}
+  {variant === 'arrow-left' && (
+    <svg width="76" height="36" viewBox="0 0 76 36" fill="none">
+      <path
+        class="draw-path"
+        pathLength="1"
+        d="M72 8 C 56 26, 30 30, 6 18"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+      />
+      <path
+        class="draw-path"
+        pathLength="1"
+        d="M15 13 L 5 17 L 12 26"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+  )}
+  {variant === 'circle' && (
+    <svg width="118" height="54" viewBox="0 0 118 54" fill="none">
+      <path
+        class="draw-path"
+        pathLength="1"
+        d="M14 29 C 12 10, 102 6, 108 26 C 113 44, 16 49, 10 25"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+      />
+    </svg>
+  )}
+  {variant === 'hatch' && (
+    <svg width="88" height="88" viewBox="0 0 88 88" fill="none">
+      <path
+        class="draw-path"
+        pathLength="1"
+        d="M8 24 L24 8 M8 42 L42 8 M8 60 L60 8 M10 78 L78 10 M28 80 L80 28 M46 80 L80 46 M64 80 L80 64"
+        stroke="currentColor"
+        stroke-width="1.2"
+        stroke-linecap="round"
+      />
+    </svg>
+  )}
+  {variant === 'integral' && (
+    <svg width="96" height="44" viewBox="0 0 96 44" fill="none">
+      <text
+        x="4"
+        y="28"
+        fill="currentColor"
+        font-family="Fira Code, monospace"
+        font-size="14"
+      >
+        512x512
+      </text>
+      <path
+        class="draw-path"
+        pathLength="1"
+        d="M4 36 C 28 34, 60 39, 88 35"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linecap="round"
+      />
+    </svg>
+  )}
+</div>
+
+<style>
+  .doodle-note {
+    font-size: 1.05rem;
+    line-height: 1.15;
+    transform: rotate(-4deg);
+    white-space: nowrap;
+  }
+</style>

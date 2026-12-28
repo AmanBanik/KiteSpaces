@@ -1,0 +1,123 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { SITE, breadcrumbJsonLd } from '../../lib/site';
+
+const licensesJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebPage',
+      name: 'Licenses & Third-Party Notices — KiteSpaces',
+      description: 'Dual MIT / Apache-2.0 source license and third-party notices for KiteSpaces.',
+      url: `${SITE.baseUrl}/licenses/`,
+      datePublished: SITE.launchDate,
+      dateModified: SITE.launchDate,
+      inLanguage: 'en',
+    },
+    breadcrumbJsonLd('Licenses', '/licenses/'),
+  ],
+};
+
+const notices = [
+  { name: 'PDFium (chromium/8179)', license: 'BSD 3-Clause', note: 'Via bblanchon/pdfium-binaries — PDF rendering & text extraction' },
+  { name: 'ONNX Runtime (v1.20.1)', license: 'MIT License', note: 'Lazy-loaded strictly on demand for Selection OCR' },
+  { name: 'PP-OCRv4 English Weights', license: 'Apache 2.0', note: 'en_PP-OCRv4_rec_infer.onnx via cnocr-ppocr' },
+  { name: 'Roboto', license: 'Apache 2.0', note: 'Bundled UI / Clean Sans font' },
+  { name: 'Patrick Hand', license: 'SIL OFL 1.1', note: 'Bundled handwritten note font & website margin notes' },
+  { name: 'Virgil', license: 'SIL OFL 1.1', note: 'Created by Ellinor Rapp — bundled sketch note font' },
+  { name: 'Fira Code', license: 'SIL OFL 1.1', note: 'Created by Nikita Prokopov — bundled monospace font (ligatures disabled in /AP)' },
+  { name: 'Plus Jakarta Sans', license: 'SIL OFL 1.1', note: 'Self-hosted via @fontsource-variable/plus-jakarta-sans for this website' },
+  { name: 'Detexify / HWRT Raw Strokes', license: 'ODbL 1.0', note: 'Snappy training data (weights are a Produced Work under ODbL 1.0)' },
+  { name: 'Google Quick, Draw!', license: 'CC BY 4.0', note: 'Strictly negative/OOD (__reject__) doodle samples for Snappy training' },
+  { name: 'Synthetic Hard Negatives', license: 'CC0 1.0', note: 'Deterministic procedural annotation negatives' },
+];
+---
+
+<BaseLayout
+  title="Licenses — KiteSpaces"
+  description="Dual MIT / Apache-2.0 source license and third-party notices for KiteSpaces."
+  jsonLd={licensesJsonLd}
+>
+  <section class="page-hero">
+    <div class="container">
+      <span class="eyebrow">Legal Clarity</span>
+      <h1>Licenses &amp; Third-Party Notices</h1>
+      <p class="lead">
+        KiteSpaces source code is dual-licensed under your choice of the MIT License or the Apache
+        License, Version 2.0.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container" style="display:grid;gap:2rem;">
+      <div class="lic-grid">
+        <div class="card">
+          <h2>MIT License</h2>
+          <p class="lead" style="margin:0.55rem 0 0.85rem;font-size:0.94rem;">
+            Copyright (c) 2026 Aman Banik. Permissive license allowing use, modification, and
+            distribution with copyright notice preserved.
+          </p>
+          <a href={`${SITE.repoUrl}/blob/v1.00/LICENSE-MIT`} target="_blank" rel="noopener noreferrer">
+            Read LICENSE-MIT on GitHub
+          </a>
+        </div>
+        <div class="card">
+          <h2>Apache License 2.0</h2>
+          <p class="lead" style="margin:0.55rem 0 0.85rem;font-size:0.94rem;">
+            Permissive license with explicit patent grant, trademark disclaimer, and notice
+            preservation requirements.
+          </p>
+          <a href={`${SITE.repoUrl}/blob/v1.00/LICENSE-APACHE`} target="_blank" rel="noopener noreferrer">
+            Read LICENSE-APACHE on GitHub
+          </a>
+        </div>
+      </div>
+
+      <div>
+        <h2 style="margin-bottom:0.85rem;">Third-Party Components &amp; Datasets</h2>
+        <div class="scroll-x">
+          <table>
+            <thead>
+              <tr>
+                <th>Component</th>
+                <th>License</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {notices.map((n) => (
+                <tr>
+                  <td><strong>{n.name}</strong></td>
+                  <td class="mono">{n.license}</td>
+                  <td>{n.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <p class="lead" style="font-size:0.92rem;">
+        Full repository notice file:{' '}
+        <a href={`${SITE.repoUrl}/blob/v1.00/THIRD_PARTY_NOTICES.md`} target="_blank" rel="noopener noreferrer">
+          THIRD_PARTY_NOTICES.md
+        </a>
+      </p>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .lic-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  @media (min-width: 720px) {
+    .lic-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>

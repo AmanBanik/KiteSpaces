@@ -1,0 +1,245 @@
+---
+import DocsLayout from '../../layouts/DocsLayout.astro';
+import { SITE, breadcrumbJsonLd, url } from '../../lib/site';
+
+const toc = [
+  { id: 'quick-start', label: 'Quick Start' },
+  { id: 'shortcuts', label: 'Keyboard Shortcuts' },
+  { id: 'sketch', label: 'Sketch & Point Eraser' },
+  { id: 'snappy-ocr', label: 'Snappy STEM & Lazy OCR' },
+  { id: 'security-toolkit', label: 'AES-256 & Toolkit' },
+  { id: 'cli-flags', label: 'CLI Flags' },
+  { id: 'linux-wayland', label: 'Linux & Wayland Notes' },
+  { id: 'faq', label: 'FAQ' },
+];
+
+const faqs = [
+  {
+    q: 'Does KiteSpaces collect telemetry or send PDFs to the cloud?',
+    a: 'No. KiteSpaces runs 100% offline with zero user accounts, zero analytics, zero telemetry, and zero automatic crash reporting.',
+  },
+  {
+    q: 'How much disk space and RAM does KiteSpaces use compared to Adobe Acrobat DC?',
+    a: 'On the same Windows 11 machine, KiteSpaces v1.0.0 takes 86.2 MB on disk (vs. 1,268.4 MB for Acrobat DC), 31.6 ms median warm launch (vs. 103.3 ms), 70.9 MB idle RAM (vs. 402.4 MB), and 278.1 MB on a 24.76 MB scanned PDF with 0% idle CPU (vs. 792.5 MB and 0.61% CPU).',
+  },
+  {
+    q: 'How does Snappy STEM recognition work and is it always running?',
+    a: 'Snappy embeds a 47.4 KB INT8 32x32 2D-CNN inside the binary using tract-onnx for sub-1 ms offline symbol recognition. Auto-Snappy defaults OFF on every launch and suggests conversions via a non-blocking ghost pill.',
+  },
+  {
+    q: 'Why does Windows SmartScreen warn on the v1.0.0 installer?',
+    a: 'The initial v1.0.0 Windows installer is unsigned while the SignPath Foundation open-source code signing application is under review. Verify the SHA-256 checksum on the Download page, then choose More info -> Run anyway.',
+  },
+  {
+    q: 'How do I fix missing file open/save dialogs on minimal Linux setups or WSLg?',
+    a: 'Install xdg-desktop-portal or zenity (both listed in Debian Recommends for kitespaces_1.0.0_amd64.deb).',
+  },
+];
+
+const docsJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'TechArticle',
+      headline: 'KiteSpaces v1.0.0 Documentation',
+      description:
+        'Quick start guide, keyboard shortcuts, rough-vector sketching, Snappy STEM math recognition, lazy OCR, AES-256 encryption, CLI flags, and Linux/Wayland notes.',
+      url: `${SITE.baseUrl}/docs/`,
+      datePublished: SITE.launchDate,
+      dateModified: SITE.launchDate,
+      image: `${SITE.baseUrl}/images/og-card.png`,
+      author: { '@type': 'Person', name: SITE.author.name, url: SITE.author.github },
+      publisher: { '@type': 'Person', name: SITE.author.name },
+      inLanguage: 'en',
+    },
+    {
+      '@type': 'FAQPage',
+      mainEntity: faqs.map((item) => ({
+        '@type': 'Question',
+        name: item.q,
+        acceptedAnswer: { '@type': 'Answer', text: item.a },
+      })),
+    },
+    breadcrumbJsonLd('Documentation', '/docs/'),
+  ],
+};
+---
+
+<DocsLayout
+  title="Docs — KiteSpaces"
+  description="Quick start guide, keyboard shortcuts, sketching tools, Snappy STEM recognition, lazy OCR, AES-256 encryption, CLI flags, and Linux/Wayland notes."
+  toc={toc}
+  jsonLd={docsJsonLd}
+>
+  <span class="eyebrow">Manual · v1.0.0</span>
+  <h1 style="margin-top:0.4rem;">Documentation</h1>
+  <p class="lead">
+    Everything you need to read faster, annotate cleanly, and run KiteSpaces offline on Windows 11
+    and Linux.
+  </p>
+
+  <section id="quick-start">
+    <h2>Quick Start</h2>
+    <p>
+      Download an installer from the <a href={url('/download/')}>Download page</a>. On first launch,
+      a brief live-preview onboarding dialog lets you choose Light, Auto, or Dark mode, one of six
+      5-stop accent palettes, Welcome background artwork, and default note/UI fonts.
+    </p>
+    <p>
+      KiteSpaces opens PDFs in a clean Reader Mode by default. Press <kbd>A</kbd> anytime to toggle
+      the single-row Annotate Dock.
+    </p>
+  </section>
+
+  <section id="shortcuts">
+    <h2>Keyboard Shortcuts</h2>
+    <div class="scroll-x">
+      <table>
+        <thead>
+          <tr>
+            <th>Shortcut</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>O</kbd></td><td>Open PDF document (runs off UI thread)</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>S</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd></td><td>Atomic in-place Save / Save As</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>W</kbd></td><td>Close active tab (dirty-state confirmation prompt)</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>\</kbd></td><td>Toggle horizontal/vertical split-pane view</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>F</kbd> / <kbd>Ctrl</kbd> + <kbd>B</kbd></td><td>Search document / toggle sidebar outline &amp; thumbnails</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>Scroll</kbd></td><td>Cursor-anchored smooth zoom (25%–600%)</td></tr>
+          <tr><td><kbd>Alt</kbd> + <kbd>Left</kbd> / <kbd>Right</kbd></td><td>Navigate jump history backward / forward</td></tr>
+          <tr><td><kbd>A</kbd></td><td>Toggle Annotate Dock</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd></td><td>Undo / Redo (restores raw ink after Snappy accept)</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>&gt;</kbd> / <kbd>&lt;</kbd></td><td>Step selected text annotation font size up / down</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>T</kbd> / <kbd>L</kbd></td><td>Open Offline Toolkit / AES-256 Lock modal</td></tr>
+          <tr><td><kbd>F11</kbd></td><td>Toggle Zen Mode (exit with <kbd>Esc</kbd>, <kbd>F11</kbd>, or top-edge pill)</td></tr>
+          <tr><td><kbd>F1</kbd></td><td>Open in-app Shortcuts &amp; Gestures reference</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="sketch">
+    <h2>Sketch &amp; Point Eraser</h2>
+    <p>
+      The pure-Rust Sketch-Vector engine renders deterministic rough-stroke primitives: freehand
+      ink, lines, arrows, rectangles, diamonds, ellipses, speech callouts, and auto-wrapping
+      multi-line text boxes.
+    </p>
+    <ul>
+      <li>
+        <strong>Direct manipulation:</strong> Corner and edge handles resize cleanly; the top-center
+        handle rotates selections around their bounding-box center (hold <kbd>Shift</kbd> for 15°
+        snaps).
+      </li>
+      <li>
+        <strong>Independent Multi-Select:</strong> Switch between Rectangular Marquee and Freeform
+        Lasso to move, delete, restyle, or convert multi-stroke groups with single-step undo.
+      </li>
+      <li>
+        <strong>Partial-stroke Point Eraser:</strong> Under <em>Eraser</em>, split and trim freehand
+        ink strokes precisely at the erased segment while preserving pressure and timing samples.
+      </li>
+      <li>
+        <strong>Portable PDF exports:</strong> Saved annotations emit pure vector outlines inside
+        ISO 32000 <code>/AP</code> streams (zero embedded <code>/Font</code> dicts inside
+        <code>/AP</code>) plus UTF-16BE <code>/Contents</code> so Acrobat, browsers, and mobile
+        readers display them cleanly.
+      </li>
+      <li>
+        <strong>Radial wheel &amp; Windows stylus:</strong> Right-click, 2-finger trackpad tap, or
+        double-click a generic Windows <code>PT_PEN</code> barrel button while hovering to open the
+        10-sector radial wheel.
+      </li>
+    </ul>
+  </section>
+
+  <section id="snappy-ocr">
+    <h2>Snappy STEM &amp; Lazy OCR</h2>
+    <p>
+      <strong>Snappy</strong> embeds a <code>47.4 KB</code> INT8 32x32 2D-CNN directly inside the
+      binary using <code>tract-onnx</code>. It recognizes 44 core STEM symbols offline in under
+      1 ms without waking the GPU.
+    </p>
+    <ul>
+      <li>
+        <strong>Auto-Snappy defaults OFF</strong> on every launch. When enabled, it waits for an
+        adaptive hand-resting dwell (<code>750 ms</code> pen/touch, <code>1,250 ms</code>
+        mouse/trackpad) and suggests replacements via a non-blocking ghost pill (<kbd>Tab</kbd>
+        accept, <kbd>Esc</kbd> dismiss, or keep drawing to ignore).
+      </li>
+      <li>
+        <strong>Word-run protection:</strong> Multi-letter horizontal handwriting stays raw ink so
+        normal words do not get misconverted into Greek letters.
+      </li>
+      <li>
+        <strong>Lazy Selection OCR:</strong> Optional <code>ONNX Runtime v1.20.1</code> and
+        Apache-2.0 <code>PP-OCRv4</code> stay completely unloaded (<code>0 MB</code> idle RAM) until
+        you run OCR on a selected region, then unload after the idle timeout.
+      </li>
+    </ul>
+  </section>
+
+  <section id="security-toolkit">
+    <h2>AES-256 Encryption &amp; Offline Toolkit</h2>
+    <p>
+      Protect PDFs locally using ISO 32000-2 AES-256 (<code>V=5, R=6</code>) with either a quick
+      6-character permutation passcode (any ordering of 3 ASCII letters and 3 digits) or a full
+      UTF-8 passphrase. Key material is scrubbed via <code>zeroize</code>.
+    </p>
+    <p>
+      The built-in Offline Toolkit (always reachable from <em>Tools</em> in the top bar, even on
+      the Welcome screen) covers Merge PDFs, Page Surgery (reorder, rotate, delete, split),
+      Images-to-PDF (<code>PNG</code>, <code>JPEG</code>, <code>WebP</code>), batch Image Export
+      (<code>150 / 300 / 600 DPI</code>), and two-mode PDF-to-PPTX export.
+    </p>
+  </section>
+
+  <section id="cli-flags">
+    <h2>CLI Flags</h2>
+    <div class="code-block">
+      <button type="button" class="copy-btn" data-copy="cli-code">Copy</button>
+      <pre id="cli-code"><code>kitespaces document.pdf
+kitespaces --preset typed document.pdf   # typed | presentation | scanned
+kitespaces --setup                       # reopen appearance &amp; onboarding wizard
+kitespaces --headless-check              # verify GPU adapter &amp; startup path
+kitespaces --print-adapter-info          # print LowPower WGPU adapter details
+kitespaces --diag-startup                # emit millisecond startup milestone log
+kitespaces --diag-log startup.log        # write startup timings to a custom file
+kitespaces --register-default-viewer     # register user-scoped PDF association
+kitespaces --unregister-default-viewer   # remove user-scoped PDF association</code></pre>
+    </div>
+  </section>
+
+  <section id="linux-wayland">
+    <h2>Linux &amp; Wayland Notes</h2>
+    <ul>
+      <li>
+        <strong>Ubuntu / Debian baseline:</strong> Official <code>.deb</code> builds target
+        <code>ubuntu-22.04</code> (<code>libc6 &gt;= 2.35</code>) for broad LTS compatibility.
+      </li>
+      <li>
+        <strong>Native file pickers:</strong> Install <code>xdg-desktop-portal</code> or
+        <code>zenity</code> (both listed under Debian <code>Recommends</code>) so
+        <kbd>Ctrl</kbd>+<kbd>O</kbd> and <kbd>Ctrl</kbd>+<kbd>S</kbd> open dialogs cleanly inside
+        minimal window managers and WSLg.
+      </li>
+      <li>
+        <strong>AppImage portability:</strong> Both <code>.deb</code> and <code>.AppImage</code>
+        install canonical <code>kitespaces.desktop</code>, <code>kitespaces.png</code>, and
+        <code>StartupWMClass=kitespaces</code> for clean dock grouping.
+      </li>
+    </ul>
+  </section>
+
+  <section id="faq">
+    <h2>Frequently Asked Questions</h2>
+    {faqs.map((item) => (
+      <div style="margin-bottom:1.15rem;">
+        <h3 style="margin-top:0.5rem;">{item.q}</h3>
+        <p style="color:var(--ink-muted);margin-bottom:0;">{item.a}</p>
+      </div>
+    ))}
+  </section>
+</DocsLayout>

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://amanbanik.github.io/KiteSpaces/sitemap.xml

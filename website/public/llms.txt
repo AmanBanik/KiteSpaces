@@ -1,0 +1,39 @@
+# KiteSpaces
+
+> Low-power, iGPU-first offline PDF reader, rough-vector sketch studio, embedded Snappy STEM math recognizer, lazy-loaded Selection OCR viewer, and offline PDF toolkit built in Rust for Windows 11 and Linux. Zero telemetry, zero cloud daemons, dual-licensed MIT OR Apache-2.0.
+
+## Key Facts (v1.0.0 — Launched 2026-12-28)
+- Launch date: 2026-12-28
+- License: MIT OR Apache-2.0
+- Repository: https://github.com/AmanBanik/KiteSpaces
+- Release: https://github.com/AmanBanik/KiteSpaces/releases/tag/v1.0.0
+- Author: Aman Banik (https://github.com/AmanBanik)
+- Installed footprint (Windows 11): 86.2 MB (vs. 1,268.4 MB for Adobe Acrobat DC 26.3.22210.0 on the same machine)
+- Warm launch-to-window median (5 runs, no PDF): 31.6 ms (vs. 103.3 ms for Adobe Acrobat DC)
+- RAM (Windows 11, WorkingSet, all processes): 70.9 MB idle / 278.1 MB heavy 24.76 MB scanned PDF, 0% idle CPU (vs. 402.4 MB idle / 792.5 MB heavy PDF, 0.61% CPU for Adobe Acrobat DC)
+- Memory safety: #![forbid(unsafe_code)] on 6 of 8 workspace crates; zero non-test .unwrap()/.expect()
+- Snappy STEM model: 47.4 KB INT8 32x32 2D-CNN embedded via tract-onnx (sub-1 ms CPU inference; Auto-Snappy defaults OFF)
+- Selection OCR: ONNX Runtime v1.20.1 + Apache-2.0 PP-OCRv4 lazy-loaded strictly on demand (0 MB idle RAM)
+- Downloads:
+  - Windows .msi (36.7 MB): https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-windows-x64.msi
+  - Windows portable .zip (41.6 MB): https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-windows-x64.zip
+  - Linux .deb (36.0 MB, Ubuntu 22.04+ / libc6 >= 2.35): https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/kitespaces_1.0.0_amd64.deb
+  - Linux .AppImage (42.2 MB): https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-x86_64.AppImage
+- Windows code signing status: v1.0.0 is unsigned; SignPath Foundation application pending review.
+
+## Quick Answers (FAQ)
+- **Is KiteSpaces completely offline and private?** Yes. Zero telemetry, zero user accounts, zero cloud services, and zero automatic crash reporting.
+- **How are PDF annotations saved?** As pure ISO 32000 `/AP` vector outlines (zero embedded `/Font` dicts inside `/AP`) plus UTF-16BE `/Contents` so Acrobat, browsers, and mobile PDF viewers render them reliably.
+- **How does KiteSpaces keep idle GPU and CPU usage at 0%?** It targets `wgpu::PowerPreference::LowPower` (integrated GPU) with damage-driven rendering and a bounded 512x512 sliding-window tile cache.
+- **What encryption standard does it support?** ISO 32000-2 AES-256 (`V=5, R=6`) with either a 6-character permutation passcode (3 letters + 3 digits in any order) or a full UTF-8 passphrase; key material is scrubbed via `zeroize`.
+- **Why does Windows SmartScreen warn on v1.0.0?** The installer is unsigned while SignPath Foundation open-source code signing is under review. Verify the SHA-256 checksum, then select More info -> Run anyway.
+- **How do I enable file dialogs on minimal Linux / WSLg setups?** Install `xdg-desktop-portal` or `zenity` (both listed in Debian `Recommends`).
+
+## Pages
+- [Home](https://amanbanik.github.io/KiteSpaces/)
+- [Documentation & FAQ](https://amanbanik.github.io/KiteSpaces/docs/)
+- [Benchmarks & Methodology](https://amanbanik.github.io/KiteSpaces/benchmarks/)
+- [Download v1.0.0](https://amanbanik.github.io/KiteSpaces/download/)
+- [Privacy, Code Signing & Security Policy](https://amanbanik.github.io/KiteSpaces/policy/)
+- [Credits](https://amanbanik.github.io/KiteSpaces/credits/)
+- [Licenses & Third-Party Notices](https://amanbanik.github.io/KiteSpaces/licenses/)

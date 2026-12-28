@@ -1,0 +1,293 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import BenchmarkBars from '../../components/BenchmarkBars.astro';
+import { RAW_LAUNCH_RUNS, SITE, breadcrumbJsonLd, url } from '../../lib/site';
+
+const benchJsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'TechArticle',
+      headline: 'KiteSpaces v1.0.0 Benchmarks & Methodology',
+      description:
+        'Same-machine Windows 11 v1.0.0 vs Adobe Acrobat DC 26.3.22210.0 benchmark tables, raw 5-run timings, Linux baseline, and reproducible PowerShell harness.',
+      url: `${SITE.baseUrl}/benchmarks/`,
+      datePublished: SITE.launchDate,
+      dateModified: SITE.launchDate,
+      image: `${SITE.baseUrl}/images/ram-comp-tm.webp`,
+      author: { '@type': 'Person', name: SITE.author.name, url: SITE.author.github },
+      publisher: { '@type': 'Person', name: SITE.author.name },
+      inLanguage: 'en',
+    },
+    breadcrumbJsonLd('Benchmarks', '/benchmarks/'),
+  ],
+};
+
+const psHarness = `# Installed disk footprint
+$bytes = (Get-ChildItem "C:\\Program Files\\KiteSpaces" -Recurse -File | Measure-Object Length -Sum).Sum
+"{0:N2} MB installed" -f ($bytes / 1MB)
+
+# 5-run warm-cache Launch-to-Window (MainWindowHandle)
+$exe = "C:\\Program Files\\KiteSpaces\\kitespaces.exe"
+$runs = 1..5 | ForEach-Object {
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $p = Start-Process -FilePath $exe -PassThru
+  while ($p.MainWindowHandle -eq 0 -and -not $p.HasExited) { Start-Sleep -Milliseconds 1 }
+  $sw.Stop()
+  $ms = [math]::Round($sw.Elapsed.TotalMilliseconds, 1)
+  Start-Sleep -Milliseconds 500
+  Stop-Process -Id $p.Id -Force
+  $ms
+}
+$runs
+
+# WorkingSet & Private memory snapshot (sum all matching processes)
+Get-Process kitespaces | Measure-Object WorkingSet64, PrivateMemorySize64 -Sum |
+  Select-Object Property, @{N='MB';E={[math]::Round($_.Sum / 1MB, 1)}}`;
+---
+
+<BaseLayout
+  title="Benchmarks — KiteSpaces"
+  description="Same-machine Windows 11 v1.0.0 vs Adobe Acrobat DC 26.3.22210.0 benchmark tables, raw 5-run timings, Linux baseline, and reproducible PowerShell harness."
+  ogType="article"
+  jsonLd={benchJsonLd}
+>
+  <section class="page-hero">
+    <div class="container">
+      <span class="eyebrow">Measured Data · v1.0.0</span>
+      <h1>Benchmarks &amp; Methodology</h1>
+      <p class="lead">
+        Same-machine Windows 11 PowerShell measurements comparing unsigned KiteSpaces v1.0.0 against
+        Adobe Acrobat DC 26.3.22210.0 on the exact same 24.76 MB scanned PDF, plus Linux/WSLg
+        headless baseline runs.
+      </p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container" style="display:grid;gap:2.5rem;">
+      <BenchmarkBars />
+
+      <div>
+        <h2 style="margin-bottom:0.85rem;">Windows 11 Full Breakdown</h2>
+        <div class="scroll-x">
+          <table>
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th>KiteSpaces v1.0.0</th>
+                <th>Adobe Acrobat DC 26.3.22210.0</th>
+                <th>Delta</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Installed Disk Footprint</strong></td>
+                <td class="mono"><strong>86.2 MB</strong></td>
+                <td class="mono">1,247.3 MB (dir) / 1,268.4 MB (suite root)</td>
+                <td class="mono">93.2% smaller (14.7x)</td>
+              </tr>
+              <tr>
+                <td><strong>Launch-to-Window (median)</strong></td>
+                <td class="mono"><strong>31.6 ms</strong></td>
+                <td class="mono">103.3 ms</td>
+                <td class="mono">3.3x faster (69.4% lower)</td>
+              </tr>
+              <tr>
+                <td>Idle RAM — Main</td>
+                <td class="mono">70.9 MB WS / 80.7 MB Pvt (1 proc)</td>
+                <td class="mono">298.9 MB WS / 227.7 MB Pvt (2 procs)</td>
+                <td class="mono">—</td>
+              </tr>
+              <tr>
+                <td>Idle RAM — Helpers</td>
+                <td class="mono">0 MB (0 procs)</td>
+                <td class="mono">103.5 MB WS / 60.4 MB Pvt (2 procs)</td>
+                <td class="mono">—</td>
+              </tr>
+              <tr>
+                <td><strong>Idle RAM — Total</strong></td>
+                <td class="mono"><strong>70.9 MB WS / 80.7 MB Pvt (1 proc)</strong></td>
+                <td class="mono">402.4 MB WS / 288.1 MB Pvt (4 procs)</td>
+                <td class="mono">82.4% lower WS (5.7x)</td>
+              </tr>
+              <tr>
+                <td>Heavy PDF (24.76 MB) — Main</td>
+                <td class="mono">278.1 MB WS / 260.0 MB Pvt (1 proc)</td>
+                <td class="mono">717.4 MB WS / 577.3 MB Pvt (4 procs)</td>
+                <td class="mono">—</td>
+              </tr>
+              <tr>
+                <td>Heavy PDF (24.76 MB) — Helpers</td>
+                <td class="mono">0 MB (0 procs)</td>
+                <td class="mono">75.1 MB WS / 33.2 MB Pvt (2 procs)</td>
+                <td class="mono">—</td>
+              </tr>
+              <tr>
+                <td><strong>Heavy PDF — Total</strong></td>
+                <td class="mono"><strong>278.1 MB WS / 260.0 MB Pvt (1 proc)</strong></td>
+                <td class="mono">792.5 MB WS / 610.5 MB Pvt (6 procs)</td>
+                <td class="mono">64.9% lower WS (2.8x)</td>
+              </tr>
+              <tr>
+                <td><strong>Heavy PDF Idle CPU (5 s)</strong></td>
+                <td class="mono"><strong>0%</strong></td>
+                <td class="mono">0.61%</td>
+                <td class="mono">Zero idle spin</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <details class="card raw-details">
+        <summary>Raw 5-run Launch-to-Window timings (warm OS cache, no PDF)</summary>
+        <div class="scroll-x" style="margin-top:1rem;">
+          <table>
+            <thead>
+              <tr>
+                <th>Application</th>
+                <th>Run 1</th>
+                <th>Run 2</th>
+                <th>Run 3</th>
+                <th>Run 4</th>
+                <th>Run 5</th>
+                <th>Min</th>
+                <th>Median</th>
+                <th>Max</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>KiteSpaces v1.0.0</strong></td>
+                {RAW_LAUNCH_RUNS.kitespaces.runs.map((r) => <td class="mono">{r}</td>)}
+                <td class="mono">{RAW_LAUNCH_RUNS.kitespaces.min}</td>
+                <td class="mono"><strong>{RAW_LAUNCH_RUNS.kitespaces.median}</strong></td>
+                <td class="mono">{RAW_LAUNCH_RUNS.kitespaces.max}</td>
+              </tr>
+              <tr>
+                <td>Adobe Acrobat DC</td>
+                {RAW_LAUNCH_RUNS.acrobat.runs.map((r) => <td class="mono">{r}</td>)}
+                <td class="mono">{RAW_LAUNCH_RUNS.acrobat.min}</td>
+                <td class="mono"><strong>{RAW_LAUNCH_RUNS.acrobat.median}</strong></td>
+                <td class="mono">{RAW_LAUNCH_RUNS.acrobat.max}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      <div>
+        <h2 style="margin-bottom:0.85rem;">Independent Task Manager Spot-Check</h2>
+        <p class="lead" style="margin-bottom:1rem;">
+          Opening the same heavy scanned PDF side-by-side in Windows 11 Task Manager: KiteSpaces at
+          244.8 MB (0% CPU, 0 Mbps network) vs. Adobe Acrobat at 890.3 MB main process plus 48.8 MB
+          collaboration and 0.1 MB updater helpers.
+        </p>
+        <figure class="card" style="margin:0;padding:0.9rem;">
+          <img
+            src={url('/images/ram-comp-tm.webp')}
+            alt="Windows 11 Task Manager screenshot comparing KiteSpaces 244.8 MB against Adobe Acrobat 890.3 MB"
+            width="1048"
+            height="910"
+            loading="lazy"
+            decoding="async"
+            style="border-radius:8px;margin-inline:auto;width:100%;height:auto;max-width:780px;"
+          />
+        </figure>
+      </div>
+
+      <div>
+        <h2 style="margin-bottom:0.85rem;">Linux / WSLg Automated Baseline (<code>kite_bench</code>)</h2>
+        <p class="lead" style="margin-bottom:1rem;">
+          Release-profile headless sweeps (<code>opt-level = 3</code>, <code>lto = "thin"</code>,
+          <code>PowerPreference::LowPower</code>) against synthetic and real study PDFs.
+        </p>
+        <div class="scroll-x">
+          <table>
+            <thead>
+              <tr>
+                <th>Workload</th>
+                <th>Open</th>
+                <th>Scroll p50 / p95</th>
+                <th>Tile Pool Peak</th>
+                <th>vs. Naive @250%</th>
+                <th>VmRSS / VmHWM</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>50-page Slide Deck (synthetic)</td>
+                <td class="mono">71.35 ms</td>
+                <td class="mono">0.71 / 1.50 ms</td>
+                <td class="mono">10.89 MiB</td>
+                <td class="mono">98.2% smaller</td>
+                <td class="mono">115.36 / 115.36 MiB</td>
+              </tr>
+              <tr>
+                <td>300-page Textbook (synthetic)</td>
+                <td class="mono">14.89 ms</td>
+                <td class="mono">0.89 / 1.29 ms</td>
+                <td class="mono">28.37 MiB</td>
+                <td class="mono">99.2% smaller</td>
+                <td class="mono">150.75 / 157.10 MiB</td>
+              </tr>
+              <tr>
+                <td>5-Tab Split Session (90 pp)</td>
+                <td class="mono">7.47 ms</td>
+                <td class="mono">2.54 / 3.45 ms</td>
+                <td class="mono">15.38 MiB</td>
+                <td class="mono">98.6% smaller</td>
+                <td class="mono">125.95 / 157.10 MiB</td>
+              </tr>
+              <tr>
+                <td>Real Vector Math PDF (15 pp)</td>
+                <td class="mono">23.11 ms</td>
+                <td class="mono">2.65 / 3.50 ms</td>
+                <td class="mono">24.67 MiB</td>
+                <td class="mono">86.2% smaller</td>
+                <td class="mono">121.52 / 158.96 MiB</td>
+              </tr>
+              <tr>
+                <td>Real Scanned PDF (6 pp)</td>
+                <td class="mono">1.97 ms</td>
+                <td class="mono">18.96 / 26.42 ms</td>
+                <td class="mono">27.57 MiB</td>
+                <td class="mono">61.5% smaller</td>
+                <td class="mono">165.88 / 165.88 MiB</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <h2 style="margin-bottom:0.5rem;">Reproduce on Windows 11 (PowerShell)</h2>
+        <p class="lead">
+          Same methodology used for the numbers above:
+        </p>
+        <div class="code-block">
+          <button type="button" class="copy-btn" data-copy="ps-harness">Copy</button>
+          <pre id="ps-harness"><code>{psHarness}</code></pre>
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong>Reference range note:</strong> Foxit PDF Reader (~200+ MB installer, ~150–300+ MB
+        RAM) and SumatraPDF (~6–11 MB installer, ~20 MB disk, ~30–100 MB RAM) are published vendor
+        reference ranges rather than same-machine PowerShell runs.
+      </div>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .raw-details summary {
+    cursor: pointer;
+    font-weight: 650;
+    font-size: 0.98rem;
+    min-height: 36px;
+    display: flex;
+    align-items: center;
+  }
+</style>

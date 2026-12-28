@@ -1,0 +1,64 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { url } from '../lib/site';
+---
+
+<BaseLayout title="404 — Blank Page · KiteSpaces" noindex={true}>
+  <section class="not-found container">
+    <span class="mono nf-code">404</span>
+    <h1>This page is blank.</h1>
+    <p class="lead">
+      The link you followed doesn't exist under <code>/KiteSpaces/</code>.
+    </p>
+
+    <div class="nf-action">
+      <svg width="84" height="36" viewBox="0 0 84 36" fill="none" aria-hidden="true">
+        <path
+          d="M4 18 C 28 8, 52 28, 78 16"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+        />
+        <path
+          d="M14 9 L 4 18 L 15 24"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <a href={url('/')} class="btn btn-primary">Back to Home</a>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .not-found {
+    min-height: 62vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.9rem;
+    padding-block: 4rem;
+  }
+
+  .nf-code {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--accent-crimson);
+    padding: 0.25rem 0.7rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--bg-surface);
+  }
+
+  .nf-action {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    margin-top: 0.5rem;
+    color: var(--accent-kite);
+  }
+</style>
