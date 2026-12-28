@@ -106,13 +106,10 @@ const ogImageUrl = new URL(url(ogImagePath), Astro.site).toString();
       </>
     )}
     <meta property="og:image:alt" content="KiteSpaces — Offline-first PDF reader and vector sketch studio" />
-    {ogType === 'article' && (
-      <>
-        <meta property="article:published_time" content={publishedTime} />
-        <meta property="article:modified_time" content={modifiedTime} />
-        <meta property="article:author" content={SITE.author.github} />
-      </>
-    )}
+    <meta property="article:published_time" content={publishedTime} />
+    <meta property="article:modified_time" content={modifiedTime} />
+    <meta property="article:author" content={SITE.author.github} />
+    <meta name="publish_date" content={SITE.launchDate} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:site" content="@AlphedDotDev" />
     <meta name="twitter:creator" content="@AlphedDotDev" />
