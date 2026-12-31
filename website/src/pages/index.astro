@@ -257,15 +257,15 @@ const appJsonLd = {
     </div>
   </section>
 
-  <!-- 30-second Launch Demo (Zero-Latency Poster Facade) -->
-  <section class="section video-section" id="demo">
+  <!-- 30-second Launch Intro (Zero-Latency Poster Facade) -->
+  <section class="section video-section" id="intro">
     <div class="container">
       <div class="section-head">
-        <span class="eyebrow">30-Second Demo</span>
-        <h2>See it in motion.</h2>
+        <span class="eyebrow">30-Second Intro</span>
+        <h2>Meet KiteSpaces.</h2>
         <p class="lead">
-          Zero video bytes downloaded until you press play. Sound on for real pencil &amp; paper
-          foley.
+          A 30-second launch intro — sound on for real pencil &amp; paper foley. Loads only when
+          you press play.
         </p>
       </div>
 
@@ -277,7 +277,7 @@ const appJsonLd = {
       >
         <img
           src={url('/images/launch-poster.webp')}
-          alt="KiteSpaces 30-second launch video preview: Sketch right on the page with pure vector ink"
+          alt="KiteSpaces 30-second launch intro preview: Sketch right on the page with pure vector ink"
           width="1280"
           height="720"
           loading="lazy"
@@ -288,14 +288,14 @@ const appJsonLd = {
           type="button"
           id="launch-video-play"
           class="video-play-btn"
-          aria-label="Play 30-second KiteSpaces launch demo (9.1 MB MP4)"
+          aria-label="Play 30-second KiteSpaces launch intro (9.1 MB MP4)"
         >
           <span class="video-play-circle" aria-hidden="true">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
               <path d="M8 5.5v13l11-6.5z" />
             </svg>
           </span>
-          <span class="video-play-label mono">Play demo · 0:30</span>
+          <span class="video-play-label mono">Play intro · 0:30</span>
         </button>
       </div>
     </div>
@@ -853,7 +853,7 @@ const appJsonLd = {
           video.preload = 'auto';
           if (facade.dataset.posterSrc) video.poster = facade.dataset.posterSrc;
           video.src = videoSrc;
-          video.setAttribute('aria-label', 'KiteSpaces 30-second launch demo');
+          video.setAttribute('aria-label', 'KiteSpaces 30-second launch intro');
           facade.replaceChildren(video);
           video.play().catch(() => {});
         },
