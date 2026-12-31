@@ -22,7 +22,7 @@ const {
   ogType = 'website',
   noindex = false,
   publishedTime = `${SITE.launchDate}T00:00:00Z`,
-  modifiedTime = `${SITE.launchDate}T00:00:00Z`,
+  modifiedTime = `${SITE.modifiedDate}T00:00:00Z`,
   jsonLd,
 } = Astro.props;
 
@@ -62,7 +62,7 @@ const ogImageUrl = new URL(url(ogImagePath), Astro.site).toString();
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
     />
     <meta name="keywords" content="KiteSpaces, offline PDF reader, Rust PDF reader, PDF annotation, rough vector sketch, STEM math recognizer, offline OCR, PDF toolkit, Windows 11, Linux, low RAM PDF viewer" />
     <meta

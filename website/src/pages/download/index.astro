@@ -8,12 +8,12 @@ const downloadJsonLd = {
   '@graph': [
     {
       '@type': 'WebPage',
-      name: 'Download KiteSpaces v1.0.0',
+      name: 'Download KiteSpaces v1.0.1',
       description:
-        'Direct downloads and SHA-256 verification commands for KiteSpaces v1.0.0 on Windows 11 (.msi, .zip) and Linux (.deb, .AppImage).',
+        'Direct downloads and SHA-256 verification commands for KiteSpaces v1.0.1 on Windows 11 (.msi, .zip) and Linux (.deb, .AppImage).',
       url: `${SITE.baseUrl}/download/`,
       datePublished: SITE.launchDate,
-      dateModified: SITE.launchDate,
+      dateModified: SITE.modifiedDate,
       inLanguage: 'en',
     },
     breadcrumbJsonLd('Download', '/download/'),
@@ -25,8 +25,8 @@ const linuxAssets = RELEASE_ASSETS.filter((a) => a.platform === 'linux');
 ---
 
 <BaseLayout
-  title="Download v1.0.0 — KiteSpaces"
-  description="Direct downloads and SHA-256 verification commands for KiteSpaces v1.0.0 on Windows 11 (.msi, .zip) and Linux (.deb, .AppImage)."
+  title="Download v1.0.1 — KiteSpaces"
+  description="Direct downloads and SHA-256 verification commands for KiteSpaces v1.0.1 on Windows 11 (.msi, .zip) and Linux (.deb, .AppImage)."
   jsonLd={downloadJsonLd}
 >
   <section class="page-hero">
@@ -43,7 +43,7 @@ const linuxAssets = RELEASE_ASSETS.filter((a) => a.platform === 'linux');
   <section class="section">
     <div class="container" style="display:grid;gap:2.2rem;">
       <div class="callout callout-warn">
-        <strong>Windows SmartScreen note:</strong> <code>v1.0.0</code> installers are currently
+        <strong>Windows SmartScreen note:</strong> <code>v1.0.1</code> installers are currently
         unsigned while our SignPath Foundation application is under review. If Windows flags the
         <code>.msi</code>, click <strong>More info -&gt; Run anyway</strong>, and verify the file
         against its SHA-256 checksum below first. See the{' '}
@@ -132,18 +132,18 @@ const linuxAssets = RELEASE_ASSETS.filter((a) => a.platform === 'linux');
         <div class="code-block" style="margin-top:1.25rem;">
           <button type="button" class="copy-btn" data-copy="linux-install-cmds">Copy</button>
           <pre id="linux-install-cmds"><code>{`# Debian / Ubuntu 22.04+
-sudo apt install ./kitespaces_1.0.0_amd64.deb
+sudo apt install ./kitespaces_1.0.1_amd64.deb
 
 # Portable AppImage
-chmod +x KiteSpaces-1.0.0-x86_64.AppImage
-./KiteSpaces-1.0.0-x86_64.AppImage`}</code></pre>
+chmod +x KiteSpaces-1.0.1-x86_64.AppImage
+./KiteSpaces-1.0.1-x86_64.AppImage`}</code></pre>
         </div>
       </div>
 
       <p class="lead" style="font-size:0.94rem;">
         Full release notes and checksums archive:{' '}
         <a href={SITE.releaseUrl} target="_blank" rel="noopener noreferrer">
-          github.com/AmanBanik/KiteSpaces/releases/tag/v1.0.0
+          github.com/AmanBanik/KiteSpaces/releases/tag/v1.0.1
         </a>
       </p>
     </div>

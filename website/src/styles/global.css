@@ -426,6 +426,7 @@ kbd,
   border: 1px solid transparent;
   transition: transform 120ms ease, background 140ms ease, border-color 140ms ease;
   white-space: nowrap;
+  word-spacing: 0.08em;
 }
 
 .btn:hover {

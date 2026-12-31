@@ -78,7 +78,7 @@ const appJsonLd = {
         'Official documentation, benchmarks, and downloads for KiteSpaces — offline-first Rust PDF reader and rough-vector sketch studio.',
       inLanguage: 'en',
       datePublished: SITE.launchDate,
-      dateModified: SITE.launchDate,
+      dateModified: SITE.modifiedDate,
       publisher: {
         '@type': 'Person',
         name: SITE.author.name,
@@ -89,14 +89,14 @@ const appJsonLd = {
       '@type': 'SoftwareApplication',
       '@id': `${SITE.baseUrl}/#software`,
       name: SITE.name,
-      softwareVersion: '1.0.0',
+      softwareVersion: '1.0.1',
       applicationCategory: 'UtilitiesApplication',
       applicationSubCategory: 'PDF Reader',
       operatingSystem: 'Windows 11, Linux',
       softwareRequirements: 'Windows 11 x64 or Linux x86_64 (Ubuntu 22.04+ / libc6 >= 2.35)',
       isAccessibleForFree: true,
       datePublished: SITE.launchDate,
-      dateModified: SITE.launchDate,
+      dateModified: SITE.modifiedDate,
       description:
         'Low-power, iGPU-first offline PDF reader, vector sketch studio, Snappy STEM math recognizer, lazy-loaded OCR viewer, and offline PDF toolkit built in Rust.',
       url: `${SITE.baseUrl}/`,
@@ -104,7 +104,7 @@ const appJsonLd = {
       releaseNotes: SITE.releaseUrl,
       codeRepository: SITE.repoUrl,
       license: `${SITE.repoUrl}/blob/v1.00/LICENSE-MIT`,
-      fileSize: '36.7MB',
+      fileSize: '36.8MB',
       image: `${SITE.baseUrl}/images/og-card.png`,
       screenshot: `${SITE.baseUrl}/images/og-card.png`,
       featureList: [
@@ -152,7 +152,7 @@ const appJsonLd = {
     <div class="hero-wash" aria-hidden="true" />
 
     <div class="container hero-content">
-      <p class="hero-version mono">v1.0.0 · MIT / Apache-2.0 · Zero Telemetry</p>
+      <p class="hero-version mono">v1.0.1 · MIT / Apache-2.0 · Zero Telemetry</p>
       <h1>
         Read, sketch, and solve —
         <span class="marker">offline</span>, on any iGPU.
@@ -167,11 +167,11 @@ const appJsonLd = {
           id="smart-download-btn"
           href={url('/download/')}
           class="btn btn-primary"
-          data-win-url={`${SITE.downloadBase}/KiteSpaces-1.0.0-windows-x64.msi`}
+          data-win-url={`${SITE.downloadBase}/KiteSpaces-1.0.1-windows-x64.msi`}
           data-linux-url={url('/download/#linux')}
         >
           <Icon name="download" size={18} />
-          <span id="smart-download-label">Download v1.0.0</span>
+          <span id="smart-download-label">Download v1.0.1</span>
         </a>
         <a href={url('/docs/')} class="btn btn-secondary">
           <Icon name="book" size={18} />
@@ -220,7 +220,7 @@ const appJsonLd = {
 
       <div class="window-frame">
         <div class="window-chrome" aria-hidden="true">
-          <span class="chrome-title mono">KiteSpaces v1.0.0</span>
+          <span class="chrome-title mono">KiteSpaces v1.0.1</span>
           <span class="chrome-sub mono" id="shot-window-caption">{shots[0].caption}</span>
         </div>
 
@@ -253,6 +253,50 @@ const appJsonLd = {
             )}
           </div>
         ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- 30-second Launch Demo (Zero-Latency Poster Facade) -->
+  <section class="section video-section" id="demo">
+    <div class="container">
+      <div class="section-head">
+        <span class="eyebrow">30-Second Demo</span>
+        <h2>See it in motion.</h2>
+        <p class="lead">
+          Zero video bytes downloaded until you press play. Sound on for real pencil &amp; paper
+          foley.
+        </p>
+      </div>
+
+      <div
+        class="video-facade"
+        id="launch-video-facade"
+        data-video-src={url('/videos/launch-demo.mp4')}
+        data-poster-src={url('/images/launch-poster.webp')}
+      >
+        <img
+          src={url('/images/launch-poster.webp')}
+          alt="KiteSpaces 30-second launch video preview: Sketch right on the page with pure vector ink"
+          width="1280"
+          height="720"
+          loading="lazy"
+          decoding="async"
+          class="video-poster"
+        />
+        <button
+          type="button"
+          id="launch-video-play"
+          class="video-play-btn"
+          aria-label="Play 30-second KiteSpaces launch demo (9.1 MB MP4)"
+        >
+          <span class="video-play-circle" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5.5v13l11-6.5z" />
+            </svg>
+          </span>
+          <span class="video-play-label mono">Play demo · 0:30</span>
+        </button>
       </div>
     </div>
   </section>
@@ -331,9 +375,9 @@ const appJsonLd = {
         </div>
 
         <div class="install-links">
-          <a href={`${SITE.downloadBase}/KiteSpaces-1.0.0-windows-x64.msi`} class="btn btn-primary">
+          <a href={`${SITE.downloadBase}/KiteSpaces-1.0.1-windows-x64.msi`} class="btn btn-primary">
             <Icon name="download" size={16} />
-            <span>Windows .msi (36.7 MB)</span>
+            <span>Windows .msi (36.8 MB)</span>
           </a>
           <a href={url('/download/#linux')} class="btn btn-secondary">
             <span>Linux .deb / AppImage</span>
@@ -686,7 +730,96 @@ const appJsonLd = {
     color: var(--accent-crimson);
     margin-top: 0.2rem;
   }
+
+  .video-section {
+    padding-top: 1.25rem;
+  }
+
+  .video-facade {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    max-width: 960px;
+    margin: 0 auto;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    border: 1px solid var(--border-hairline);
+    background: var(--bg-subtle);
+    box-shadow: var(--shadow-soft);
+  }
+
+  .video-poster {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 240ms ease;
+  }
+
+  .video-facade:hover .video-poster {
+    transform: scale(1.012);
+  }
+
+  .video-play-btn {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.7rem;
+    border: 0;
+    padding: 0;
+    background: rgba(20, 19, 22, 0.14);
+    color: #fffdf9;
+    cursor: pointer;
+    transition: background 180ms ease;
+  }
+
+  .video-play-btn:hover,
+  .video-play-btn:focus-visible {
+    background: rgba(20, 19, 22, 0.28);
+  }
+
+  .video-play-circle {
+    width: 68px;
+    height: 68px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--accent-crimson);
+    color: #fffdf9;
+    box-shadow: 0 12px 30px -6px rgba(200, 35, 74, 0.55);
+    padding-left: 3px;
+    transition: transform 180ms ease, background 180ms ease;
+  }
+
+  .video-play-btn:hover .video-play-circle {
+    transform: scale(1.06);
+    background: var(--accent-crimson-hover);
+  }
+
+  .video-play-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.28rem 0.75rem;
+    border-radius: 999px;
+    background: rgba(20, 19, 22, 0.76);
+    color: #faf6f0;
+    letter-spacing: 0.03em;
+  }
+
+  .video-facade :global(video) {
+    width: 100%;
+    height: 100%;
+    display: block;
+    background: #141316;
+  }
 </style>
+
+<script src={url('/nye-2027.js')} defer></script>
 
 <script is:inline>
   (() => {
@@ -697,11 +830,35 @@ const appJsonLd = {
       const ua = navigator.userAgent || '';
       if (/Windows/i.test(ua)) {
         dlBtn.setAttribute('href', dlBtn.dataset.winUrl || '#');
-        dlLabel.textContent = 'Download v1.0.0 (.msi)';
+        dlLabel.textContent = 'Download v1.0.1 (.msi)';
       } else if (/Linux/i.test(ua) && !/Android/i.test(ua)) {
         dlBtn.setAttribute('href', dlBtn.dataset.linuxUrl || '#');
         dlLabel.textContent = 'Download for Linux';
       }
+    }
+
+    // Zero-latency click-to-play video facade (0 KB video transfer until clicked)
+    const facade = document.getElementById('launch-video-facade');
+    const playBtn = document.getElementById('launch-video-play');
+    if (facade && playBtn) {
+      playBtn.addEventListener(
+        'click',
+        () => {
+          const videoSrc = facade.dataset.videoSrc;
+          if (!videoSrc) return;
+          const video = document.createElement('video');
+          video.controls = true;
+          video.autoplay = true;
+          video.playsInline = true;
+          video.preload = 'auto';
+          if (facade.dataset.posterSrc) video.poster = facade.dataset.posterSrc;
+          video.src = videoSrc;
+          video.setAttribute('aria-label', 'KiteSpaces 30-second launch demo');
+          facade.replaceChildren(video);
+          video.play().catch(() => {});
+        },
+        { once: true }
+      );
     }
 
     // 3-tab screenshot switcher

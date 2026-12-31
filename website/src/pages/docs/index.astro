@@ -27,12 +27,12 @@ const faqs = [
     a: 'Snappy embeds a 47.4 KB INT8 32x32 2D-CNN inside the binary using tract-onnx for sub-1 ms offline symbol recognition. Auto-Snappy defaults OFF on every launch and suggests conversions via a non-blocking ghost pill.',
   },
   {
-    q: 'Why does Windows SmartScreen warn on the v1.0.0 installer?',
-    a: 'The initial v1.0.0 Windows installer is unsigned while the SignPath Foundation open-source code signing application is under review. Verify the SHA-256 checksum on the Download page, then choose More info -> Run anyway.',
+    q: 'Why does Windows SmartScreen warn on the v1.0.1 installer?',
+    a: 'KiteSpaces v1.0.1 Windows installers remain unsigned while the SignPath Foundation open-source code signing application is under review. Verify the SHA-256 checksum on the Download page, then choose More info -> Run anyway.',
   },
   {
     q: 'How do I fix missing file open/save dialogs on minimal Linux setups or WSLg?',
-    a: 'Install xdg-desktop-portal or zenity (both listed in Debian Recommends for kitespaces_1.0.0_amd64.deb).',
+    a: 'Install xdg-desktop-portal or zenity (both listed in Debian Recommends for kitespaces_1.0.1_amd64.deb).',
   },
 ];
 
@@ -41,12 +41,12 @@ const docsJsonLd = {
   '@graph': [
     {
       '@type': 'TechArticle',
-      headline: 'KiteSpaces v1.0.0 Documentation',
+      headline: 'KiteSpaces v1.0.1 Documentation',
       description:
         'Quick start guide, keyboard shortcuts, rough-vector sketching, Snappy STEM math recognition, lazy OCR, AES-256 encryption, CLI flags, and Linux/Wayland notes.',
       url: `${SITE.baseUrl}/docs/`,
       datePublished: SITE.launchDate,
-      dateModified: SITE.launchDate,
+      dateModified: SITE.modifiedDate,
       image: `${SITE.baseUrl}/images/og-card.png`,
       author: { '@type': 'Person', name: SITE.author.name, url: SITE.author.github },
       publisher: { '@type': 'Person', name: SITE.author.name },
@@ -71,7 +71,7 @@ const docsJsonLd = {
   toc={toc}
   jsonLd={docsJsonLd}
 >
-  <span class="eyebrow">Manual · v1.0.0</span>
+  <span class="eyebrow">Manual · v1.0.1</span>
   <h1 style="margin-top:0.4rem;">Documentation</h1>
   <p class="lead">
     Everything you need to read faster, annotate cleanly, and run KiteSpaces offline on Windows 11
