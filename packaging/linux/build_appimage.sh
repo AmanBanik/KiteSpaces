@@ -65,6 +65,43 @@ python3 "${REPO_ROOT}/packaging/scripts/stage_assets.py" \
   ${OFFLINE_FLAG} \
   ${ALLOW_MISSING_PPOCR}
 
+echo "==> Staging non-excluded X11/xkbcommon/Wayland dlopen runtime libraries..."
+# Exclude host/driver libraries listed in AppImage's excludelist (libc, libm,
+# libX11, libxcb, libwayland-client, libfontconfig, libfreetype, libGL*/libEGL*,
+# libdrm*, Mesa/Vulkan ICDs). Bundle only the small ABI-stable dlopen() libs
+# required by winit/xkbcommon-dl on minimal hosts (e.g., AppImageHub Xvfb).
+RUNTIME_DLOPEN_LIBS=(
+  libxkbcommon-x11.so.0
+  libxkbcommon.so.0
+  libxcb-xkb.so.1
+  libXcursor.so.1
+  libXi.so.6
+  libXrandr.so.2
+  libXfixes.so.3
+  libXrender.so.1
+  libXext.so.6
+  libwayland-egl.so.1
+)
+MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo 'x86_64-linux-gnu')"
+for soname in "${RUNTIME_DLOPEN_LIBS[@]}"; do
+  src=""
+  for dir in "/usr/lib/${MULTIARCH}" "/lib/${MULTIARCH}" "/usr/lib64"; do
+    if [ -e "${dir}/${soname}" ]; then
+      src="${dir}/${soname}"
+      break
+    fi
+  done
+  if [ -z "${src}" ] && command -v ldconfig >/dev/null 2>&1; then
+    src="$(ldconfig -p | awk -v lib="${soname}" '$1 == lib && $2 ~ /x86-64/ { print $NF; exit }')"
+  fi
+  if [ -z "${src}" ] || [ ! -e "${src}" ]; then
+    echo "Error: required runtime library ${soname} not found on build host" >&2
+    exit 1
+  fi
+  cp -L "${src}" "${APPDIR}/usr/lib/${soname}"
+  chmod 0755 "${APPDIR}/usr/lib/${soname}"
+done
+
 install -m 0644 "${REPO_ROOT}/packaging/common/kitespaces.desktop" \
   "${APPDIR}/kitespaces.desktop"
 install -m 0644 "${REPO_ROOT}/packaging/common/kitespaces.desktop" \

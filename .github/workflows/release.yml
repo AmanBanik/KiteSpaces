@@ -34,6 +34,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1 \
+            libxcursor1 libxi6 libxrandr2 libxfixes3 libxrender1 libxext6 libwayland-egl1 \
             libvulkan-dev pkg-config dpkg file curl desktop-file-utils appstream
 
       - name: Resolve package version
@@ -58,6 +60,12 @@ jobs:
       - name: Stage and validate AppImage AppDir metadata
         run: |
           bash packaging/linux/build_appimage.sh --version "${{ steps.meta.outputs.version }}" --skip-build --stage-only
+          for lib in \
+            libxkbcommon-x11.so.0 libxkbcommon.so.0 libxcb-xkb.so.1 \
+            libXcursor.so.1 libXi.so.6 libXrandr.so.2 libXfixes.so.3 \
+            libXrender.so.1 libXext.so.6 libwayland-egl.so.1; do
+            test -f "target/pkg-appimage/KiteSpaces.AppDir/usr/lib/${lib}"
+          done
           desktop-file-validate target/pkg-appimage/KiteSpaces.AppDir/kitespaces.desktop
           desktop-file-validate target/pkg-appimage/KiteSpaces.AppDir/usr/share/applications/kitespaces.desktop
           appstreamcli validate-tree --no-net target/pkg-appimage/KiteSpaces.AppDir
