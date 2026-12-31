@@ -1,0 +1,80 @@
+name: Bug report
+description: Report a crash, rendering glitch, packaging problem, or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For **security vulnerabilities**, please use the private reporting steps in [SECURITY.md](https://github.com/AmanBanik/KiteSpaces/blob/v1.00/SECURITY.md) instead of opening a public issue.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+      placeholder: Opening a PDF or clicking ... caused ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Short numbered steps so we can reproduce it cleanly.
+      placeholder: |
+        1. Launch KiteSpaces
+        2. Open ...
+        3. Click / press ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: KiteSpaces version
+      description: e.g., v1.0.1
+      placeholder: v1.0.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package format
+      options:
+        - Windows Installer (.msi)
+        - Windows Portable (.zip)
+        - Linux AppImage (.AppImage)
+        - Linux Debian/Ubuntu (.deb)
+        - Built from source (cargo)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS, version & display server
+      description: e.g., Windows 11 24H2, Ubuntu 24.04 (Wayland), Arch (X11), WSLg
+      placeholder: Ubuntu 24.04 (Wayland)
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU / Hardware (optional)
+      description: Helpful for rendering, DPI, or power-usage issues.
+      placeholder: Intel Iris Xe / AMD Radeon iGPU / software rendering
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, error output, or screenshots (optional)
+      description: Paste stderr output, `--diag-startup` log lines, or drag screenshots here.
+      render: text
+    validations:
+      required: false

@@ -1,0 +1,40 @@
+name: Feature request
+description: Suggest a focused, lightweight, offline-first improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        KiteSpaces stays intentionally fast, local, and uncluttered (see [CONTRIBUTING.md](https://github.com/AmanBanik/KiteSpaces/blob/v1.00/CONTRIBUTING.md)). Cloud services, telemetry, and always-on background bloat are out of scope.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or annoyance would this solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the smallest, cleanest way this could work.
+    validations:
+      required: true
+
+  - type: textarea
+    id: footprint
+    attributes:
+      label: Footprint & offline fit (optional)
+      description: Does this need any new dependencies, runtime libraries, model files, or network access?
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+    validations:
+      required: false
