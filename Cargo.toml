@@ -18,13 +18,13 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/AmanBanik/KiteSpaces"
 
 [workspace.dependencies]
-kite-core-types = { path = "crates/kite-core-types", version = "1.0.0" }
-kite-crypto = { path = "crates/kite-crypto", version = "1.0.0" }
-kite-ml = { path = "crates/kite-ml", version = "1.0.0" }
-kite-pdf-engine = { path = "crates/kite-pdf-engine", version = "1.0.0" }
-kite-sketch = { path = "crates/kite-sketch", version = "1.0.0" }
-kite-tile-cache = { path = "crates/kite-tile-cache", version = "1.0.0" }
-kite-utils = { path = "crates/kite-utils", version = "1.0.0" }
+kite-core-types = { path = "crates/kite-core-types", version = "1.0.1" }
+kite-crypto = { path = "crates/kite-crypto", version = "1.0.1" }
+kite-ml = { path = "crates/kite-ml", version = "1.0.1" }
+kite-pdf-engine = { path = "crates/kite-pdf-engine", version = "1.0.1" }
+kite-sketch = { path = "crates/kite-sketch", version = "1.0.1" }
+kite-tile-cache = { path = "crates/kite-tile-cache", version = "1.0.1" }
+kite-utils = { path = "crates/kite-utils", version = "1.0.1" }
 
 clap = { version = "4.6.10", features = ["derive"] }
 crossbeam-channel = "0.5.17"

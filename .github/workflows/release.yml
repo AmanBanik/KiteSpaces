@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Installer version string (e.g. 1.0.0)"
+        description: "Installer version string (e.g. 1.0.1)"
         required: false
-        default: "1.0.0"
+        default: "1.0.1"
 
 permissions:
   contents: read
@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev \
-            libvulkan-dev pkg-config dpkg file curl desktop-file-utils
+            libvulkan-dev pkg-config dpkg file curl desktop-file-utils appstream
 
       - name: Resolve package version
         id: meta
@@ -45,7 +45,7 @@ jobs:
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             RAW="${GITHUB_REF_NAME#v}"
           else
-            RAW="1.0.0-pre.${GITHUB_RUN_NUMBER}"
+            RAW="1.0.1-pre.${GITHUB_RUN_NUMBER}"
           fi
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
 
@@ -54,6 +54,13 @@ jobs:
 
       - name: Build Debian (.deb) package with pre-bundled PDFium, ORT & PP-OCRv4
         run: bash packaging/linux/build_deb.sh --version "${{ steps.meta.outputs.version }}" --skip-build
+
+      - name: Stage and validate AppImage AppDir metadata
+        run: |
+          bash packaging/linux/build_appimage.sh --version "${{ steps.meta.outputs.version }}" --skip-build --stage-only
+          desktop-file-validate target/pkg-appimage/KiteSpaces.AppDir/kitespaces.desktop
+          desktop-file-validate target/pkg-appimage/KiteSpaces.AppDir/usr/share/applications/kitespaces.desktop
+          appstreamcli validate-tree --no-net target/pkg-appimage/KiteSpaces.AppDir
 
       - name: Build Linux AppImage with pre-bundled PDFium, ORT & PP-OCRv4
         run: bash packaging/linux/build_appimage.sh --version "${{ steps.meta.outputs.version }}" --skip-build
@@ -115,7 +122,7 @@ jobs:
           } elseif ("${{ github.ref }}" -like "refs/tags/v*") {
             $raw = "${{ github.ref_name }}".TrimStart("v")
           } else {
-            $raw = "1.0.0-pre.${{ github.run_number }}"
+            $raw = "1.0.1-pre.${{ github.run_number }}"
           }
           "version=$($raw.TrimStart('v'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 

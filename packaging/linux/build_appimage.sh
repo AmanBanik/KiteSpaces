@@ -6,7 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-VERSION="${KITEPDF_VERSION:-1.0.0}"
+VERSION="${KITEPDF_VERSION:-1.0.1}"
 ARCH="x86_64"
 OUT_DIR="${REPO_ROOT}/target/dist"
 OFFLINE_FLAG=""

@@ -2939,14 +2939,14 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kite-core-types"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "kite-crypto"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "getrandom",
  "kite-pdf-engine",
@@ -2959,7 +2959,7 @@ dependencies = [
 
 [[package]]
 name = "kite-ml"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "image",
  "imageproc",
@@ -2975,7 +2975,7 @@ dependencies = [
 
 [[package]]
 name = "kite-pdf-engine"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "crossbeam-channel",
  "dhat",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "kite-sketch"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "kite-core-types",
  "kite-pdf-engine",
@@ -3010,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "kite-tile-cache"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "dhat",
  "kite-core-types",
@@ -3019,7 +3019,7 @@ dependencies = [
 
 [[package]]
 name = "kite-ui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "clap",
  "crossbeam-channel",
@@ -3046,7 +3046,7 @@ dependencies = [
 
 [[package]]
 name = "kite-utils"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "image",
  "kite-core-types",

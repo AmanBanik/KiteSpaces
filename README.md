@@ -108,7 +108,7 @@ Latest release: **[KiteSpaces `v1.0.0` Release Page](https://github.com/AmanBani
 | **Linux (`x86_64`, portable)** | [KiteSpaces-1.0.0-x86_64.AppImage](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-x86_64.AppImage) | `42.2 MB` | [`.sha256`](https://github.com/AmanBanik/KiteSpaces/releases/download/v1.0.0/KiteSpaces-1.0.0-x86_64.AppImage.sha256) |
 
 - **Windows 11:** Branded WiX v5 wizard with license, install path picker, optional Desktop shortcut, PDF file association, and launch-on-exit. Verify with `Get-FileHash .\KiteSpaces-1.0.0-windows-x64.msi -Algorithm SHA256`.
-  - **Windows SmartScreen note:** `v1.0.0` installers are currently unsigned—code signing is on the roadmap (for now, bear with us 🫠). If Windows flags the `.msi`, click **More info → Run anyway**, and feel free to verify the file against the release SHA-256 checksums first.
+  - **Windows SmartScreen note:** `v1.0.0` / `v1.0.1` installers are currently unsigned—code signing is on the roadmap (for now, bear with us 🫠). If Windows flags the `.msi`, click **More info → Run anyway**, and feel free to verify the file against the release SHA-256 checksums first.
 - **Linux (Debian / Ubuntu 22.04+):**
   ```bash
   sudo apt install ./kitespaces_1.0.0_amd64.deb
@@ -134,7 +134,9 @@ See our [Code signing policy](docs/code-signing-policy.md) — planned free code
 - [x] Final creator redistribution clearance recorded in `assets/branding/CREDITS.md` (written email permission, 2026-12-27)
 - [x] Same-machine Windows 11 benchmark vs. Adobe Acrobat DC `26.3.22210.0` (`86.2 MB` vs. `1.27 GB` disk, `31.6 ms` vs. `103.3 ms` launch, `70.9/278.1 MB` vs. `402.4/792.5 MB` RAM)
 - [x] Tag & publish unsigned **`v1.0.0`** GitHub Release (`G4`)
-- [ ] Post-release: **SignPath Foundation** Windows Authenticode signing (`v1.0.1`, also shipping `field-offset 0.3.8`) & static **GitHub Pages** site
+- [x] Static **GitHub Pages** site live at [`amanbanik.github.io/KiteSpaces`](https://amanbanik.github.io/KiteSpaces/) (all-100 Lighthouse)
+- [x] Tag & ship unsigned **`v1.0.1`** patch (AppImageHub AppStream/desktop metadata fixes, Linux CI validation guard, and `field-offset 0.3.8`)
+- [ ] Post-release (`v1.0.2+` / planned): **SignPath Foundation** Windows Authenticode signing
 
 ---
 
